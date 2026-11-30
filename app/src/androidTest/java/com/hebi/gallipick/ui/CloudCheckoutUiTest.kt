@@ -339,6 +339,38 @@ class CloudCheckoutUiTest {
     }
 
     @Test
+    fun closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable() {
+        showJourney(
+            FakeBillingSession(includeAnnualPlan = true, includeExtraPlans = true),
+            signedIn = true,
+            adRemovalSalesEnabled = false,
+        )
+        compose.onNodeWithText("광고 제거").assertDoesNotExist()
+        openCloudBilling()
+
+        compose.onNodeWithText("광고 제거").assertDoesNotExist()
+        planChoice("월간").assertDoesNotExist()
+        planChoice("연간").assertDoesNotExist()
+        compose.onNodeWithText("구매 복구").assertExists()
+        planChoice("10 GB").performScrollTo().performClick()
+        billingCta().assertIsEnabled().assert(hasText("10 GB 구독하기 · 월 ₩1,900"))
+    }
+
+    @Test
+    fun closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable() {
+        val billing = FakeBillingSession(includeAnnualPlan = true, includeExtraPlans = true)
+        showJourney(billing, signedIn = true, adRemovalSalesEnabled = false)
+        openCloudBilling()
+
+        compose.runOnIdle { billing.purchaseWaitingForAdRemovalRecovery = true }
+        compose.onNodeWithText("구매 복구").performClick()
+
+        compose.onNodeWithText("광고 제거 · 연간").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Google Play에서 구독 관리").performScrollTo().assertIsDisplayed()
+        billingCta().assertDoesNotExist()
+    }
+
+    @Test
     fun unavailableAdRemovalAnnualQuoteDoesNotChangeAMonthlyCloudSelection() {
         showJourney(FakeBillingSession(includeExtraPlans = true), signedIn = true)
         openCloudBilling()
@@ -490,6 +522,7 @@ class CloudCheckoutUiTest {
         signedIn: Boolean = false,
         replacementBilling: FakeBillingSession? = null,
         accountChoices: Channel<Result<String>>? = null,
+        adRemovalSalesEnabled: Boolean = true,
     ): FakeBillingSession {
         val identity = CloudAccountIdentity("checkout-test", "테스트 계정", null)
         val replacement = CloudAccountIdentity("replacement-checkout-test", "새 테스트 계정", null)
@@ -534,7 +567,9 @@ class CloudCheckoutUiTest {
                     cloudConnection = connection,
                     cloudContent = { route, goHome ->
                         when (route) {
-                            CloudRoute.BILLING -> CloudBillingSection(connection, activity, onGoHome = goHome) { uid, plan ->
+                            CloudRoute.BILLING -> CloudBillingSection(
+                                connection, activity, onGoHome = goHome, adRemovalSalesEnabled = adRemovalSalesEnabled,
+                            ) { uid, plan ->
                                 observation = CloudAdPlanObservation(uid, plan)
                             }
                             CloudRoute.BILLING_SIGN_IN, CloudRoute.OVERVIEW -> CloudAccountCard {
@@ -545,6 +580,7 @@ class CloudCheckoutUiTest {
                     },
                     homeBanner = { GalliHomeBanner(activity, ads) },
                     adsConfigured = ads.configured || ads.previewOnly,
+                    adRemovalSalesEnabled = adRemovalSalesEnabled,
                     adRemoval = ads.removal,
                     onBillingScreenVisible = { billingVisible = it },
                 )
@@ -618,6 +654,7 @@ class CloudCheckoutUiTest {
         var replacementCount = 0
             private set
         var purchaseWaitingForRecovery = false
+        var purchaseWaitingForAdRemovalRecovery = false
         var returnPendingFromCheckout = false
         var pendingPurchase = false
         var changePriceOnCheckout = false
@@ -646,6 +683,15 @@ class CloudCheckoutUiTest {
 
         override suspend fun recover(): CloudBillingUpdate {
             recoverCalls++
+            if (purchaseWaitingForAdRemovalRecovery) {
+                purchaseWaitingForAdRemovalRecovery = false
+                serverPlan = serverPlan.copy(
+                    adFreeProductId = annualAdFreeOffer.product.productId,
+                    adFreeBasePlanId = annualAdFreeOffer.product.basePlanId,
+                    adFreeExpiresAtMs = System.currentTimeMillis() + 3_600_000,
+                )
+                return CloudBillingUpdate(serverPlan, CloudBillingNotice.VERIFIED)
+            }
             if (purchaseWaitingForRecovery) {
                 purchaseWaitingForRecovery = false
                 restoredCloudPurchase = true

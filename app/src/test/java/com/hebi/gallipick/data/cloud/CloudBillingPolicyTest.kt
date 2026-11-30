@@ -48,6 +48,28 @@ class CloudBillingPolicyTest {
             null, "P1Y", true, 0L))
     }
 
+    @Test fun standaloneAdRemovalCheckoutRequiresExplicitEnablementForBothTerms() {
+        val monthly = CloudBillingProduct(GALLIPICK_STANDALONE_AD_FREE, "monthly", 0L)
+        val annual = monthly.copy(basePlanId = "annual")
+
+        assertFalse(monthly.isAvailableForNewCheckout(adRemovalSalesEnabled = false))
+        assertFalse(annual.isAvailableForNewCheckout(adRemovalSalesEnabled = false))
+        assertTrue(monthly.isAvailableForNewCheckout(adRemovalSalesEnabled = true))
+        assertTrue(annual.isAvailableForNewCheckout(adRemovalSalesEnabled = true))
+        assertFalse(annual.copy(basePlanId = "weekly").isAvailableForNewCheckout(adRemovalSalesEnabled = true))
+    }
+
+    @Test fun closingAdRemovalSalesPreservesMonthlyCloudCheckoutAndExistingReceiptMatching() {
+        val monthlyCloud = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)
+        val annualAdFree = CloudBillingProduct(GALLIPICK_STANDALONE_AD_FREE, "annual", 0L)
+
+        assertTrue(monthlyCloud.isAvailableForNewCheckout(adRemovalSalesEnabled = false))
+        assertFalse(monthlyCloud.copy(basePlanId = "annual").isAvailableForNewCheckout(adRemovalSalesEnabled = false))
+        assertTrue(cloudBillingPurchaseMatches(
+            account, listOf(annualAdFree), account, listOf(GALLIPICK_STANDALONE_AD_FREE),
+        ))
+    }
+
     @Test fun catalogKeysDistinguishMonthlyAndAnnualWithoutGrantingStorage() {
         val monthly = CloudBillingProduct(GALLIPICK_STANDALONE_AD_FREE, "monthly", 0L)
         val annual = monthly.copy(basePlanId = "annual")

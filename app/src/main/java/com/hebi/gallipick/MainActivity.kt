@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val cloudAccount = (application as GalliPickApplication).cloudAccount
+        val adRemovalSalesEnabled = resources.getBoolean(R.bool.gallipick_ad_removal_sales_enabled)
         val isDebuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         setContent {
           val uiState by vm.ui.collectAsState()
@@ -146,7 +147,10 @@ class MainActivity : ComponentActivity() {
                                         }.toSet()
                                     }
                                 }
-                            CloudRoute.BILLING -> CloudBillingSection(cloudAccount, this@MainActivity, onGoHome = goHome) { uid, plan ->
+                            CloudRoute.BILLING -> CloudBillingSection(
+                                cloudAccount, this@MainActivity, onGoHome = goHome,
+                                adRemovalSalesEnabled = adRemovalSalesEnabled,
+                            ) { uid, plan ->
                                 cloudAdPlan = CloudAdPlanObservation(uid, plan)
                             }
                         }
@@ -154,6 +158,7 @@ class MainActivity : ComponentActivity() {
                 } else null,
                 homeBanner = { GalliHomeBanner(this@MainActivity, adsSession) },
                 adsConfigured = adsSession.configured || adsSession.previewOnly,
+                adRemovalSalesEnabled = adRemovalSalesEnabled,
                 adRemoval = adsSession.removal,
                 adPreviewEnabled = isDebuggable && adsSession.previewOnly,
                 onConfirmExit = { finish() },

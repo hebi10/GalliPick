@@ -570,7 +570,7 @@ class NativeScreenCaptureTest {
                             Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                                 CloudScreen(connection, onBackFromAdRemoval = {}) { route ->
                                     check(route == CloudRoute.BILLING)
-                                    CloudBillingSection(connection, activity) { _, _ -> }
+                                    CloudBillingSection(connection, activity, adRemovalSalesEnabled = true) { _, _ -> }
                                 }
                             }
                         }

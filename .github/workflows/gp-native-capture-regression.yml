@@ -4,6 +4,7 @@ on:
     paths:
       - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudCheckoutUiTest.kt'
       - '.github/workflows/gp-native-capture-regression.yml'
   workflow_dispatch:
 permissions:
@@ -13,9 +14,15 @@ concurrency:
   cancel-in-progress: true
 jobs:
   capture-navigation:
-    name: Real activity capture and BackHandler regression
+    name: Activity, navigation and checkout regression
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      FOCUSED_TESTS: >-
+        com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
+        com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
+        com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
+        com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,7 +58,7 @@ jobs:
           script: |
             adb shell am force-stop com.android.launcher3
             adb shell settings put secure show_ime_with_hard_keyboard 1
-            gradle --no-daemon -PgallipickTestSigning=true '-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,com.hebi.gallipick.ui.ReferenceNavigationFlowTest' connectedDebugAndroidTest --stacktrace --max-workers=2
+            gradle --no-daemon -PgallipickTestSigning=true "-Pandroid.testInstrumentationRunnerArguments.class=$(echo "$FOCUSED_TESTS" | tr -d '[:space:]')" connectedDebugAndroidTest --stacktrace --max-workers=2
       - name: Verify all requested regression cases actually ran
         shell: bash
         run: |
@@ -64,9 +71,15 @@ jobs:
           cases = root.findall('.//testcase')
           capture = [c for c in cases if c.get('classname') == 'com.hebi.gallipick.NativeScreenCaptureTest' and c.get('name') == 'captureRealActivityWithExampleMedia']
           navigation = [c for c in cases if c.get('classname') == 'com.hebi.gallipick.ui.ReferenceNavigationFlowTest']
+          checkout = [c for c in cases if c.get('classname') == 'com.hebi.gallipick.ui.CloudCheckoutUiTest']
+          expected_checkout = {
+              'closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable',
+              'closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable',
+          }
           assert len(capture) == 1, 'Missing native capture regression'
           assert any(c.get('name') == 'fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect' for c in navigation), 'Missing BackHandler regression'
-          assert len(cases) == len(capture) + len(navigation), 'Unexpected test selection'
+          assert len(checkout) == len(expected_checkout) and {c.get('name') for c in checkout} == expected_checkout, 'Missing checkout regression'
+          assert len(cases) == len(capture) + len(navigation) + len(checkout), 'Unexpected test selection'
           for case in cases:
               assert not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped')), 'Regression failed or was skipped: ' + str(case.attrib)
           print(f'Verified {len(cases)} actual passing device regression cases.')

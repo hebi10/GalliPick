@@ -67,6 +67,7 @@ internal fun BillingPlanPicker(
     offers: List<CloudBillingOffer>,
     selectedProductId: String?,
     unavailableLabel: String,
+    showAdRemovalPlans: Boolean,
     cloudUnavailableLabel: String = unavailableLabel,
     onSelect: (String) -> Unit,
 ) {
@@ -87,15 +88,17 @@ internal fun BillingPlanPicker(
                 )
             }
         }
-        BillingCatalogCard("광고 제거", "광고 없이 이용 · 클라우드 저장공간 없음", Icons.Outlined.CreditCard) {
-            BillingPeriod.entries.forEachIndexed { index, period ->
-                if (index > 0) BillingPlanDivider()
-                val offer = adFree.firstOrNull { it.product.period == period }
-                val id = offer?.product?.selectionId
-                BillingPlanRow(
-                    period.label, offer, selected = id != null && id == selectedProductId,
-                    unavailableLabel = unavailableLabel, onSelect = { id?.let(onSelect) },
-                )
+        if (showAdRemovalPlans) {
+            BillingCatalogCard("광고 제거", "광고 없이 이용 · 클라우드 저장공간 없음", Icons.Outlined.CreditCard) {
+                BillingPeriod.entries.forEachIndexed { index, period ->
+                    if (index > 0) BillingPlanDivider()
+                    val offer = adFree.firstOrNull { it.product.period == period }
+                    val id = offer?.product?.selectionId
+                    BillingPlanRow(
+                        period.label, offer, selected = id != null && id == selectedProductId,
+                        unavailableLabel = unavailableLabel, onSelect = { id?.let(onSelect) },
+                    )
+                }
             }
         }
     }
