@@ -80,6 +80,7 @@ internal fun GalliPickApp(
     adsPrivacyOptionsRequired: Boolean = false,
     onAdsPrivacyOptions: () -> Unit = {},
     adsConfigured: Boolean = false,
+    adRemovalSalesEnabled: Boolean = false,
     adRemoval: AdRemovalStatus = AdRemovalStatus.NOT_PURCHASED,
     onBillingScreenVisible: (Boolean) -> Unit = {},
     adPreviewEnabled: Boolean = false,
@@ -108,8 +109,10 @@ internal fun GalliPickApp(
         keyboard?.hide()
         filesSearchVisible = false
     }
-    val canOpenAdRemoval = adsConfigured && cloudEnabled && cloudConnection != null &&
+    val canOpenBilling = cloudEnabled && cloudConnection != null &&
         cloudConnection.session.available && cloudConnection.billing != null
+    val showAdRemovalOffer = canOpenBilling && adRemovalSalesEnabled
+    val showAdRemovalSettings = canOpenBilling && (adRemovalSalesEnabled || adRemoval == AdRemovalStatus.VERIFIED_AD_FREE)
     if (!adsConfigured) RefreshProductionCloudBackupAccess(cloudConnection)
     val cloudFiles = rememberCloudFilesState(
         cloudConnection,
@@ -439,7 +442,7 @@ internal fun GalliPickApp(
                                         Destination.HOME -> HomeScreen(
                                             state, onRequestPermission, navigateFiles, ::openDuplicates,
                                             { navigate(Destination.CLEANUP) }, ::openReviewInbox,
-                                            openAdRemoval = if (canOpenAdRemoval && adRemoval == AdRemovalStatus.NOT_PURCHASED) {
+                                            openAdRemoval = if (showAdRemovalOffer && adRemoval == AdRemovalStatus.NOT_PURCHASED) {
                                                 { openAdRemoval(Destination.HOME) }
                                             } else null,
                                             openHistory = { openCleanupHistory(Destination.HOME) },
@@ -485,7 +488,7 @@ internal fun GalliPickApp(
                                             state, vm, onRequestPermission, onOpenSettings, { openTrash(Destination.SETTINGS) },
                                             adsPrivacyOptionsRequired = adsPrivacyOptionsRequired,
                                             onAdsPrivacyOptions = onAdsPrivacyOptions,
-                                            openAdRemoval = if (canOpenAdRemoval) {
+                                            openAdRemoval = if (showAdRemovalSettings) {
                                                 { openAdRemoval(Destination.SETTINGS) }
                                             } else null,
                                             adRemoval = adRemoval,

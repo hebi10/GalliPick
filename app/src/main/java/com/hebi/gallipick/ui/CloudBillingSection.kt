@@ -58,11 +58,11 @@ import com.hebi.gallipick.data.cloud.CloudBillingReplacementOffer
 import com.hebi.gallipick.data.cloud.CloudBillingSession
 import com.hebi.gallipick.data.cloud.CloudBillingSnapshot
 import com.hebi.gallipick.data.cloud.CloudBillingUpdate
-import com.hebi.gallipick.data.cloud.GALLIPICK_RETIRED_CLOUD_PILOT
 import com.hebi.gallipick.data.cloud.activeCloudProductId
 import com.hebi.gallipick.data.cloud.activeStandaloneAdFreeProductId
 import com.hebi.gallipick.data.cloud.confirmedReplacement
 import com.hebi.gallipick.data.cloud.hasServerSubscription
+import com.hebi.gallipick.data.cloud.isAvailableForNewCheckout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -71,6 +71,7 @@ internal fun CloudBillingSection(
     connection: CloudAccountConnection,
     activity: Activity,
     onGoHome: (() -> Unit)? = null,
+    adRemovalSalesEnabled: Boolean = false,
     onPlanUpdated: (String, CloudBillingPlan) -> Unit,
 ) {
     val billing = connection.billing ?: return
@@ -81,7 +82,7 @@ internal fun CloudBillingSection(
     val chooseAccount: () -> Unit = { accountScope.launch { changeAccount(activity) } }
     val currentAccount = account
     if (currentAccount == null) {
-        CloudBillingSignIn(accountStatus, chooseAccount)
+        CloudBillingSignIn(accountStatus, adRemovalSalesEnabled, chooseAccount)
         return
     }
     val uid = currentAccount.uid
@@ -97,6 +98,7 @@ internal fun CloudBillingSection(
             CloudBillingControls(
                 billingSession, activity, goHomeForAccount, selectedProduct, pendingReplacementTarget,
                 accountStatus, currentAccount.transferAccountLabel, chooseAccount, connection.usesProductionBackupPlan,
+                adRemovalSalesEnabled,
             ) { plan ->
                 if (connection.session.account.value?.uid == uid) onPlanUpdated(uid, plan)
             }
@@ -105,7 +107,11 @@ internal fun CloudBillingSection(
 }
 
 @Composable
-private fun CloudBillingSignIn(status: CloudAccountStatus, onChooseAccount: () -> Unit) {
+private fun CloudBillingSignIn(
+    status: CloudAccountStatus,
+    adRemovalSalesEnabled: Boolean,
+    onChooseAccount: () -> Unit,
+) {
     val signingIn = status.operation != null
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Column(
@@ -115,7 +121,10 @@ private fun CloudBillingSignIn(status: CloudAccountStatus, onChooseAccount: () -
         ) {
             CloudStatusMessage("구독하려면 Google 계정으로 로그인해 주세요.")
             status.displayText(signedIn = false)?.let { CloudStatusMessage(it) }
-            BillingPlanPicker(emptyList(), selectedProductId = null, unavailableLabel = "로그인 필요", onSelect = {})
+            BillingPlanPicker(
+                emptyList(), selectedProductId = null, unavailableLabel = "로그인 필요",
+                showAdRemovalPlans = adRemovalSalesEnabled, onSelect = {},
+            )
         }
         BillingCheckoutFooter(
             label = if (signingIn) "Google 계정 확인 중" else "Google로 로그인",
@@ -136,6 +145,7 @@ private fun CloudBillingControls(
     accountLabel: String,
     onChooseAccount: () -> Unit,
     requiresCloudCheckoutPermission: Boolean,
+    adRemovalSalesEnabled: Boolean,
     onPlanUpdated: (CloudBillingPlan) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -264,7 +274,7 @@ private fun CloudBillingControls(
     val cloudRestricted = plan?.enabled == true && !cloudCheckoutAllowed
     val visibleOffers = if (showPlanPicker && !screenBusy && !accountBlocked && !priceCheckFailed && plan?.enabled == true) {
         snapshot?.offers.orEmpty().filter {
-            it.product in plan.products && it.product.isAvailableForNewCheckout() &&
+            it.product in plan.products && it.product.isAvailableForNewCheckout(adRemovalSalesEnabled) &&
                 (it.product.isStandaloneAdFree || cloudCheckoutAllowed)
         }
     } else emptyList()
@@ -272,7 +282,7 @@ private fun CloudBillingControls(
     val replacementOffers = if (!screenBusy && !waitingForPurchase && !accountBlocked && !priceCheckFailed &&
         verifiedProductId != null && plan?.scheduledReplacement == null
     ) snapshot?.replacementOffers.orEmpty().filter {
-        it.target.product.isAvailableForNewCheckout()
+        it.target.product.isAvailableForNewCheckout(adRemovalSalesEnabled)
     } else emptyList()
     val selectedReplacement = replacementOffers.firstOrNull {
         it.current == replacementChoice?.current && it.target.product == replacementChoice?.target?.product
@@ -356,6 +366,7 @@ private fun CloudBillingControls(
                     visibleOffers,
                     selectedOffer?.product?.selectionId,
                     unavailableLabel = unavailableLabel,
+                    showAdRemovalPlans = adRemovalSalesEnabled,
                     cloudUnavailableLabel = "신청 제한".takeIf { cloudRestricted && !screenBusy && !priceCheckFailed && !accountBlocked }
                         ?: unavailableLabel,
                     onSelect = { selectedProductId = it },
@@ -504,10 +515,6 @@ private fun CloudBillingControls(
         )
     }
 }
-
-private fun CloudBillingProduct.isAvailableForNewCheckout(): Boolean =
-    productId != GALLIPICK_RETIRED_CLOUD_PILOT &&
-        (basePlanId == "monthly" || (isStandaloneAdFree && basePlanId == "annual"))
 
 @Composable
 private fun BillingAccountAction(status: CloudAccountStatus, onChooseAccount: () -> Unit) {

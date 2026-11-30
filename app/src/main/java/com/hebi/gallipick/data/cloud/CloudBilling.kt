@@ -48,6 +48,13 @@ internal data class CloudBillingProduct(val productId: String, val basePlanId: S
     val billingPeriod: String get() = if (basePlanId == "annual") "P1Y" else "P1M"
 }
 
+internal fun CloudBillingProduct.isAvailableForNewCheckout(adRemovalSalesEnabled: Boolean): Boolean =
+    productId != GALLIPICK_RETIRED_CLOUD_PILOT && if (isStandaloneAdFree) {
+        adRemovalSalesEnabled && basePlanId in setOf("monthly", "annual")
+    } else {
+        basePlanId == "monthly"
+    }
+
 internal fun productionBillingProduct(productId: String, basePlanId: String): CloudBillingProduct? {
     if (basePlanId != "monthly" && basePlanId != "annual") return null
     val limit = if (productId == GALLIPICK_STANDALONE_AD_FREE) 0L else PRODUCTION_CLOUD_QUOTAS[productId] ?: return null

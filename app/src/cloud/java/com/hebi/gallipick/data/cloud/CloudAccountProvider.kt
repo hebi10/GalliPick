@@ -88,6 +88,7 @@ internal fun createCloudAccountConnection(context: Context): CloudAccountConnect
         { uid -> backupIdToken(auth, uid) },
         transport,
         testPurchasesOnly = runtime.projectId == "gallipick-dev",
+        adRemovalSalesEnabled = context.resources.getBoolean(R.bool.gallipick_ad_removal_sales_enabled),
         backupAccess = backupAccess,
     )
     val vault = if (backup != null) CloudSecretVault(transport, { uid -> backupIdToken(auth, uid) }) { vaultToken ->

@@ -36,6 +36,7 @@ internal class PlayCloudBilling(
     private val tokenFor: suspend (String) -> String,
     private val transport: CloudBackupTransport,
     private val testPurchasesOnly: Boolean,
+    private val adRemovalSalesEnabled: Boolean,
     private val backupAccess: CloudBackupAccessState? = null,
 ) : CloudBilling {
     private val appContext = context.applicationContext
@@ -111,6 +112,9 @@ internal class PlayCloudBilling(
 
         override suspend fun purchase(activity: Activity, offer: CloudBillingOffer): CloudBillingUpdate =
             withCheckoutLock {
+                if (!offer.product.isAvailableForNewCheckout(adRemovalSalesEnabled)) {
+                    return@withCheckoutLock CloudBillingUpdate(notice = CloudBillingNotice.UNAVAILABLE)
+                }
                 val plan = requireEnabledPlan()
                 if (plan.hasServerSubscription) {
                     return@withCheckoutLock CloudBillingUpdate(plan, CloudBillingNotice.ALREADY_OWNED)
@@ -137,6 +141,9 @@ internal class PlayCloudBilling(
 
         override suspend fun replace(activity: Activity, offer: CloudBillingReplacementOffer): CloudBillingUpdate =
             withCheckoutLock {
+                if (!offer.target.product.isAvailableForNewCheckout(adRemovalSalesEnabled)) {
+                    return@withCheckoutLock CloudBillingUpdate(notice = CloudBillingNotice.UNAVAILABLE)
+                }
                 val plan = requireEnabledPlan()
                 if (backupAccess?.development != false || !plan.cloudCheckoutAllowed || plan.scheduledReplacement != null ||
                     plan.currentReplacementProduct(System.currentTimeMillis()) != offer.current
@@ -519,7 +526,7 @@ internal class PlayCloudBilling(
 
         private suspend fun loadOffers(plan: CloudBillingPlan): List<PlayOffer> {
             val eligibleProducts = plan.products.filter {
-                it.productId != GALLIPICK_RETIRED_CLOUD_PILOT &&
+                it.isAvailableForNewCheckout(adRemovalSalesEnabled) &&
                     (it.isStandaloneAdFree || backupAccess?.development != false || plan.cloudCheckoutAllowed)
             }
             if (eligibleProducts.isEmpty()) return emptyList()

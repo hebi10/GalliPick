@@ -33,6 +33,10 @@ val adsDebugPreview = providers.gradleProperty("gallipickAdsPreview")
 val adsReleaseEnabled = providers.gradleProperty("gallipickAdsEnabled")
     .map { it.toBooleanStrictOrNull() ?: throw GradleException("gallipickAdsEnabled must be true or false") }
     .getOrElse(false)
+// New sales require both their own approval and configured ads in the build.
+val adRemovalSalesRequested = providers.gradleProperty("gallipickAdRemovalSalesEnabled")
+    .map { it.toBooleanStrictOrNull() ?: throw GradleException("gallipickAdRemovalSalesEnabled must be true or false") }
+    .getOrElse(false)
 val adMobAppId = providers.gradleProperty("gallipickAdMobAppId").orNull.orEmpty()
 val adMobBannerUnitId = providers.gradleProperty("gallipickAdMobBannerUnitId").orNull.orEmpty()
 if (adsReleaseEnabled) {
@@ -204,6 +208,7 @@ android {
         versionName = "0.2.29"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("bool", "gallipick_ads_preview", "false")
+        resValue("bool", "gallipick_ad_removal_sales_enabled", "false")
         resValue("bool", "gallipick_rewarded_ads_test", "false")
     }
     signingConfigs {
@@ -228,6 +233,7 @@ android {
     buildTypes {
         debug {
             resValue("bool", "gallipick_ads_enabled", adsDebugTest.toString())
+            resValue("bool", "gallipick_ad_removal_sales_enabled", (adsDebugTest && adRemovalSalesRequested).toString())
             resValue("bool", "gallipick_rewarded_ads_test", rewardedAdsDebugTest.toString())
             resValue("bool", "gallipick_ads_preview", (adsDebugPreview && !adsDebugTest).toString())
             resValue("string", "gallipick_admob_app_id", sampleAdMobAppId)
@@ -245,6 +251,7 @@ android {
             setProguardFiles(releaseOptimizationRules)
             signingConfig = signingConfigs.getByName("galliPick")
             resValue("bool", "gallipick_ads_enabled", adsReleaseEnabled.toString())
+            resValue("bool", "gallipick_ad_removal_sales_enabled", (adsReleaseEnabled && adRemovalSalesRequested).toString())
             resValue("string", "gallipick_admob_app_id", if (adsReleaseEnabled) adMobAppId else sampleAdMobAppId)
             resValue("string", "gallipick_admob_banner_unit_id", if (adsReleaseEnabled) adMobBannerUnitId else sampleBannerAdUnitId)
         }
@@ -255,6 +262,7 @@ android {
             isShrinkResources = false
             setProguardFiles(emptyList<File>())
             resValue("bool", "gallipick_ads_enabled", "false")
+            resValue("bool", "gallipick_ad_removal_sales_enabled", "false")
             resValue("string", "gallipick_admob_app_id", sampleAdMobAppId)
             resValue("string", "gallipick_admob_banner_unit_id", sampleBannerAdUnitId)
             signingConfig = null
