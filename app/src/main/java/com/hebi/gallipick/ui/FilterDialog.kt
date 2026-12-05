@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -35,6 +34,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -76,7 +76,7 @@ internal fun FilterDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(
             Modifier.fillMaxSize()
@@ -104,27 +104,27 @@ internal fun FilterDialogContent(
     searchMode: FileSearchMode = FileSearchMode.FILES,
 ) {
     val photoTextSearch = searchMode == FileSearchMode.OCR
-    var kind by remember(current) { mutableStateOf(current.kind) }
-    var query by remember(current) { mutableStateOf(current.query) }
-    var folder by remember(current) { mutableStateOf(current.folder) }
-    var downloadsOnly by remember(current) { mutableStateOf(current.downloadsOnly) }
-    var groupByDate by remember(current) { mutableStateOf(current.groupByDate) }
-    var groupMode by remember(current) { mutableStateOf(current.groupMode) }
-    var mimeType by remember(current) { mutableStateOf(current.mimeType) }
-    var minSize by remember(current) { mutableStateOf(numberText(current.minSizeBytes, BYTES_PER_MB)) }
-    var maxSize by remember(current) { mutableStateOf(numberText(current.maxSizeBytes, BYTES_PER_MB)) }
-    var minDuration by remember(current) { mutableStateOf(numberText(current.minDurationMs, 60_000.0)) }
-    var maxDuration by remember(current) { mutableStateOf(numberText(current.maxDurationMs, 60_000.0)) }
-    var dateField by remember(current) { mutableStateOf(current.dateField) }
-    var fromDate by remember(current) { mutableStateOf(dateText(current.fromDateMs)) }
-    var toDate by remember(current) { mutableStateOf(dateText(current.toDateMs)) }
-    var minPixels by remember(current) { mutableStateOf(current.minPixels) }
-    var orientation by remember(current) { mutableStateOf(current.orientation) }
-    var favoritesOnly by remember(current) { mutableStateOf(current.favoritesOnly) }
-    var protectedOnly by remember(current) { mutableStateOf(current.protectedOnly) }
-    var sortField by remember(current) { mutableStateOf(current.sortField) }
-    var sortDirection by remember(current) { mutableStateOf(current.sortDirection) }
-    var selectedSource by remember(sourceFilter, photoTextSearch) {
+    var kind by rememberSaveable(current) { mutableStateOf(current.kind) }
+    var query by rememberSaveable(current) { mutableStateOf(current.query) }
+    var folder by rememberSaveable(current) { mutableStateOf(current.folder) }
+    var downloadsOnly by rememberSaveable(current) { mutableStateOf(current.downloadsOnly) }
+    var groupByDate by rememberSaveable(current) { mutableStateOf(current.groupByDate) }
+    var groupMode by rememberSaveable(current) { mutableStateOf(current.groupMode) }
+    var mimeType by rememberSaveable(current) { mutableStateOf(current.mimeType) }
+    var minSize by rememberSaveable(current) { mutableStateOf(numberText(current.minSizeBytes, BYTES_PER_MB)) }
+    var maxSize by rememberSaveable(current) { mutableStateOf(numberText(current.maxSizeBytes, BYTES_PER_MB)) }
+    var minDuration by rememberSaveable(current) { mutableStateOf(numberText(current.minDurationMs, 60_000.0)) }
+    var maxDuration by rememberSaveable(current) { mutableStateOf(numberText(current.maxDurationMs, 60_000.0)) }
+    var dateField by rememberSaveable(current) { mutableStateOf(current.dateField) }
+    var fromDate by rememberSaveable(current) { mutableStateOf(dateText(current.fromDateMs)) }
+    var toDate by rememberSaveable(current) { mutableStateOf(dateText(current.toDateMs)) }
+    var minPixels by rememberSaveable(current) { mutableStateOf(current.minPixels) }
+    var orientation by rememberSaveable(current) { mutableStateOf(current.orientation) }
+    var favoritesOnly by rememberSaveable(current) { mutableStateOf(current.favoritesOnly) }
+    var protectedOnly by rememberSaveable(current) { mutableStateOf(current.protectedOnly) }
+    var sortField by rememberSaveable(current) { mutableStateOf(current.sortField) }
+    var sortDirection by rememberSaveable(current) { mutableStateOf(current.sortDirection) }
+    var selectedSource by rememberSaveable(sourceFilter, photoTextSearch) {
         mutableStateOf(sourceFilter.takeUnless { photoTextSearch })
     }
     var error by remember { mutableStateOf<String?>(null) }
@@ -144,14 +144,14 @@ internal fun FilterDialogContent(
             runCatching { requester.bringIntoView() }
         }
     }
-    var quickDateSelection by remember(current) { mutableStateOf(matchingDatePreset(current.fromDateMs, current.toDateMs)) }
-    var calendarField by remember { mutableStateOf<String?>(null) }
+    var quickDateSelection by rememberSaveable(current) { mutableStateOf(matchingDatePreset(current.fromDateMs, current.toDateMs)) }
+    var calendarField by rememberSaveable { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var sizeHelpExpanded by remember { mutableStateOf(false) }
-    var advancedExpanded by remember(current) {
+    var sizeHelpExpanded by rememberSaveable { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable(current) {
         mutableStateOf(
             current.mimeType.isNotBlank() ||
                 current.orientation != null || current.minPixels != null ||
@@ -358,7 +358,7 @@ internal fun FilterDialogContent(
     }
     BackHandler(enabled = calendarField != null) { calendarField = null }
     Surface(
-        modifier = modifier.windowInsetsPadding(WindowInsets.ime),
+        modifier = modifier,
         shape = RoundedCornerShape(0.dp),
         color = AppBackground,
         border = null,

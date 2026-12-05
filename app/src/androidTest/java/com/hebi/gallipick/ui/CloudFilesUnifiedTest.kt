@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -402,6 +403,38 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithText("현재 결과 ${page}개 선택").assertIsDisplayed()
         chooseSource("cloud")
         compose.onNodeWithText("현재 결과", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun unifiedGridAddsMoreFilesOnScroll() = verifyProgressivePaging(listView = false)
+
+    @Test fun unifiedListAddsMoreFilesOnScroll() = verifyProgressivePaging(listView = true)
+
+    private fun verifyProgressivePaging(listView: Boolean) {
+        val page = CloudGalleryPerformancePolicy.PAGE_SIZE
+        val total = page + 5
+        val devices = (1 until total).map { index ->
+            local.copy(uri = "${local.uri}/$index", id = local.id + index,
+                displayName = "local-$index.jpg", dateTakenMs = local.dateTakenMs + index)
+        }
+        compose.setContent {
+            GalliPickTheme {
+                Surface(Modifier.requiredSize(420.dp, 850.dp)) {
+                    FilesScreenContent(
+                        state = AppUiState(access = MediaAccess.FULL, items = devices,
+                            filtered = devices, fileListView = listView),
+                        wide = false, trash = {}, open = {}, requestAccess = {},
+                        actions = actions(), cloudFiles = cloudState(),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("표시 $page/${total}개").assertIsDisplayed()
+        compose.onNodeWithContentDescription("기기와 클라우드 미디어 파일 목록")
+            .performScrollToKey("pagination:after:$page")
+        compose.onNodeWithText("표시 $total/${total}개").assertIsDisplayed()
+        compose.onNodeWithContentDescription("기기와 클라우드 미디어 파일 목록")
+            .performScrollToKey("device:${devices.first().uri}")
+        compose.onNodeWithText(devices.first().displayName).assertIsDisplayed()
     }
 
     @Test fun offlineCloudCatalogStaysBrowsableWithoutDevicePermission() {

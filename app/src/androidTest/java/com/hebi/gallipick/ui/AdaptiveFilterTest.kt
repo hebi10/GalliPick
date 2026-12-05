@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import kotlinx.coroutines.awaitCancellation
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,29 @@ class AdaptiveFilterTest {
         assertTrue(apply.right <= cancel.left && cancel.right <= resetBounds.left)
         reset.performClick()
         compose.runOnIdle { assertEquals(MediaFilter(), applied) }
+    }
+
+    @Test fun filterDraftSurvivesSavedStateWithoutApplyingItYet() {
+        val restoration = StateRestorationTester(compose)
+        var applied: MediaFilter? = null
+        restoration.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(.6f)) {
+                    Box(Modifier.requiredSize(360.dp, 700.dp)) {
+                        FilterDialogContent(MediaFilter(), emptyList(), { applied = it }, {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("고급 조건 열기").performScrollTo().performClick()
+        compose.onNodeWithText("파일 이름 검색").performScrollTo().performTextReplacement("여행")
+        compose.runOnIdle { assertNull(applied) }
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("고급 조건 접기").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("여행").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("필터 적용").performClick()
+        compose.runOnIdle { assertEquals("여행", applied?.query) }
     }
 
     @Test fun narrowFormExplicitlyRevealsAdvancedConditionsAndAppliesTheirValues() {

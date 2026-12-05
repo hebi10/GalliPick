@@ -127,7 +127,7 @@ internal fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        listOf<Int?>(null, 3, 4, 5, 6).forEach { columns ->
+                        listOf<Int?>(null, 2, 3, 4, 5, 6).forEach { columns ->
                             FilterChip(
                                 selected = state.fileGridColumns == columns,
                                 onClick = { vm.setFileGridColumns(columns) },

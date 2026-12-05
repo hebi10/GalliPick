@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,7 +28,10 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +52,7 @@ import com.hebi.gallipick.domain.DateField
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.SortField
+import kotlinx.coroutines.flow.first
 
 internal fun galleryItemKey(entry: GalleryEntry): String = when (val key = entry.key) {
     is GalleryEntryKey.Device -> "device:" + key.uri
@@ -74,8 +80,23 @@ internal fun UnifiedFilesList(
     gridColumns: Int? = null,
     dragSelectionSession: Any?,
     addSelected: (List<MediaItem>) -> Unit,
+    hasMore: Boolean = false,
+    loadNextPage: () -> Unit = {},
 ) {
     val groups = remember(entries, filter) { FileSections.unified(entries, filter) }
+    val dateField = FileSections.dateField(filter)
+    val listState = rememberLazyListState()
+    val pageEndKey = if (hasMore) "pagination:after:${entries.size}" else null
+    val onLoadNextPage = rememberUpdatedState(loadNextPage)
+    LaunchedEffect(gridView, pageEndKey) {
+        if (pageEndKey != null) {
+            snapshotFlow {
+                if (gridView) gridState.layoutInfo.visibleItemsInfo.any { it.key == pageEndKey }
+                else listState.layoutInfo.visibleItemsInfo.any { it.key == pageEndKey }
+            }.first { it }
+            onLoadNextPage.value()
+        }
+    }
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val tabletGrid = wide && availableWidth >= 720.dp
     val dragItems = remember(entries, source) {
@@ -96,7 +117,7 @@ internal fun UnifiedFilesList(
             if (groups.isNotEmpty()) {
                 groups.forEach { group ->
                     item(key = "section:${group.title}", span = { GridItemSpan(maxLineSpan) }) {
-                        FileSectionHeader(group.title, group.items.size, filter.dateField.takeIf { group.isDate },
+                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
                             group.isDate && group.items.any { it.device?.let { media -> media.dateTakenMs <= 0 && media.dateAddedMs > 0 } == true })
                     }
                     items(group.items, key = ::galleryItemKey) { item ->
@@ -110,9 +131,13 @@ internal fun UnifiedFilesList(
                         backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails)
                 }
             }
+            if (pageEndKey != null) {
+                item(key = pageEndKey, span = { GridItemSpan(maxLineSpan) }) {
+                    Spacer(Modifier.height(1.dp))
+                }
+            }
         }
     } else {
-        val listState = rememberLazyListState()
         LazyColumn(
             state = listState,
             modifier = modifier.fileDragSelection(listState, dragSelectionSession, dragItems, selected, addSelected)
@@ -123,19 +148,22 @@ internal fun UnifiedFilesList(
             if (groups.isNotEmpty()) {
                 groups.forEach { group ->
                     item(key = "section:${group.title}") {
-                        FileSectionHeader(group.title, group.items.size, filter.dateField.takeIf { group.isDate },
+                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
                             group.isDate && group.items.any { it.device?.let { media -> media.dateTakenMs <= 0 && media.dateAddedMs > 0 } == true })
                     }
                     listItems(group.items, key = ::galleryItemKey) { item ->
-                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, true, false, filter.dateField,
+                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, true, false, dateField,
                             backup, accountUid, autoLoadThumbnails)
                     }
                 }
             } else {
                 listItems(entries, key = ::galleryItemKey) { item ->
-                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, true, false, filter.dateField,
+                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, true, false, dateField,
                         backup, accountUid, autoLoadThumbnails)
                 }
+            }
+            if (pageEndKey != null) {
+                item(key = pageEndKey) { Spacer(Modifier.height(1.dp)) }
             }
         }
     }

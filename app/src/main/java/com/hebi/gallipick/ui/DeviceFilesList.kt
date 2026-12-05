@@ -46,6 +46,7 @@ internal fun DeviceFilesList(
     onOpen: (MediaItem) -> Unit,
     modifier: Modifier,
 ) {
+    val dateField = FileSections.dateField(activeFilter)
     val dragItems = remember(visibleDeviceItems) { visibleDeviceItems.associateBy(MediaItem::uri) }
     if (gridView) {
         if (requestedColumns != null) {
@@ -69,7 +70,7 @@ internal fun DeviceFilesList(
             if (fileSections.isNotEmpty()) {
                 fileSections.forEach { group ->
                     item(key = "section:${group.title}", span = { GridItemSpan(maxLineSpan) }) {
-                        FileSectionHeader(group.title, group.items.size, activeFilter.dateField.takeIf { group.isDate },
+                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
                             group.isDate && group.items.any { it.dateTakenMs <= 0 && it.dateAddedMs > 0 })
                     }
                     items(group.items, key = { it.uri }) { item ->
@@ -108,7 +109,7 @@ internal fun DeviceFilesList(
             if (fileSections.isNotEmpty()) {
                 fileSections.forEach { group ->
                     item(key = "section:${group.title}") {
-                        FileSectionHeader(group.title, group.items.size, activeFilter.dateField.takeIf { group.isDate },
+                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
                             group.isDate && group.items.any { it.dateTakenMs <= 0 && it.dateAddedMs > 0 })
                     }
                     listItems(group.items, key = { it.uri }) { item ->
@@ -116,7 +117,7 @@ internal fun DeviceFilesList(
                             { actions.toggleSelection(item.uri) }, { onOpen(item) },
                             activeFilter.sortField, listView = true,
                             selectionMode = selectionMode,
-                            dateMs = MediaQuery.dateOf(item, activeFilter.dateField),
+                            dateMs = MediaQuery.dateOf(item, dateField),
                             ocrText = if (showOcrText)
                                 ocrRows[item.uri]?.recognizedText else null,
                             ocrQuery = ocrQuery, hasCloudOriginal = item.uri in backedUpDeviceUris)
