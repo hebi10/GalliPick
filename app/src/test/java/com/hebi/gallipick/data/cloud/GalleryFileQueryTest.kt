@@ -80,6 +80,33 @@ class GalleryFileQueryTest {
     }
 
     @Test
+    fun allSourceCloudOnlyMatchDoesNotExposeLinkedDeviceCopy() {
+        val local = device()
+        val original = cloud().copy(
+            uploadId = "$hash-${local.sizeBytes}", displayName = "이전이름.jpg",
+            mimeType = local.mimeType, sizeBytes = local.sizeBytes, sourceFolders = listOf("Pictures/Previous"),
+        )
+        val proof = VerifiedGalleryMatch(
+            "owner", local.uri, local.fingerprint, local.volumeVersion, original.uploadId, original.sha256,
+        )
+        val catalog = combineGalleryCatalog(
+            listOf(local), CloudGallerySnapshot("owner", listOf(original)), "owner", listOf(proof),
+        )
+        for (filter in listOf(MediaFilter(query = "이전이름"), MediaFilter(folder = "Pictures/Previous/"))) {
+            val result = GalleryFileQuery.apply(catalog, filter, GallerySourceFilter.ALL).single()
+            assertEquals(GallerySource.CLOUD, result.source)
+            assertEquals(original.displayName, result.displayName)
+            assertEquals(catalog.single().key, result.key)
+            assertTrue(GalleryFileQuery.apply(catalog, filter, GallerySourceFilter.DEVICE).isEmpty())
+        }
+        val deviceResult = GalleryFileQuery.apply(
+            catalog, MediaFilter(query = "봄꽃"), GallerySourceFilter.ALL,
+        ).single()
+        assertEquals(GallerySource.BOTH, deviceResult.source)
+        assertEquals(local, deviceResult.device)
+    }
+
+    @Test
     fun unsupportedLocalOnlyFlagsCannotPretendCloudMetadataExists() {
         for (filter in listOf(MediaFilter(favoritesOnly = true),
             MediaFilter(protectedOnly = true), MediaFilter(downloadsOnly = true))) {
