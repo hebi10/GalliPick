@@ -97,7 +97,7 @@ internal fun GalliPickApp(
     var selectedDestination by rememberSaveable { mutableStateOf(Destination.HOME) }
     var filesSearchVisible by rememberSaveable { mutableStateOf(false) }
     var resumeFileDetailVersion by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
-    var adRemovalOrigin by rememberSaveable { mutableStateOf<Destination?>(null) }
+    var billingOrigin by rememberSaveable { mutableStateOf<Destination?>(null) }
     val destination = if (selectedDestination in destinations) selectedDestination else Destination.HOME
     var cloudBillingVisible by remember { mutableStateOf(false) }
     var cloudOverviewVisible by remember { mutableStateOf(true) }
@@ -135,7 +135,7 @@ internal fun GalliPickApp(
     fun navigate(destinationValue: Destination) {
         vm.rewardedAnalysis.close()
         if (destination == Destination.FILES && destinationValue != Destination.FILES) closeFilesSearch()
-        if (adRemovalOrigin == Destination.FILES && destinationValue != Destination.FILES) {
+        if (billingOrigin == Destination.FILES && destinationValue != Destination.FILES) {
             resumeFileDetailVersion = null
         }
         if ((destination == Destination.FILES && destinationValue != Destination.FILES) ||
@@ -144,12 +144,12 @@ internal fun GalliPickApp(
             vm.clearSelection()
         }
         subscreen = AppSubscreen.Main
-        adRemovalOrigin = null
+        billingOrigin = null
         selectedDestination = destinationValue
     }
-    fun openAdRemoval(origin: Destination) {
+    fun openBilling(origin: Destination) {
         navigate(Destination.CLOUD)
-        adRemovalOrigin = origin
+        billingOrigin = origin
     }
     fun openTrash(origin: Destination) {
         if (subscreen is AppSubscreen.Trash) return
@@ -159,16 +159,12 @@ internal fun GalliPickApp(
     fun requestFileCloudAccess(item: MediaItem) {
         val connection = cloudConnection ?: return
         when (cloudFiles.detailAccess) {
-            DetailCloudAccess.SIGN_IN -> if (activity != null) {
-                scope.launch { connection.chooseAccount(activity) }
-            } else {
-                openAdRemoval(Destination.FILES)
+            DetailCloudAccess.SIGN_IN -> activity?.let { scope.launch { connection.chooseAccount(it) } }
+            DetailCloudAccess.PLAN_REQUIRED -> {
+                openBilling(Destination.FILES)
                 resumeFileDetailVersion = item.detailVersion()
             }
-            DetailCloudAccess.CHECK_ACCESS, DetailCloudAccess.PLAN_REQUIRED -> {
-                openAdRemoval(Destination.FILES)
-                resumeFileDetailVersion = item.detailVersion()
-            }
+            DetailCloudAccess.CHECK_ACCESS -> navigate(Destination.CLOUD)
             else -> Unit
         }
     }
@@ -229,7 +225,7 @@ internal fun GalliPickApp(
     }
     val secondaryScreenVisible = subscreen != AppSubscreen.Main
     val mainTabVisible = !secondaryScreenVisible && result == null &&
-        (destination != Destination.CLOUD || (cloudOverviewVisible && !dedicatedBilling && adRemovalOrigin == null))
+        (destination != Destination.CLOUD || (cloudOverviewVisible && !dedicatedBilling && billingOrigin == null))
     val showAdPreviews = adPreviewEnabled && adRemoval == AdRemovalStatus.NOT_PURCHASED
     var openingAdPending by rememberSaveable { mutableStateOf(true) }
     var exitConfirmationVisible by rememberSaveable { mutableStateOf(false) }
@@ -443,7 +439,7 @@ internal fun GalliPickApp(
                                             state, onRequestPermission, navigateFiles, ::openDuplicates,
                                             { navigate(Destination.CLEANUP) }, ::openReviewInbox,
                                             openAdRemoval = if (showAdRemovalOffer && adRemoval == AdRemovalStatus.NOT_PURCHASED) {
-                                                { openAdRemoval(Destination.HOME) }
+                                                { openBilling(Destination.HOME) }
                                             } else null,
                                             openHistory = { openCleanupHistory(Destination.HOME) },
                                             openTrash = { openTrash(Destination.HOME) },
@@ -451,10 +447,13 @@ internal fun GalliPickApp(
                                         )
                                         Destination.FILES -> FilesScreen(state, vm, wide, onTrash, onOpenMedia, onRequestPermission,
                                              cloudFiles = cloudFiles, openCloud = { navigate(Destination.CLOUD) },
+                                             openCloudPlans = {
+                                                 if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
+                                             },
                                              showSearch = filesSearchVisible,
                                              resumeDetailVersion = resumeFileDetailVersion,
                                              onDetailResumed = { resumeFileDetailVersion = null },
-                                             onCloudSignInFromDetail = ::requestFileCloudAccess,
+                                             onCloudAccessFromDetail = ::requestFileCloudAccess,
                                              onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired })
                                         Destination.CLEANUP -> CleanupScreen(
                                             state, onOpenDuplicates = ::openDuplicates,
@@ -471,9 +470,10 @@ internal fun GalliPickApp(
                                         Destination.CLOUD -> if (cloudContent != null && cloudConnection != null) {
                                             CloudScreen(
                                                 cloudConnection,
-                                                onBackFromAdRemoval = adRemovalOrigin?.let { origin ->
+                                                onBackFromCheckout = billingOrigin?.let { origin ->
                                                     { navigate(origin) }
                                                 },
+                                                showCloudPlans = billingOrigin == Destination.FILES,
                                                 onBillingScreenVisible = { visible ->
                                                     cloudBillingVisible = visible
                                                     onBillingScreenVisible(visible)
@@ -489,7 +489,7 @@ internal fun GalliPickApp(
                                             adsPrivacyOptionsRequired = adsPrivacyOptionsRequired,
                                             onAdsPrivacyOptions = onAdsPrivacyOptions,
                                             openAdRemoval = if (showAdRemovalSettings) {
-                                                { openAdRemoval(Destination.SETTINGS) }
+                                                { openBilling(Destination.SETTINGS) }
                                             } else null,
                                             adRemoval = adRemoval,
                                             photoListView = state.fileListView,

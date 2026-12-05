@@ -32,6 +32,8 @@ internal data class CloudBackupAccessObservation(
     val access: CloudBackupAccess?,
     val mayReadCatalog: Boolean?,
     val checkFailure: Exception? = null,
+    val cloudSubscriptionExpiresAtMillis: Long? = null,
+    val hasConfirmedCatalogAccess: Boolean = false,
 )
 
 internal class CloudBackupAccessState(
@@ -46,6 +48,13 @@ internal class CloudBackupAccessState(
             val access = if (development) plan.developmentBackupAccess() else plan.productionBackupAccess()
             latest.value = CloudBackupAccessObservation(
                 uid, access, mayReadCatalog = access != null && plan.cloudReadAllowed != false,
+                cloudSubscriptionExpiresAtMillis = plan.expiresAtMs.takeIf {
+                    plan.activeCloudProductId(System.currentTimeMillis()) != null
+                },
+                // Older server plans report stored bytes without a separate read entitlement.
+                hasConfirmedCatalogAccess = development || plan.cloudReadAllowed == true ||
+                    (plan.cloudReadAllowed == null && plan.usedBytes > 0L) ||
+                    access?.lastKnownRemainingBytes != null,
             )
         }
     }
@@ -59,8 +68,8 @@ internal class CloudBackupAccessState(
                 it.permissionDenied || it.result == CloudBackupResult.TEST_ACCESS_REQUIRED
             } == true
             val access = previous?.access ?: CloudBackupAccess.development.takeIf { development && previous == null }
-            CloudBackupAccessObservation(uid, access.takeUnless { invalidatedAccess },
-                previous?.mayReadCatalog, checkFailure = error)
+            val observation = previous ?: CloudBackupAccessObservation(uid, access = null, mayReadCatalog = null)
+            observation.copy(access = access.takeUnless { invalidatedAccess }, checkFailure = error)
         }
     }
 

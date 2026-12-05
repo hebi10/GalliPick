@@ -182,6 +182,31 @@ class CloudBillingPolicyTest {
         assertNull(state.forAccount("owner-a"))
     }
 
+    @Test fun backupObservationKeepsVerifiedCloudSubscriptionOnlyForItsOwner() {
+        val product = checkNotNull(productionBillingProduct("gallipick_cloud_10gb", "monthly"))
+        val expiry = System.currentTimeMillis() + 60_000L
+        var uid = "subscriber"
+        val state = CloudBackupAccessState { uid }
+        val plan = CloudBillingPlan(enabled = true, products = listOf(product),
+            activeProductId = product.productId, expiresAtMs = expiry, cloudReadAllowed = false)
+        state.observe(uid, plan)
+        assertEquals(expiry, state.observations.value?.cloudSubscriptionExpiresAtMillis)
+        assertFalse(checkNotNull(state.observations.value).hasConfirmedCatalogAccess)
+
+        state.observe(uid, plan.copy(cloudReadAllowed = true))
+        state.observeReadCheckFailure(uid, cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT))
+        assertEquals(expiry, state.observations.value?.cloudSubscriptionExpiresAtMillis)
+        assertTrue(checkNotNull(state.observations.value).hasConfirmedCatalogAccess)
+
+        uid = "ad-free"
+        state.clearForAccountChange()
+        state.observeReadCheckFailure(uid, cloudBackupNetworkError(CloudBackupNetworkFailure.CONNECTION))
+        assertNull(state.observations.value?.cloudSubscriptionExpiresAtMillis)
+        state.observe(uid, plan.copy(activeProductId = null, adFreeProductId = GALLIPICK_STANDALONE_AD_FREE,
+            adFreeExpiresAtMs = expiry))
+        assertNull(state.observations.value?.cloudSubscriptionExpiresAtMillis)
+    }
+
     @Test fun replacementsUseActualCurrentPriceAndKeepTheSameBillingPeriod() {
         val current = CloudBillingProduct("gallipick_cloud_50gb", "monthly", 50_000_000_000L)
         val smaller = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)

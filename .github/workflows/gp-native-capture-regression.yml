@@ -5,6 +5,8 @@ on:
       - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudCheckoutUiTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudFilesUnifiedTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudScreenNavigationTest.kt'
       - '.github/workflows/gp-native-capture-regression.yml'
   workflow_dispatch:
 permissions:
@@ -22,7 +24,11 @@ jobs:
         com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
         com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
-        com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable
+        com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable,
+        com.hebi.gallipick.ui.CloudFilesUnifiedTest#unentitledCloudActionsOpenPlansWithoutReportingCatalogErrors,
+        com.hebi.gallipick.ui.CloudFilesUnifiedTest#cloudFailureUsesOneDialogAndRetryKeepsDeviceFilesAvailable,
+        com.hebi.gallipick.ui.CloudFilesUnifiedTest#explicitReadDenialSkipsCatalogButAReadOnlyAccountCanBrowse,
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#filesCheckoutShowsCloudPlansBeforeSignInAndReturnsToFiles
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,23 +69,22 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
           import xml.etree.ElementTree as ET
           reports = list(Path('app/build/outputs/androidTest-results/connected/debug').glob('TEST-*.xml'))
           assert len(reports) == 1, 'Expected one device test result XML'
           root = ET.parse(reports[0]).getroot()
           cases = root.findall('.//testcase')
-          capture = [c for c in cases if c.get('classname') == 'com.hebi.gallipick.NativeScreenCaptureTest' and c.get('name') == 'captureRealActivityWithExampleMedia']
-          navigation = [c for c in cases if c.get('classname') == 'com.hebi.gallipick.ui.ReferenceNavigationFlowTest']
-          checkout = [c for c in cases if c.get('classname') == 'com.hebi.gallipick.ui.CloudCheckoutUiTest']
-          expected_checkout = {
-              'closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable',
-              'closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable',
-          }
-          assert len(capture) == 1, 'Missing native capture regression'
-          assert any(c.get('name') == 'fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect' for c in navigation), 'Missing BackHandler regression'
-          assert len(checkout) == len(expected_checkout) and {c.get('name') for c in checkout} == expected_checkout, 'Missing checkout regression'
-          assert len(cases) == len(capture) + len(navigation) + len(checkout), 'Unexpected test selection'
+          selectors = [selector.strip() for selector in os.environ['FOCUSED_TESTS'].split(',')]
+          classes = {selector for selector in selectors if '#' not in selector}
+          methods = {tuple(selector.split('#', 1)) for selector in selectors if '#' in selector}
+          actual = {(case.get('classname'), case.get('name')) for case in cases}
+          assert methods <= actual, 'Missing requested methods: ' + str(methods - actual)
+          assert classes <= {classname for classname, _ in actual}, 'Missing requested test class'
+          assert all(classname in classes or (classname, method) in methods for classname, method in actual), 'Unexpected test selection'
+          assert ('com.hebi.gallipick.ui.ReferenceNavigationFlowTest',
+                  'fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect') in actual, 'Missing BackHandler regression'
           for case in cases:
               assert not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped')), 'Regression failed or was skipped: ' + str(case.attrib)
           print(f'Verified {len(cases)} actual passing device regression cases.')

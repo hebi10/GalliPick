@@ -91,10 +91,11 @@ internal val LocalCheckoutAccountChange = staticCompositionLocalOf<(suspend (Act
 @Composable
 internal fun CloudScreen(
     connection: CloudAccountConnection,
-    onBackFromAdRemoval: (() -> Unit)? = null,
+    onBackFromCheckout: (() -> Unit)? = null,
     onBillingScreenVisible: (Boolean) -> Unit = {},
     showSecretCloud: Boolean = false,
     onOverviewVisible: (Boolean) -> Unit = {},
+    showCloudPlans: Boolean = false,
     content: @Composable (CloudRoute) -> Unit,
 ) {
     val account by connection.session.account.collectAsStateWithLifecycle()
@@ -121,8 +122,8 @@ internal fun CloudScreen(
         }
     }
     val requested = when {
-        canOpenBilling && onBackFromAdRemoval != null ->
-            if (account != null) CloudRoute.BILLING else CloudRoute.BILLING_SIGN_IN
+        canOpenBilling && onBackFromCheckout != null ->
+            if (account != null || showCloudPlans) CloudRoute.BILLING else CloudRoute.BILLING_SIGN_IN
         canOpenBilling && (checkoutSignInPending || switchingCheckoutAccount ||
             (checkoutUid != null && checkoutUid == accountUid && access != CloudAccessState.SIGNING_OUT)) ->
             CloudRoute.BILLING
@@ -136,7 +137,7 @@ internal fun CloudScreen(
         CloudRoute.SECRET -> if (showSecretCloud) requested else CloudRoute.OVERVIEW
         else -> requested
     }
-    val onBack = onBackFromAdRemoval ?: {
+    val onBack = onBackFromCheckout ?: {
         checkoutUid = null
         checkoutSignInPending = false
         switchingCheckoutAccount = false
