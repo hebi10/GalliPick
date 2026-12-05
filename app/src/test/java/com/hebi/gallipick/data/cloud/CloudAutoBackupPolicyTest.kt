@@ -35,7 +35,7 @@ class CloudAutoBackupPolicyTest {
             allowed,
         )
 
-        assertEquals(listOf(allowed), cloudAutoBackupCandidates(folder, candidates, emptySet()))
+        assertEquals(listOf(allowed), cloudAutoBackupBatch(folder, candidates, emptySet()).items)
     }
 
     @Test
@@ -48,19 +48,39 @@ class CloudAutoBackupPolicyTest {
 
         assertNotEquals(originalVersionId, cloudAutoBackupVersion(changed))
         assertNotEquals(originalVersionId, cloudAutoBackupVersion(previousVolume))
-        assertEquals(emptyList<MediaItem>(), cloudAutoBackupCandidates(folder, listOf(handled), setOf(originalVersionId)))
-        assertEquals(listOf(changed), cloudAutoBackupCandidates(folder, listOf(changed), setOf(originalVersionId)))
+        assertEquals(emptyList<MediaItem>(), cloudAutoBackupBatch(folder, listOf(handled), setOf(originalVersionId)).items)
+        assertEquals(listOf(changed), cloudAutoBackupBatch(folder, listOf(changed), setOf(originalVersionId)).items)
     }
 
     @Test
-    fun eachRunPicksAtMostTwoDistinctMostRecentUnprocessedOriginals() {
+    fun eachRunProcessesABoundedBatchAndKeepsEarlierFilesAheadOfNewArrivals() {
         val folder = CloudAutoBackupFolder("external_primary", "DCIM/Camera/")
-        val newest = item(8)
-        val candidates = listOf(item(2), newest, item(5), newest, item(9))
+        val existing = (1L..30L).map(::item)
+        val first = cloudAutoBackupBatch(folder, existing.asReversed() + existing.last(), emptySet())
+        assertEquals(30, first.pendingCount)
+        assertEquals(existing.take(AUTO_BACKUP_BATCH_SIZE), first.items)
 
+        val next = cloudAutoBackupBatch(folder, existing + item(31), first.items.map(::cloudAutoBackupVersion).toSet())
+        assertEquals(7, next.pendingCount)
+        assertEquals((25L..31L).map(::item), next.items)
+    }
+
+    @Test
+    fun anExistingFullLegacyHistoryDoesNotStopNewVersions() {
+        val folder = CloudAutoBackupFolder("external_primary", "DCIM/Camera/")
+        val handled = (1L..512L).map(::item)
+        val extra = item(513)
+        val batch = cloudAutoBackupBatch(folder, handled + extra, handled.map(::cloudAutoBackupVersion).toSet())
+
+        assertEquals(1, batch.pendingCount)
+        assertEquals(listOf(extra), batch.items)
+    }
+
+    @Test
+    fun previousConsentKeyRemainsValidAfterUpgrade() {
         assertEquals(
-            listOf(newest, item(5)),
-            cloudAutoBackupCandidates(folder, candidates, setOf(cloudAutoBackupVersion(item(9)))),
+            "46476ea21dfc2b34c78f2de0ddd2655a21239a4b6dcbef2f8d558a6699e287db",
+            autoBackupOwnerKey("owner-one"),
         )
     }
 

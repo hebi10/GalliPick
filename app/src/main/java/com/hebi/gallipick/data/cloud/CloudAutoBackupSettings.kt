@@ -24,20 +24,25 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal enum class CloudAutoBackupStatus {
-    WAITING, VERIFIED, NO_NEW_FILES, PERMISSION_REQUIRED, WIFI_AND_CHARGING_REQUIRED,
-    CLOUD_UNAVAILABLE, LIMIT_REACHED, RETRY_SCHEDULED, ERROR,
+    WAITING, CONTINUING, VERIFIED, NO_NEW_FILES, SKIPPED_FILES, PERMISSION_REQUIRED, WIFI_AND_CHARGING_REQUIRED,
+    CLOUD_UNAVAILABLE, QUOTA_REACHED, RETRY_SCHEDULED, ERROR,
 }
 
 internal data class CloudAutoBackupSchedule(
     val consent: CloudAutoBackupConsent,
-    val verified: Set<String>,
-    val skipped: Set<String>,
+    val verifiedCount: Int,
+    val skippedCount: Int,
+    val pendingCount: Int?,
     val status: CloudAutoBackupStatus,
 )
 
 internal class CloudAutoBackupSettings(context: Context) {
     private val appContext = context.applicationContext
     private val store = appContext.getSharedPreferences("cloud-auto-backup", Context.MODE_PRIVATE)
+    private val history: CloudAutoBackupHistory
+        get() = synchronized(historyLock) {
+            historyDatabase ?: CloudAutoBackupHistory(appContext).also { historyDatabase = it }
+        }
 
     fun current(): CloudAutoBackupSchedule? = synchronized(lock) {
         val owner = store.getString("owner", null) ?: return null
@@ -47,8 +52,9 @@ internal class CloudAutoBackupSettings(context: Context) {
         val folder = CloudAutoBackupFolder(volume, path).takeIf { it.isValid } ?: return null
         CloudAutoBackupSchedule(
             CloudAutoBackupConsent(owner, lease, folder),
-            store.getStringSet("verified", emptySet()).orEmpty().toSet(),
-            store.getStringSet("skipped", emptySet()).orEmpty().toSet(),
+            store.getInt(VERIFIED_COUNT, store.getStringSet(LEGACY_VERIFIED, null)?.size ?: 0),
+            store.getInt(SKIPPED_COUNT, store.getStringSet(LEGACY_SKIPPED, null)?.size ?: 0),
+            store.getInt(PENDING_COUNT, -1).takeIf { it >= 0 },
             CloudAutoBackupStatus.entries.firstOrNull { it.name == store.getString("status", null) }
                 ?: CloudAutoBackupStatus.WAITING,
         )
@@ -74,13 +80,8 @@ internal class CloudAutoBackupSettings(context: Context) {
         editMutex.withLock {
             if (!folder.isValid || !isStillAllowed()) return@withLock false
             val consent = CloudAutoBackupConsent(autoBackupOwnerKey(uid, namespace), UUID.randomUUID().toString(), folder)
-            val work = PeriodicWorkRequestBuilder<CloudAutoBackupWorker>(6, TimeUnit.HOURS)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
-                    .setRequiresCharging(true).build())
-                .setInitialDelay(30, TimeUnit.SECONDS)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
-                .setInputData(workDataOf(LEASE to consent.lease))
-                .build()
+            val previous = current()?.consent
+            val work = periodicRequest(consent)
             ensureActive()
             // Finish recording consent once WorkManager begins replacing the old schedule.
             withContext(NonCancellable) {
@@ -90,11 +91,14 @@ internal class CloudAutoBackupSettings(context: Context) {
                         .result.get()
                     val saved = synchronized(lock) {
                         store.edit().clear().putString("owner", consent.ownerKey).putString(LEASE, consent.lease)
-                            .putString("volume", folder.volume).putString("folder", folder.relativePath).commit()
+                            .putString("volume", folder.volume).putString("folder", folder.relativePath)
+                            .putInt(SCHEDULE_VERSION, CURRENT_SCHEDULE_VERSION).commit()
                     }
                     if (!saved) {
                         clear(consent)
                         workManager.cancelUniqueWork(WORK_NAME)
+                    } else if (previous != null) {
+                        forgetHistory(previous)
                     }
                     saved
                 } catch (exception: CancellationException) {
@@ -113,9 +117,33 @@ internal class CloudAutoBackupSettings(context: Context) {
             val cleared = clear(consent)
             // Consent removal stops a running job even if a WorkManager cancellation cannot be written.
             WorkManager.getInstance(appContext).cancelUniqueWork(WORK_NAME)
+            if (cleared) forgetHistory(consent)
             cleared
         }
     }
+
+    suspend fun updateExistingSchedule(consent: CloudAutoBackupConsent): Boolean = withContext(Dispatchers.IO) {
+        editMutex.withLock {
+            if (!matches(consent)) return@withLock false
+            if (store.getInt(SCHEDULE_VERSION, 0) == CURRENT_SCHEDULE_VERSION) return@withLock true
+            // UPDATE keeps the existing work ID and leaves a running job alone.
+            WorkManager.getInstance(appContext)
+                .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, periodicRequest(consent))
+                .result.get()
+            synchronized(lock) {
+                matches(consent) && store.edit().putInt(SCHEDULE_VERSION, CURRENT_SCHEDULE_VERSION).commit()
+            }
+        }
+    }
+
+    private fun periodicRequest(consent: CloudAutoBackupConsent) =
+        PeriodicWorkRequestBuilder<CloudAutoBackupWorker>(AUTO_BACKUP_INTERVAL_MINUTES, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
+                .setRequiresCharging(true).build())
+            .setInitialDelay(30, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+            .setInputData(workDataOf(LEASE to consent.lease))
+            .build()
 
     private fun clear(consent: CloudAutoBackupConsent): Boolean = synchronized(lock) {
         if (current()?.consent != consent) true else store.edit().clear().commit()
@@ -125,21 +153,64 @@ internal class CloudAutoBackupSettings(context: Context) {
         consent.lease == store.getString(LEASE, null) && consent.ownerKey == store.getString("owner", null)
     }
 
-    fun status(consent: CloudAutoBackupConsent, status: CloudAutoBackupStatus) = synchronized(lock) {
-        if (matches(consent)) store.edit().putString("status", status.name).apply()
+    fun status(consent: CloudAutoBackupConsent, status: CloudAutoBackupStatus, pendingCount: Int? = null) =
+        synchronized(lock) {
+            if (matches(consent)) {
+                store.edit().putString("status", status.name).apply {
+                    if (pendingCount != null) putInt(PENDING_COUNT, pendingCount)
+                }.apply()
+            }
+        }
+
+    fun processedVersions(consent: CloudAutoBackupConsent): Set<String>? = synchronized(historyLock) {
+        val (verified, skipped) = synchronized(lock) {
+            if (!matches(consent)) return null
+            store.getStringSet(LEGACY_VERIFIED, null).orEmpty().toSet() to
+                store.getStringSet(LEGACY_SKIPPED, null).orEmpty().toSet()
+        }
+        history.importLegacy(consent.lease, verified, skipped)
+        val snapshot = history.snapshot(consent.lease)
+        synchronized(lock) {
+            if (!matches(consent)) return null
+            store.edit().remove(LEGACY_VERIFIED).remove(LEGACY_SKIPPED)
+                .putInt(VERIFIED_COUNT, snapshot.verifiedCount).putInt(SKIPPED_COUNT, snapshot.skippedCount).apply()
+        }
+        snapshot.versions
     }
 
-    fun record(consent: CloudAutoBackupConsent, version: String, verified: Boolean): Boolean = synchronized(lock) {
-        val state = current()?.takeIf { it.consent == consent } ?: return false
-        if (state.verified.size + state.skipped.size >= AUTO_BACKUP_HISTORY_LIMIT) return false
-        val (key, versions) = if (verified) "verified" to state.verified else "skipped" to state.skipped
-        store.edit().putStringSet(key, versions + version).commit()
+    fun record(consent: CloudAutoBackupConsent, version: String, verified: Boolean, pendingCount: Int): Boolean =
+        synchronized(historyLock) {
+            if (!matches(consent)) return false
+            val added = history.record(consent.lease, version, verified)
+            synchronized(lock) {
+                if (!matches(consent)) return false
+                store.edit().putInt(PENDING_COUNT, pendingCount).apply {
+                    if (added) {
+                        val key = if (verified) VERIFIED_COUNT else SKIPPED_COUNT
+                        putInt(key, store.getInt(key, 0) + 1)
+                    }
+                }.apply()
+            }
+            true
+        }
+
+    private fun forgetHistory(consent: CloudAutoBackupConsent) = synchronized(historyLock) {
+        runCatching { history.forget(consent.lease) }
     }
 
     companion object {
         const val LEASE = "cloud-auto-backup-lease"
         private const val WORK_NAME = "gallipick-cloud-auto-backup"
+        private const val SCHEDULE_VERSION = "schedule-version"
+        private const val CURRENT_SCHEDULE_VERSION = 2
+        private const val LEGACY_VERIFIED = "verified"
+        private const val LEGACY_SKIPPED = "skipped"
+        private const val VERIFIED_COUNT = "verified-count"
+        private const val SKIPPED_COUNT = "skipped-count"
+        private const val PENDING_COUNT = "pending-count"
         private val lock = Any()
+        private val historyLock = Any()
+        private var historyDatabase: CloudAutoBackupHistory? = null
         private val editMutex = Mutex()
     }
 }

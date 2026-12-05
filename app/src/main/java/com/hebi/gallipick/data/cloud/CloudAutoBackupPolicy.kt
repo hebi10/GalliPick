@@ -4,8 +4,9 @@ import com.hebi.gallipick.domain.MediaItem
 import java.security.MessageDigest
 import java.util.Locale
 
-internal const val AUTO_BACKUP_BATCH_SIZE = 2
-internal const val AUTO_BACKUP_HISTORY_LIMIT = 512
+internal const val AUTO_BACKUP_BATCH_SIZE = 24
+internal const val AUTO_BACKUP_INTERVAL_MINUTES = 15L
+internal const val AUTO_BACKUP_START_WINDOW_MILLIS = 6 * 60 * 1000L
 
 internal data class CloudAutoBackupFolder(val volume: String, val relativePath: String) {
     fun contains(item: MediaItem): Boolean = volume == item.volume && relativePath == item.relativePath
@@ -34,21 +35,37 @@ internal fun autoBackupOwnerKey(uid: String, namespace: CloudBackupNamespace = C
 internal fun cloudAutoBackupVersion(item: MediaItem): String =
     consentDigest("${item.uri}\u0000${item.volumeVersion}\u0000${item.fingerprint}")
 
-private fun consentDigest(value: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+private fun consentDigest(value: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    val hex = "0123456789abcdef"
+    return buildString(digest.size * 2) {
+        for (byte in digest) {
+            val unsigned = byte.toInt() and 0xff
+            append(hex[unsigned ushr 4])
+            append(hex[unsigned and 0x0f])
+        }
+    }
+}
 
-internal fun cloudAutoBackupCandidates(
+internal data class CloudAutoBackupBatch(val items: List<MediaItem>, val pendingCount: Int)
+
+internal fun cloudAutoBackupBatch(
     folder: CloudAutoBackupFolder,
     items: List<MediaItem>,
     handled: Set<String>,
     maximumOriginalBytes: Long = CLOUD_BACKUP_MAX_BYTES,
-): List<MediaItem> = items.asSequence()
-    .filter { folder.isValid && folder.contains(it) && it.canAutoBackUp(maximumOriginalBytes) }
-    .distinctBy { it.uri }
-    .filter { cloudAutoBackupVersion(it) !in handled }
-    .sortedWith(compareByDescending<MediaItem> { it.dateAddedMs }.thenByDescending { it.id })
-    .take(AUTO_BACKUP_BATCH_SIZE)
-    .toList()
+    checkCancelled: () -> Unit = {},
+): CloudAutoBackupBatch {
+    val pending = items.asSequence()
+        .onEach { checkCancelled() }
+        .filter { folder.isValid && folder.contains(it) && it.canAutoBackUp(maximumOriginalBytes) }
+        .distinctBy { it.uri }
+        .filter { cloudAutoBackupVersion(it) !in handled }
+        .toMutableList()
+    // New photos must not push an existing backlog out of every scheduled run.
+    pending.sortWith(compareBy<MediaItem> { it.dateAddedMs }.thenBy { it.id }.thenBy { it.uri })
+    return CloudAutoBackupBatch(pending.take(AUTO_BACKUP_BATCH_SIZE), pending.size)
+}
 
 internal fun MediaItem.canAutoBackUp(maximumOriginalBytes: Long = CLOUD_BACKUP_MAX_BYTES): Boolean =
     !isTrashed && volumeVersion.isNotBlank() && sizeBytes in 1..minOf(maximumOriginalBytes, CLOUD_BACKUP_MAX_BYTES) &&
