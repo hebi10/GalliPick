@@ -22,7 +22,6 @@ import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
 import com.hebi.gallipick.domain.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 internal enum class DetailCloudAccess { UNAVAILABLE, SIGN_IN, CHECKING, CHECK_ACCESS, PLAN_REQUIRED, READY }
@@ -64,8 +63,13 @@ internal data class CloudFilesUiState(
     val detailAccess: DetailCloudAccess = defaultDetailCloudAccess(backup, accountUid),
     val accountEmail: String? = null,
     val detailNotice: String? = null,
-    val mayReadCatalog: Boolean = snapshot != null || catalogIssue != null,
-)
+    val mayReadCatalog: Boolean = snapshot != null,
+    val hasCloudSubscription: Boolean = false,
+    val checkingCatalogAccess: Boolean = false,
+) {
+    val canOpenCatalog: Boolean get() = hasCloudSubscription || mayReadCatalog
+    val subscriptionCatalogIssue: CloudCatalogIssue? get() = catalogIssue.takeIf { hasCloudSubscription }
+}
 
 /** Retains account-scoped catalog state across tab switches, without loading local files from the network. */
 @Composable
@@ -84,34 +88,33 @@ internal fun rememberCloudFilesState(
     val observation = configuredBackup?.collectAsStateWithLifecycle()?.value?.takeIf { it.uid == uid }
     val waitingForAccess = uid != null && configuredBackup != null && observation == null && connection.billing != null
     val backup = connection.backup.takeUnless { waitingForAccess || status.operation != null }
+    val now = System.currentTimeMillis()
+    val hasCloudSubscription = status.operation == null &&
+        observation?.cloudSubscriptionExpiresAtMillis?.let { it > now } == true
+    val mayReadCatalog = uid != null && status.operation == null && observation?.mayReadCatalog != false &&
+        (backup != null || observation?.mayReadCatalog == true) &&
+        (!connection.usesProductionBackupPlan || hasCloudSubscription || observation?.hasConfirmedCatalogAccess == true)
     val accessIssue = observation?.checkFailure?.let(::cloudCatalogIssue)?.takeUnless {
         // The development server rejects accounts outside the pilot before returning a plan.
         !connection.usesProductionBackupPlan && it == CloudCatalogIssue.ACCOUNT_RESTRICTED &&
             observation?.mayReadCatalog != true
     }
-    var accessCheckWaited by remember(connection, uid, waitingForAccess) { mutableStateOf(false) }
-    LaunchedEffect(connection, uid, waitingForAccess) {
-        if (waitingForAccess) {
-            delay(5_000)
-            accessCheckWaited = true
-        }
-    }
     val detailAccess = when {
         !connection.session.available -> DetailCloudAccess.UNAVAILABLE
-        status.operation != null -> DetailCloudAccess.CHECKING
-        uid == null && (connection.billing != null || backup != null) -> DetailCloudAccess.SIGN_IN
-        uid != null && backup?.accessFor(uid)?.allowsManualUpload(System.currentTimeMillis()) == true ->
+        status.operation != null || waitingForAccess -> DetailCloudAccess.CHECKING
+        uid != null && backup?.accessFor(uid)?.allowsManualUpload(now) == true ->
             DetailCloudAccess.READY
-        accessIssue != null -> DetailCloudAccess.CHECK_ACCESS
-        waitingForAccess -> if (accessCheckWaited) DetailCloudAccess.CHECK_ACCESS else DetailCloudAccess.CHECKING
-        uid != null && connection.billing != null -> DetailCloudAccess.PLAN_REQUIRED
+        hasCloudSubscription -> DetailCloudAccess.CHECK_ACCESS
+        connection.billing != null -> DetailCloudAccess.PLAN_REQUIRED
+        uid == null && backup != null -> DetailCloudAccess.SIGN_IN
         else -> DetailCloudAccess.UNAVAILABLE
     }
     val accountLabel = identity?.transferAccountLabel
     val detailNotice = status.displayText(uid != null)
-        ?: "클라우드 이용 권한을 아직 확인하지 못했습니다.".takeIf { detailAccess == DetailCloudAccess.CHECK_ACCESS }
+        ?: "클라우드 탭에서 보관 권한과 저장 공간을 확인해 주세요."
+            .takeIf { detailAccess == DetailCloudAccess.CHECK_ACCESS }
     val namespace = uid?.let { backup?.accessFor(it)?.namespace }
-    if (backup == null || observation?.mayReadCatalog == false) {
+    if (backup == null || !mayReadCatalog) {
         var retryAccess by remember(connection, uid) { mutableStateOf(false) }
         LaunchedEffect(connection, uid, active, retryAccess) {
             if (!retryAccess || uid == null) return@LaunchedEffect
@@ -127,13 +130,15 @@ internal fun rememberCloudFilesState(
         }
         LaunchedEffect(uid, status.operation) { CloudPhotoThumbnailStore.activate(null) }
         return CloudFilesUiState(
-            enabled = configuredBackup != null || backup != null,
+            enabled = configuredBackup != null || backup != null || connection.billing != null,
             accountUid = uid,
             loading = retryAccess || waitingForAccess || status.operation != null,
             catalogIssue = accessIssue,
             retry = { retryAccess = true },
             detailAccess = detailAccess, accountEmail = accountLabel, detailNotice = detailNotice,
-            mayReadCatalog = status.operation == null && observation?.mayReadCatalog == true,
+            mayReadCatalog = mayReadCatalog,
+            hasCloudSubscription = hasCloudSubscription,
+            checkingCatalogAccess = waitingForAccess || status.operation != null,
         )
     }
     val network = rememberCloudNetworkStatus(enabled = true)
@@ -272,7 +277,8 @@ internal fun rememberCloudFilesState(
                 requestedBatches++
             }
         },
-        detailAccess = if (catalogIssue?.blocksCachedCatalog == true) DetailCloudAccess.CHECK_ACCESS else detailAccess,
+        detailAccess = if (catalogIssue?.blocksCachedCatalog == true && detailAccess == DetailCloudAccess.READY)
+            DetailCloudAccess.CHECK_ACCESS else detailAccess,
         accountEmail = accountLabel,
         detailNotice = detailNotice ?: when (catalogIssue) {
             CloudCatalogIssue.ACCOUNT_RESTRICTED -> "현재 계정은 클라우드 보관함을 이용할 수 없습니다."
@@ -280,5 +286,6 @@ internal fun rememberCloudFilesState(
             else -> null
         },
         mayReadCatalog = namespace != null,
+        hasCloudSubscription = hasCloudSubscription,
     )
 }

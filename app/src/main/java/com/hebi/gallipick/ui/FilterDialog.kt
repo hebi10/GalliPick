@@ -73,6 +73,7 @@ internal fun FilterDialog(
     sourceFilter: GallerySourceFilter? = null,
     onSourceFilterChange: (GallerySourceFilter) -> Unit = {},
     searchMode: FileSearchMode = FileSearchMode.FILES,
+    onRequestCloudSubscription: (() -> Unit)? = null,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -84,7 +85,7 @@ internal fun FilterDialog(
             contentAlignment = Alignment.Center,
         ) {
             FilterDialogContent(current, items, onApply, onDismiss, Modifier.fillMaxSize(),
-                cloudItems, sourceFilter, onSourceFilterChange, searchMode)
+                cloudItems, sourceFilter, onSourceFilterChange, searchMode, onRequestCloudSubscription)
         }
     }
 }
@@ -102,6 +103,7 @@ internal fun FilterDialogContent(
     sourceFilter: GallerySourceFilter? = null,
     onSourceFilterChange: (GallerySourceFilter) -> Unit = {},
     searchMode: FileSearchMode = FileSearchMode.FILES,
+    onRequestCloudSubscription: (() -> Unit)? = null,
 ) {
     val photoTextSearch = searchMode == FileSearchMode.OCR
     var kind by rememberSaveable(current) { mutableStateOf(current.kind) }
@@ -255,7 +257,11 @@ internal fun FilterDialogContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     GallerySourceFilter.entries.forEach { option ->
                         FilterChoice(sourceLabel(option), selectedSource == option) {
-                            selectedSource = option
+                            if (option == GallerySourceFilter.CLOUD && onRequestCloudSubscription != null) {
+                                onRequestCloudSubscription()
+                            } else {
+                                selectedSource = option
+                            }
                         }
                     }
                 }

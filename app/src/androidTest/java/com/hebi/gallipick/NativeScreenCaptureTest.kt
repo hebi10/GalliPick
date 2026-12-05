@@ -568,7 +568,7 @@ class NativeScreenCaptureTest {
                     GalliPickTheme(captureTheme) {
                         Surface(Modifier.fillMaxSize(), color = AppBackground) {
                             Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                                CloudScreen(connection, onBackFromAdRemoval = {}) { route ->
+                                CloudScreen(connection, onBackFromCheckout = {}) { route ->
                                     check(route == CloudRoute.BILLING)
                                     CloudBillingSection(connection, activity, adRemovalSalesEnabled = true) { _, _ -> }
                                 }

@@ -213,14 +213,19 @@ class CloudFilesUnifiedTest {
         }
     }
 
-    @Test fun unentitledAccountOnlyShowsAnEmptyStateWhenCloudIsSelected() {
+    @Test fun unentitledCloudActionsOpenPlansWithoutReportingCatalogErrors() {
         val state = AppUiState(access = MediaAccess.FULL, items = listOf(local), filtered = listOf(local))
+        val cloud = mutableStateOf(CloudFilesUiState(enabled = true, accountUid = "owner",
+            detailAccess = DetailCloudAccess.CHECKING, loading = true, checkingCatalogAccess = true))
+        var plansOpened = 0
+        var requestedDetail: MediaItem? = null
         compose.setContent {
             GalliPickTheme {
                 Surface(Modifier.requiredSize(420.dp, 850.dp)) {
                     FilesScreenContent(
                         state = state, wide = false, trash = {}, open = {}, requestAccess = {}, actions = actions(),
-                        cloudFiles = CloudFilesUiState(enabled = true, accountUid = "owner", detailAccess = DetailCloudAccess.PLAN_REQUIRED),
+                        cloudFiles = cloud.value, openCloudPlans = { plansOpened++ },
+                        onCloudAccessFromDetail = { requestedDetail = it },
                     )
                 }
             }
@@ -228,8 +233,23 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithText("클라우드 파일을 불러오지 못했습니다").assertDoesNotExist()
         compose.onNodeWithText("local-photo.jpg").assertIsDisplayed()
         chooseSource("cloud")
-        compose.onNodeWithText("기기 파일 보기").performClick()
+        compose.runOnIdle {
+            assertEquals(0, plansOpened)
+            cloud.value = cloud.value.copy(detailAccess = DetailCloudAccess.PLAN_REQUIRED,
+                loading = false, checkingCatalogAccess = false, catalogIssue = CloudCatalogIssue.TIMEOUT)
+        }
+        compose.onNodeWithText("클라우드 파일을 불러오지 못했습니다").assertDoesNotExist()
+        compose.onNodeWithText("클라우드 파일을 표시할 수 없습니다").assertDoesNotExist()
         compose.onNodeWithText("local-photo.jpg").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, plansOpened)
+            cloud.value = cloud.value.copy(accountUid = null, catalogIssue = null)
+        }
+        chooseSource("cloud")
+        compose.runOnIdle { assertEquals(2, plansOpened) }
+        compose.onNodeWithText("local-photo.jpg").performClick()
+        compose.onNodeWithText("요금제·이용 권한 확인").performClick()
+        compose.runOnIdle { assertEquals(local, requestedDetail) }
     }
 
     @Test fun dismissedCloudDialogStaysClosedOnRestoreButCanAppearOnTheNextFilesVisit() {
@@ -528,6 +548,12 @@ class CloudFilesUnifiedTest {
             assertTrue(latest.get().mayReadCatalog)
             assertEquals(1, loads)
             assertFalse(checkNotNull(access.forAccount("owner")).allowsManualUpload(System.currentTimeMillis()))
+            access.observe("owner", plan.copy(cloudReadAllowed = null, usedBytes = saved.sizeBytes))
+        }
+        compose.runOnIdle {
+            assertTrue(latest.get().mayReadCatalog)
+            assertFalse(latest.get().hasCloudSubscription)
+            assertEquals(listOf(saved), latest.get().snapshot?.originals)
         }
     }
 
@@ -682,6 +708,7 @@ class CloudFilesUnifiedTest {
     private fun cloudState() = CloudFilesUiState(
         enabled = true, accountUid = "owner",
         snapshot = CloudGallerySnapshot("owner", listOf(saved)),
+        hasCloudSubscription = true,
     )
 
     private fun actions() = FilesScreenActions(

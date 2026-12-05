@@ -304,12 +304,26 @@ class CloudScreenNavigationTest {
         }
     }
 
+    @Test fun filesCheckoutShowsCloudPlansBeforeSignInAndReturnsToFiles() {
+        val backend = FakeAccountBackend("owner").apply { active.value = null }
+        var returnsToFiles = 0
+        showCloud(backend, onBackFromAdRemoval = { returnsToFiles++ }, showCloudPlans = true)
+
+        compose.onNodeWithText("screen-BILLING").assertIsDisplayed()
+        compose.onNodeWithText("screen-BILLING_SIGN_IN").assertDoesNotExist()
+        compose.runOnIdle { backend.active.value = CloudAccountIdentity("owner", null, null) }
+        compose.onNodeWithText("screen-BILLING").assertIsDisplayed()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.runOnIdle { assertEquals(1, returnsToFiles) }
+    }
+
     private fun showCloud(
         backend: FakeAccountBackend,
         billingAvailable: Boolean = true,
         onBackFromAdRemoval: (() -> Unit)? = null,
         onBillingScreenVisible: (Boolean) -> Unit = {},
         showSecretCloud: () -> Boolean = { false },
+        showCloudPlans: Boolean = false,
     ): CloudAccountConnection {
         val billing = if (billingAvailable) object : CloudBilling {
             override fun open(uid: String): CloudBillingSession = error("The route test cannot start purchases")
@@ -321,7 +335,8 @@ class CloudScreenNavigationTest {
         )
         compose.setContent {
             GalliPickTheme {
-                CloudScreen(connection, onBackFromAdRemoval, onBillingScreenVisible, showSecretCloud()) { route ->
+                CloudScreen(connection, onBackFromAdRemoval, onBillingScreenVisible, showSecretCloud(),
+                    showCloudPlans = showCloudPlans) { route ->
                     Text("screen-${route.name}")
                 }
             }
