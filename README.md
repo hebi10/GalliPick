@@ -2,7 +2,7 @@
 
 GalliPick은 사진과 동영상을 검색하고, 중복 파일과 유사 사진을 검토해 정리하는 Android 앱입니다.
 
-현재 소스 버전은 **v0.2.26** (`versionCode 37`)이며, 패키지는 `com.hebi.gallipick`입니다. Google Play의 트랙별 버전, 심사 및 테스터 제공 상태는 Play Console에서 확인합니다. [버전 설정](app/build.gradle.kts) · [릴리스 노트](docs/play-store/release-notes-ko.txt)
+앱 패키지는 `com.hebi.gallipick`입니다. 소스 버전과 `versionCode`는 버전 설정에서, Google Play의 트랙별 버전과 제공 상태는 Play Console에서 확인합니다. [버전 설정](app/build.gradle.kts) · [릴리스 노트](docs/play-store/release-notes-ko.txt)
 
 ## 주요 기능
 
@@ -63,5 +63,5 @@ PR 기본 CI는 [Android verification](.github/workflows/android.yml)에서 확�
 ## 개인정보와 기기 접근
 
 - Android에서 허용한 사진·동영상만 표시합니다. 정확한 중복 검사에는 원본의 위치 메타데이터에 접근하기 위한 `ACCESS_MEDIA_LOCATION`이 필요하며, 실시간 위치 추적은 사용하지 않습니다.
-- 기기 내 분석·보호 설정·필터·OCR 색인은 로컬에 저장되며, Android 자동 백업은 꺼져 있습니다. 클라우드 원본은 Play Cloud 기능으로 별도 관리합니다.
+- 기기 내 분석·보호 설정·필터·OCR 색인은 로컬에 저장됩니다. 사진 글자 검색용 Google ML Kit는 설치별 식별자와 진단 정보를 Google에 전송합니다. Android의 앱 데이터 자동 백업은 꺼져 있으며, 클라우드 원본은 Play Cloud 기능으로 별도 관리합니다.
 - 파일을 휴지통으로 이동하기 직전에 파일 버전과 보호 상태를 다시 확인합니다. 최종 결과를 조회해 완료·변경 없음·확인 불가를 구분합니다. [개인정보처리방침](docs/privacy.html)
