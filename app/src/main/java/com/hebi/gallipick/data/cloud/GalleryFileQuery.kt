@@ -27,13 +27,18 @@ internal object GalleryFileQuery {
             .filter { selectedFolder.isEmpty() ||
                 normalizedGalleryFolder(it.relativePath) == selectedFolder }
             .mapTo(hashSetOf()) { it.uri }
-        val result = entries.filter { entry ->
+        val result = entries.mapNotNull { entry ->
             val deviceMatch = entry.device?.uri in localMatches
             val cloudMatch = entry.cloud?.let { matchesCloud(it, filter) } == true
             when (source) {
-                GallerySourceFilter.ALL -> deviceMatch || cloudMatch
-                GallerySourceFilter.DEVICE -> entry.device != null && deviceMatch
-                GallerySourceFilter.CLOUD -> entry.cloud != null && cloudMatch
+                GallerySourceFilter.ALL -> when {
+                    deviceMatch -> entry
+                    // A cloud metadata match must not expose its linked device copy to selection.
+                    cloudMatch -> if (entry.device == null) entry else entry.copy(device = null)
+                    else -> null
+                }
+                GallerySourceFilter.DEVICE -> entry.takeIf { deviceMatch }
+                GallerySourceFilter.CLOUD -> entry.takeIf { cloudMatch }
             }
         }
         return result.sortedWith { first, second ->

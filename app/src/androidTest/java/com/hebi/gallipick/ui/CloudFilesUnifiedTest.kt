@@ -51,6 +51,7 @@ import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
 import com.hebi.gallipick.data.cloud.CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES
 import com.hebi.gallipick.data.cloud.cloudBackupNetworkError
+import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import java.io.File
@@ -337,6 +338,32 @@ class CloudFilesUnifiedTest {
         chooseSource("cloud")
         compose.onNodeWithText("휴지통으로", substring = true).assertDoesNotExist()
         compose.runOnIdle { org.junit.Assert.assertEquals(0, trashCount) }
+    }
+
+    @Test fun cloudNameMatchCannotBulkSelectOrTrashLinkedDeviceCopy() {
+        val device = local.copy(volumeVersion = "version-one", generationModified = 1)
+        val proof = VerifiedGalleryMatch(
+            "owner", device.uri, device.fingerprint, device.volumeVersion, saved.uploadId, saved.sha256,
+        )
+        val state = mutableStateOf(AppUiState(
+            access = MediaAccess.FULL, items = listOf(device), filter = MediaFilter(query = "cloud-holiday"),
+        ))
+        compose.setContent {
+            GalliPickTheme {
+                Surface(Modifier.requiredSize(420.dp, 850.dp)) {
+                    FilesScreenContent(
+                        state = state.value, wide = false, trash = { error("Unexpected trash request") },
+                        open = {}, requestAccess = {}, actions = actions(),
+                        cloudFiles = cloudState().copy(verifiedMatches = listOf(proof)),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(saved.displayName).assertIsDisplayed()
+        compose.onNodeWithText(device.displayName).assertDoesNotExist()
+        compose.onNodeWithText("현재 결과", substring = true).assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(selected = setOf(device.uri)) }
+        compose.onNodeWithText("휴지통으로", substring = true).assertDoesNotExist()
     }
 
     @Test fun unifiedBulkSelectionUsesOnlyShownEligibleDeviceFilesAndClearsOnSourceChange() {
