@@ -89,7 +89,7 @@ internal fun FilesScreenContent(
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
 ) {
-    var showFilter by remember { mutableStateOf(false) }
+    var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     val gridView = !state.fileListView
     var searchMode by rememberSaveable { mutableStateOf(FileSearchMode.FILES) }
@@ -116,9 +116,10 @@ internal fun FilesScreenContent(
         mutableStateOf<String?>(null)
     }
     var sourceFilter by rememberSaveable { mutableStateOf(GallerySourceFilter.ALL) }
-    var visiblePages by rememberSaveable { mutableIntStateOf(1) }
+    var visiblePages by rememberSaveable(state.filter, sourceFilter, cloudFiles.accountUid) {
+        mutableIntStateOf(1)
+    }
     var allowMeteredThumbnails by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(state.filter, sourceFilter, cloudFiles.accountUid) { visiblePages = 1 }
     var chosenCloud by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
         mutableStateOf<CloudOriginal?>(null)
     }
@@ -141,7 +142,13 @@ internal fun FilesScreenContent(
             { ActionButton("조건 지우기", clearConditions) }
         } else null
     val gridState = rememberLazyGridState()
-    LaunchedEffect(sourceFilter) { gridState.scrollToItem(0) }
+    var previousSource by remember { mutableStateOf(sourceFilter) }
+    LaunchedEffect(sourceFilter) {
+        if (previousSource != sourceFilter) {
+            previousSource = sourceFilter
+            gridState.scrollToItem(0)
+        }
+    }
     var previousFilter by remember { mutableStateOf(activeFilter) }
     LaunchedEffect(activeFilter) {
         if (previousFilter != activeFilter) {
@@ -196,8 +203,12 @@ internal fun FilesScreenContent(
     val galleryFiltered = remember(galleryItems, state.filter, sourceFilter) {
         GalleryFileQuery.apply(galleryItems, state.filter, sourceFilter)
     }
-    val visibleGallery = remember(galleryFiltered, visiblePages) {
-        galleryFiltered.take(CloudGalleryPerformancePolicy.visibleCount(galleryFiltered.size, visiblePages))
+    val orderedGallery = remember(galleryFiltered, state.filter) {
+        val sections = FileSections.unified(galleryFiltered, state.filter)
+        if (sections.isEmpty()) galleryFiltered else sections.flatMap { it.items }
+    }
+    val visibleGallery = remember(orderedGallery, visiblePages) {
+        orderedGallery.take(CloudGalleryPerformancePolicy.visibleCount(orderedGallery.size, visiblePages))
     }
     val autoLoadThumbnails = CloudGalleryPerformancePolicy.canLoadThumbnails(
         cloudFiles.online, cloudFiles.unmetered, allowMeteredThumbnails,
@@ -205,17 +216,12 @@ internal fun FilesScreenContent(
     val fileSections = remember(filtered, activeFilter) {
         FileSections.local(filtered, activeFilter)
     }
-    val visibleDeviceItems = remember(resultsPending, useUnified, sourceFilter, visibleGallery, filtered,
-        fileSections, state.filter) {
+    val visibleDeviceItems = remember(resultsPending, useUnified, sourceFilter, visibleGallery, filtered, fileSections) {
         when {
             resultsPending -> emptyList()
             !useUnified -> if (fileSections.isEmpty()) filtered else fileSections.flatMap { it.items }
             sourceFilter == GallerySourceFilter.CLOUD -> emptyList()
-            else -> {
-                val sections = FileSections.unified(visibleGallery, state.filter)
-                val entries = if (sections.isEmpty()) visibleGallery else sections.flatMap { it.items }
-                entries.mapNotNull { it.device }
-            }
+            else -> visibleGallery.mapNotNull { it.device }
         }
     }
     val dragSelectionSession = Triple(
@@ -480,16 +486,9 @@ internal fun FilesScreenContent(
                                                     gridColumns = state.fileGridColumns,
                                                     dragSelectionSession = dragSelectionSession,
                                                     addSelected = actions.addSelected,
+                                                    hasMore = visibleGallery.size < orderedGallery.size,
+                                                    loadNextPage = { visiblePages++ },
                                                 )
-                                                if (visibleGallery.size < galleryFiltered.size) {
-                                                    Row(Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically) {
-                                                        Text("표시 ${visibleGallery.size}/${galleryFiltered.size}개",
-                                                            style = MaterialTheme.typography.bodySmall, color = Muted)
-                                                        TextAction("다음 파일 보기", { visiblePages++ })
-                                                    }
-                                                }
                                             }
                                         }
                                     }
@@ -608,7 +607,7 @@ internal fun FilesScreenContent(
             if (!selectionMode && !resultsPending) {
                 when {
                     useUnified && visibleGallery.isNotEmpty() -> FilesFooterSummary(
-                        "표시 ${visibleGallery.size}개",
+                        "표시 ${visibleGallery.size}/${orderedGallery.size}개",
                         selectable,
                         actions.selectAll,
                     )

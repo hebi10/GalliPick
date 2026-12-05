@@ -26,6 +26,8 @@ class FileSectionsTest {
         assertEquals(2, resolvedFileGridColumns(6, 200.dp, 1f, false))
         assertEquals(2, resolvedFileGridColumns(6, 336.dp, 2f, false))
         assertEquals(3, resolvedFileGridColumns(3, 600.dp, 1f, false))
+        assertEquals(2, resolvedFileGridColumns(2, 600.dp, 1f, false))
+        assertEquals(1, resolvedFileGridColumns(2, 230.dp, 1.6f, true))
     }
 
     @Test fun automaticallyGroupsByCaptureDateAndStartsWithNewest() {
@@ -34,6 +36,31 @@ class FileSectionsTest {
         assertTrue(groups.all { it.isDate })
         assertEquals(recent.uri, groups[0].items.single().uri)
         assertEquals(earlier.uri, groups[1].items.single().uri)
+    }
+
+    @Test fun automaticDateSectionsFollowDateSortWithoutChangingTheRangeBasis() {
+        val modifiedRecently = earlier.copy(dateModifiedMs = 1_770_000_000_000L)
+        val items = listOf(recent, modifiedRecently)
+        val cloud = CloudOriginal(
+            "cloud-id", "cloud.jpg", "image/jpeg", 1000L, "f".repeat(64),
+            verifiedAtMs = 1_790_000_000_000L, capturedAtMs = 1_700_000_000_000L,
+        )
+        val cloudEntry = GalleryEntry(GalleryEntryKey.Cloud("account", cloud.uploadId), cloud = cloud)
+        val entries = items.map { GalleryEntry(GalleryEntryKey.Device(it.uri), device = it) } + cloudEntry
+        val automatic = MediaFilter(sortField = SortField.MODIFIED, dateField = DateField.CAPTURED)
+        val grouped = FileSections.local(items, automatic)
+        assertEquals(DateField.MODIFIED, FileSections.dateField(automatic))
+        assertEquals(modifiedRecently.uri, grouped.first().items.single().uri)
+        val unified = FileSections.unified(entries, automatic)
+        assertEquals(modifiedRecently.uri, unified.first().items.single().device?.uri)
+        assertEquals(cloudEntry, unified.last().items.single())
+        val added = FileSections.unified(entries, automatic.copy(sortField = SortField.ADDED))
+        assertEquals(cloudEntry, added.first().items.single())
+
+        val explicit = automatic.copy(groupMode = FileGroupMode.DATE)
+        val legacy = automatic.copy(groupByDate = true)
+        assertEquals(recent.uri, FileSections.local(items, explicit).first().items.single().uri)
+        assertEquals(recent.uri, FileSections.local(items, legacy).first().items.single().uri)
     }
 
     @Test fun sortingBySizeGroupsIntoSizeBandsWithoutDroppingPhotos() {

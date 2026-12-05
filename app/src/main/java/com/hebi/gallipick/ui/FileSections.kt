@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.data.cloud.GalleryEntry
 import com.hebi.gallipick.data.cloud.GalleryFileQuery
+import com.hebi.gallipick.domain.DateField
 import com.hebi.gallipick.domain.FileGroupMode
 import com.hebi.gallipick.domain.MediaDateGroups
 import com.hebi.gallipick.domain.MediaFilter
@@ -26,9 +27,19 @@ internal object FileSections {
         else -> filter.groupMode
     }
 
+    fun dateField(filter: MediaFilter): DateField =
+        if (filter.groupMode == FileGroupMode.AUTO && !filter.groupByDate) {
+            when (filter.sortField) {
+                SortField.CAPTURED -> DateField.CAPTURED
+                SortField.ADDED -> DateField.ADDED
+                SortField.MODIFIED -> DateField.MODIFIED
+                else -> filter.dateField
+            }
+        } else filter.dateField
+
     fun local(items: List<MediaItem>, filter: MediaFilter): List<FileSection<MediaItem>> = when (mode(filter)) {
         FileGroupMode.NONE -> emptyList()
-        FileGroupMode.DATE -> MediaDateGroups.group(items, filter.dateField,
+        FileGroupMode.DATE -> MediaDateGroups.group(items, dateField(filter),
             filter.sortDirection == SortDirection.ASCENDING).map { FileSection(it.date, it.items, true) }
         FileGroupMode.KIND -> group(items, { if (it.kind == MediaKind.PHOTO) "사진" else "동영상" },
             listOf("사진", "동영상"))
@@ -39,7 +50,7 @@ internal object FileSections {
 
     fun unified(items: List<GalleryEntry>, filter: MediaFilter): List<FileSection<GalleryEntry>> = when (mode(filter)) {
         FileGroupMode.NONE -> emptyList()
-        FileGroupMode.DATE -> GalleryFileQuery.groupByDate(items, filter.dateField,
+        FileGroupMode.DATE -> GalleryFileQuery.groupByDate(items, dateField(filter),
             filter.sortDirection == SortDirection.ASCENDING).map { FileSection(it.date, it.items, true) }
         FileGroupMode.KIND -> group(items, { if (it.kind == MediaKind.PHOTO) "사진" else "동영상" },
             listOf("사진", "동영상"))
@@ -82,7 +93,7 @@ internal fun resolvedFileGridColumns(
     // Keep a full 48 dp detail target beside the 48 dp selection target.
     val minimumTile = 96f * fontScale.coerceIn(1f, 1.5f)
     val safe = ((availableWidth.value + 6f) / (minimumTile + 6f)).toInt().coerceAtLeast(1)
-    return requested.coerceIn(3, 6).coerceAtMost(safe)
+    return requested.coerceIn(2, 6).coerceAtMost(safe)
 }
 
 internal fun fileGridCells(requested: Int?, availableWidth: Dp, fontScale: Float, tablet: Boolean): GridCells {
