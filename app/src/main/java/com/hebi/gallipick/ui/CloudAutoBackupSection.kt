@@ -93,9 +93,12 @@ private fun CloudAutoBackupControls(
             color = Muted, style = MaterialTheme.typography.bodySmall)
         active?.let { schedule ->
             Text("예약 폴더 · ${schedule.consent.folder.label()}")
-            Text("이 기기에서 확인 · ${schedule.verified.size}개", color = Muted, style = MaterialTheme.typography.bodySmall)
-            if (schedule.skipped.isNotEmpty()) {
-                Text("읽지 못한 원본 · ${schedule.skipped.size}개. 수동 백업에서 확인할 수 있습니다.",
+            Text("이 기기에서 백업 확인 · ${schedule.verifiedCount}개", color = Muted, style = MaterialTheme.typography.bodySmall)
+            schedule.pendingCount?.let { count ->
+                Text("최근 검사 기준 대기 · ${count}개", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (schedule.skippedCount > 0) {
+                Text("건너뛴 원본 · ${schedule.skippedCount}개. 수동 백업에서 파일을 확인해 주세요.",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
             Text(schedule.status.label(), color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -202,12 +205,14 @@ private fun CloudAutoBackupFolder.label(): String = "${relativePath.trimEnd('/')
 
 private fun CloudAutoBackupStatus.label(): String = when (this) {
     CloudAutoBackupStatus.WAITING -> "Wi-Fi와 충전 조건을 기다리는 중입니다."
+    CloudAutoBackupStatus.CONTINUING -> "조건이 맞으면 남은 파일을 이어서 백업합니다."
     CloudAutoBackupStatus.VERIFIED -> "최근 실행에서 원본 보관을 확인했습니다."
     CloudAutoBackupStatus.NO_NEW_FILES -> "최근 실행에서 자동 백업할 새 파일이 없었습니다."
+    CloudAutoBackupStatus.SKIPPED_FILES -> "최근 실행에서 읽지 못했거나 지원하지 않는 원본을 건너뛰었습니다."
     CloudAutoBackupStatus.PERMISSION_REQUIRED -> "미디어 접근 권한이 바뀌어 백업을 보류했습니다."
     CloudAutoBackupStatus.WIFI_AND_CHARGING_REQUIRED -> "Wi-Fi나 충전 조건이 바뀌어 백업을 보류했습니다."
     CloudAutoBackupStatus.CLOUD_UNAVAILABLE -> "보관함 연결을 기다리고 있습니다."
-    CloudAutoBackupStatus.LIMIT_REACHED -> "백업 한도에 도달했습니다."
+    CloudAutoBackupStatus.QUOTA_REACHED -> "클라우드 저장 공간이 부족해 백업을 보류했습니다."
     CloudAutoBackupStatus.RETRY_SCHEDULED -> "연결이 불안정했습니다. 조건을 확인한 뒤 다시 시도합니다."
     CloudAutoBackupStatus.ERROR -> "최근 실행에서 원본 보관을 확인하지 못했습니다."
 }
