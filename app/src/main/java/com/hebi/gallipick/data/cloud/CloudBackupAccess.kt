@@ -68,9 +68,8 @@ internal class CloudBackupAccessState(
                 it.permissionDenied || it.result == CloudBackupResult.TEST_ACCESS_REQUIRED
             } == true
             val access = previous?.access ?: CloudBackupAccess.development.takeIf { development && previous == null }
-            previous?.copy(access = access.takeUnless { invalidatedAccess }, checkFailure = error)
-                ?: CloudBackupAccessObservation(uid, access.takeUnless { invalidatedAccess },
-                    mayReadCatalog = null, checkFailure = error)
+            val observation = previous ?: CloudBackupAccessObservation(uid, access = null, mayReadCatalog = null)
+            observation.copy(access = access.takeUnless { invalidatedAccess }, checkFailure = error)
         }
     }
 
