@@ -48,3 +48,11 @@
 - Cloud Functions GET: https://cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/get
 
 관련 PR: GP-BILLING-ANNUAL-01 (#158), GP-CHECKOUT-NEW-01 (#157).
+
+## 첫 구매 복구 및 App Check 적용 검증
+
+- 새 운영 앱에서 결제를 열기 전에 운영 함수 배포와 `prepareFirstCloudCheckout`의 인증·프로토콜·상품 검증을 확인합니다. 이전 Play 설치본은 기존 영수증 검증 경로를 계속 사용합니다.
+- 합성 계정으로 첫 구매 이후 앱 종료, 처리 지연, 올바른 이용권 활성화, 환불만 한 주문, 구독 회수, 정상 만료 복구를 각각 확인합니다. Play 자체 결제·환불과 내부 테스트 배포는 승인된 범위에서 실행합니다.
+- App Check 강제 적용 전에 Firebase Android 앱의 Play Integrity 등록과 Play 앱 서명 SHA-256을 확인합니다. 승인된 Play 설치본에서 일반·시험 계정으로 요금제 조회, 첫 구매 준비, 영수증 검증, 백업·복원, 시크릿 잠금 해제·잠금을 확인합니다.
+- 운영 callable 검증 로그는 `VALID`, `MISSING`, `INVALID` 건수와 대상 함수만 확인합니다. 내부 테스트 성공과 지원 버전의 정상 호출 증빙이 모이면 `GALLIPICK_ANDROID_APP_CHECK_ENFORCE` 적용을 검토합니다. 오류 비율이 악화되면 기존 모니터링 값으로 복귀해 영향 범위를 확인합니다.
+- 만료 복구, 삭제 접수, 관리자 쓰기 기능은 유료 결제와 별도로 합성 계정에서 검증합니다. 기간이 지난 파일의 삭제 작업은 별도 운영 승인 대상입니다.

@@ -239,7 +239,7 @@ export const secretCloud = onCall({ ...androidCallableOptions, timeoutSeconds: 5
         if (production) {
             const access = cloudOperationAccess(request.data?.action, true);
             if (!access) throw new BackupError('invalid-argument', 'The secret Cloud operation is unsupported.');
-            await billing.requireCloudAccess(request.auth, access);
+            if (access !== 'revoke') await billing.requireCloudAccess(request.auth, access);
         }
         return await vault.handle(request.auth, request.data);
     } catch (error) {

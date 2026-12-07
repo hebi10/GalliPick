@@ -113,6 +113,44 @@ test('unlock rotates the account session and expiry is checked before releasing 
     await assert.rejects(vault.handle(owner, list(next.token)), { code: 'permission-denied' });
 });
 
+test('locking revokes the matching session and repeated delivery preserves the vault password', async () => {
+    const vault = createHarness().service();
+    const { token } = await vault.handle(owner, { action: 'setup', password });
+    const lock = { action: 'lock', token };
+    assert.deepEqual(await vault.handle(owner, lock), { locked: true });
+    assert.deepEqual(await vault.handle(owner, lock), { locked: true });
+    await assert.rejects(vault.handle(owner, { action: 'listBackups', token }), { code: 'permission-denied' });
+    assert.deepEqual(await vault.handle(owner, { action: 'status' }), { configured: true });
+    const reopened = await vault.handle(owner, { action: 'unlock', password });
+    assert.equal((await vault.handle(owner, { action: 'listBackups', token: reopened.token })).operation, 'list');
+});
+
+test('lock cannot revoke a session from another account or a newer session', async () => {
+    const vault = createHarness().service();
+    const first = await vault.handle(owner, { action: 'setup', password });
+    const unrelated = await vault.handle(other, { action: 'setup', password });
+    await assert.rejects(vault.handle(null, { action: 'lock', token: first.token }), { code: 'unauthenticated' });
+    assert.deepEqual(await vault.handle(other, { action: 'lock', token: first.token }), { locked: true });
+    for (const [account, session] of [[owner, first], [other, unrelated]]) {
+        assert.equal((await vault.handle(account, { action: 'listBackups', token: session.token })).operation, 'list');
+    }
+
+    const next = await vault.handle(owner, { action: 'unlock', password });
+    assert.deepEqual(await vault.handle(owner, { action: 'lock', token: first.token }), { locked: true });
+    assert.equal((await vault.handle(owner, { action: 'listBackups', token: next.token })).operation, 'list');
+});
+
+test('locking the current session while a password is being verified lets the new session open', async () => {
+    const vault = createHarness().service();
+    const first = await vault.handle(owner, { action: 'setup', password });
+    const [next, locked] = await Promise.all([
+        vault.handle(owner, { action: 'unlock', password }),
+        vault.handle(owner, { action: 'lock', token: first.token }),
+    ]);
+    assert.deepEqual(locked, { locked: true });
+    assert.equal((await vault.handle(owner, { action: 'listBackups', token: next.token })).operation, 'list');
+});
+
 test('overlapping unlocks cannot replace a newly issued session', async () => {
     const { service } = createHarness();
     await service().handle(owner, { action: 'setup', password });
