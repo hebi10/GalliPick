@@ -1,5 +1,6 @@
 package com.hebi.gallipick.ui
 
+import android.app.Activity
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.*
@@ -13,8 +14,14 @@ import com.hebi.gallipick.data.cloud.CloudAccountBackend
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountIdentity
 import com.hebi.gallipick.data.cloud.CloudAccountSession
+import com.hebi.gallipick.data.cloud.CloudBackupAccessState
+import com.hebi.gallipick.data.cloud.CloudBilling
+import com.hebi.gallipick.data.cloud.CloudBillingOffer
+import com.hebi.gallipick.data.cloud.CloudBillingPlan
+import com.hebi.gallipick.data.cloud.CloudBillingSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +90,50 @@ class ReferenceNavigationFlowTest {
         tab("파일").performClick()
         screenTitle("파일").assertIsDisplayed()
         brand.assertDoesNotExist()
+    }
+
+    @Test fun signedInCloudOverviewShowsAccountFirstAndCheckoutReadiness() {
+        val vm = AppViewModel(compose.activity.application)
+        val accountName = "클라우드 테스트 계정"
+        val accountBackend = object : CloudAccountBackend {
+            override val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity("test-user", accountName, null))
+            override suspend fun signIn(googleIdToken: String) = Unit
+            override fun signOut() = Unit
+            override suspend fun clearGoogleState() = Unit
+        }
+        val connection = CloudAccountConnection(
+            session = CloudAccountSession(accountBackend),
+            billing = object : CloudBilling {
+                override fun open(uid: String): CloudBillingSession = object : CloudBillingSession {
+                    override suspend fun loadPlan() = CloudBillingPlan()
+                    override suspend fun load() = error("The navigation test does not open checkout")
+                    override suspend fun recover() = error("The navigation test does not restore purchases")
+                    override suspend fun purchase(activity: Activity, offer: CloudBillingOffer) =
+                        error("The navigation test does not make purchases")
+                    override fun close() = Unit
+                }
+            },
+            productionBackupAccess = CloudBackupAccessState { accountBackend.account.value?.uid },
+            getGoogleIdToken = { error("The navigation test does not sign in") },
+        )
+        compose.setContent {
+            GalliPickTheme {
+                GalliPickApp(
+                    vm, {}, {}, {}, {},
+                    cloudContent = { _, _ -> CloudAccountCard { CloudAccountSettings(connection, compose.activity) } },
+                    cloudConnection = connection,
+                )
+            }
+        }
+
+        tab("클라우드").performClick()
+        val account = compose.onNodeWithText(accountName).assertIsDisplayed()
+        val accountTop = account.getUnclippedBoundsInRoot().top
+        compose.onNodeWithText("클라우드 요금제는 준비 중입니다.").assertIsDisplayed()
+        val storageTop = compose.onNodeWithText("저장공간 사용량").getUnclippedBoundsInRoot().top
+        val billingTop = compose.onNodeWithTag("cloud-route-BILLING").getUnclippedBoundsInRoot().top
+        assertTrue("Account should be above storage", accountTop < storageTop)
+        assertTrue("Account should be above billing", accountTop < billingTop)
     }
 
     @Test fun fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect() {
