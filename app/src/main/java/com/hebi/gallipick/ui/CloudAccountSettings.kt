@@ -212,6 +212,7 @@ internal fun CloudScreen(
                     }
                     val billingAvailable = connection.billing != null
                     if (access == CloudAccessState.SIGNED_IN) {
+                        content(CloudRoute.OVERVIEW)
                         account?.uid?.let { uid ->
                             CloudOverviewStorageCard(connection, uid, showLibraryStatus = configuredBackup != null && !canReadBackupCatalog)
                         }
@@ -229,7 +230,6 @@ internal fun CloudScreen(
                             }
                         }
                         if (showSecretCloud) CloudActionGroup(CloudRoute.SECRET, onNavigate = onNavigate)
-                        content(CloudRoute.OVERVIEW)
                     } else if (access == CloudAccessState.SIGNED_OUT) {
                         content(CloudRoute.OVERVIEW)
                         if (billingAvailable) CloudActionGroup(CloudRoute.BILLING, onNavigate = onNavigate)
