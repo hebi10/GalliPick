@@ -87,7 +87,9 @@ class AabMetadataTests(unittest.TestCase):
                                   ("../outside", b"fixture"), ("base\\assets\\key", b"fixture")]:
                 with self.subTest(name=name):
                     with zipfile.ZipFile(bundle, "w") as archive:
-                        archive.writestr(name, content)
+                        entry = zipfile.ZipInfo(name)
+                        entry.filename = name
+                        archive.writestr(entry, content)
                     with self.assertRaises(ReleaseError):
                         api.verify_archive(bundle)
             with zipfile.ZipFile(bundle, "w") as archive:
@@ -220,7 +222,8 @@ class AabSignatureTests(unittest.TestCase):
         self.assertNotEqual(self.verify(bundle).returncode, 0)
 
     def run_cli(self, bundle, *, manifest=MANIFEST, validation_fails=False,
-                cloud_environment=None, cloud_resources=""):
+                cloud_environment=None, cloud_resources="", ads_preview="false",
+                standalone_sales="false"):
         self.assertIsNotNone(verify_aab, "AAB verification is not implemented")
         # Only the unavailable official bundletool and git commit boundary are doubled.
         # The archive, snapshot, XML validation, Java signature verification and output are real.
@@ -252,6 +255,13 @@ class AabSignatureTests(unittest.TestCase):
                 if operation == ["dump", "resources", "--bundle=" + str(snapshot),
                                  "--resource=string/cloud_firebase_project_id", "--values"]:
                     return subprocess.CompletedProcess(command, 0, cloud_resources, "")
+                for resource, value in (("gallipick_ads_preview", ads_preview),
+                                        ("gallipick_ad_removal_sales_enabled", standalone_sales)):
+                    if operation == ["dump", "resources", "--bundle=" + str(snapshot),
+                                     f"--resource=bool/{resource}", "--values"]:
+                        return subprocess.CompletedProcess(command, 0,
+                            f"Package 'com.hebi.gallipick':\n0x7f040006 - bool/{resource}\n"
+                            f"    (default) - [BOOLEAN] {value}\n", "")
                 self.fail("Unexpected bundletool invocation")
             return real_run(command, **kwargs)
 
@@ -297,6 +307,14 @@ class AabSignatureTests(unittest.TestCase):
         provenance = json.loads((output / "provenance.json").read_text())
         self.assertEqual(provenance["cloud_environment"], "production")
         self.assertEqual(provenance["firebase_project_id"], "gallipick-production")
+
+
+    def test_cli_rejects_production_cloud_ad_preview_or_standalone_sales(self):
+        bundle = self.bundle("production-ad-gates.aab", r8=True)
+        for flags in [{"ads_preview": "true"}, {"standalone_sales": "true"}]:
+            with self.subTest(flags=flags), self.assertRaisesRegex(ReleaseError, "advertising"):
+                self.run_cli(bundle, cloud_environment="production",
+                             cloud_resources=firebase_resource("gallipick-production"), **flags)
 
 
 if __name__ == "__main__":

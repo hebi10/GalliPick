@@ -286,7 +286,7 @@ android {
             }
         }
         getByName("release") {
-            resValue("bool", "gallipick_ads_preview", (playCloudPilot && !adsReleaseEnabled).toString())
+            resValue("bool", "gallipick_ads_preview", (playCloudPilot && cloudEnvironment == "development" && !adsReleaseEnabled).toString())
             playCloudFirebaseConfig.forEach { (name, value) -> resValue("string", name, value) }
         }
     }

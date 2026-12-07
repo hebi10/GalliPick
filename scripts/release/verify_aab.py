@@ -20,6 +20,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 JAVA_VERIFIER = Path(__file__).with_name("VerifyAabSignature.java")
 PRIVATE_MARKER = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
 CLOUD_PROJECTS = {"development": "gallipick-dev", "production": "gallipick-production"}
+PRODUCTION_DISABLED_AD_FLAGS = ("gallipick_ads_preview", "gallipick_ad_removal_sales_enabled")
 
 
 def parse_manifest(xml):
@@ -72,7 +73,7 @@ def verify_archive(bundle):
         with zipfile.ZipFile(bundle) as archive:
             names = set()
             for entry in archive.infolist():
-                name = entry.filename
+                name = entry.orig_filename
                 lowered = name.lower()
                 if (lowered in names or "\\" in name or name.startswith("/")
                         or ".." in PurePosixPath(name).parts or stat.S_ISLNK(entry.external_attr >> 16)):
@@ -159,8 +160,22 @@ def stage_release(bundle, destination, tag, metadata, signature, source_commit, 
         provenance.update(cloud_environment=cloud_environment,
                           firebase_project_id=CLOUD_PROJECTS[cloud_environment])
         provenance["validation"].append("signed Firebase project resource matches selected environment")
+        if cloud_environment == "production":
+            provenance["validation"].append("production ad preview and standalone new sales disabled")
     (destination / "provenance.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return output
+
+
+def verify_production_advertising(tool, snapshot):
+    for flag in PRODUCTION_DISABLED_AD_FLAGS:
+        resources = command_output(tool + ["dump", "resources", "--bundle=" + str(snapshot),
+                                           f"--resource=bool/{flag}", "--values"],
+                                   "Bundletool advertising resource inspection")
+        pattern = (r"Package 'com\.hebi\.gallipick':\n"
+                   rf"0x[0-9a-f]{{8}} - bool/{flag}\n"
+                   r"\s*\(default\) - \[BOOLEAN\] false")
+        if not re.fullmatch(pattern, resources.strip()):
+            raise ReleaseError(f"The production advertising resource {flag} must be disabled.")
 
 
 def main():
@@ -192,6 +207,8 @@ def main():
                                                "--resource=string/cloud_firebase_project_id", "--values"],
                                        "Bundletool Firebase project inspection")
             validate_cloud_project(resources, args.cloud_environment)
+        if args.cloud_environment == "production":
+            verify_production_advertising(tool, snapshot)
         output = stage_release(snapshot, args.output, args.tag, metadata, signature, commit,
                                sha256(args.bundletool), args.cloud_environment)
     print(f"Verified Play upload bundle staged: {output.name} with SHA256SUMS and public provenance.")

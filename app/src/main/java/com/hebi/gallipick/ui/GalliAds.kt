@@ -89,8 +89,6 @@ internal fun rememberGalliAdsSession(
     val previewOnly = remember(activity) {
         activity.resources.getBoolean(R.bool.gallipick_ads_preview)
     }
-    if (!configured && !previewOnly) return GalliAdsSession()
-
     val rewardedTestEnabled = remember(activity) {
         activity.resources.getBoolean(R.bool.gallipick_rewarded_ads_test)
     }
@@ -110,7 +108,7 @@ internal fun rememberGalliAdsSession(
             accountGeneration,
         )
     }
-    if (previewOnly) return GalliAdsSession(previewOnly = true, removal = removal)
+    if (!configured || previewOnly) return GalliAdsSession(previewOnly = previewOnly, removal = removal)
     val consentInformation = remember(activity) {
         UserMessagingPlatform.getConsentInformation(activity)
     }
