@@ -32,6 +32,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountFailure
 import com.hebi.gallipick.data.cloud.CloudAccountNotice
+import com.hebi.gallipick.data.cloud.CloudBackupException
+import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudExitScope
 import com.hebi.gallipick.data.cloud.CloudExitSnapshot
 import com.hebi.gallipick.data.cloud.CloudExitState
@@ -84,6 +86,7 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
     }
 
     val pending = serverStatus?.takeIf { it.deletionPending || it.accountRemovalPending }
+    val statusChecking = exitApi != null && serverStatus == null && !statusFailed
     val finished = serverStatus?.takeIf {
         it.scope == scope && (it.state == CloudExitState.COMPLETED || it.state == CloudExitState.RESUMED)
     }
@@ -93,7 +96,7 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
     }
 
     when {
-        exitApi != null && serverStatus == null && !statusFailed ->
+        statusChecking ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CircularProgressIndicator(color = Primary)
@@ -141,17 +144,22 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
         else ->
             ActionButton(actionLabel, {
                 operationFailed = null
+                mailUnavailable = false
                 acknowledgePermanent = false
                 acknowledgeBilling = false
                 subscription = CloudExitSubscriptionState.LOADING
                 confirmationOpen = true
             }, Modifier.fillMaxWidth())
     }
-    if (operationFailed != null) {
-        CloudStatusMessage(checkNotNull(operationFailed))
-        TextAction("이메일로 문의", { mailUnavailable = !requestCloudExitByEmail(context, actionLabel) })
+    if (pending == null && !statusChecking) {
+        operationFailed?.let { CloudStatusMessage(it) }
+        if (statusFailed || operationFailed != null) {
+            TextAction("이메일로 문의", { mailUnavailable = !requestCloudExitByEmail(context, actionLabel) })
+        }
     }
-    if (mailUnavailable) CloudStatusMessage("메일 앱을 열 수 없습니다. 개인정보처리방침의 지원 이메일로 문의해 주세요.")
+    if (mailUnavailable && pending == null) {
+        CloudStatusMessage("메일 앱을 열 수 없습니다. 개인정보처리방침의 지원 이메일로 문의해 주세요.")
+    }
 
     if (!confirmationOpen) return
 
@@ -224,7 +232,11 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
                         requestBusy = true
                         coroutineScope.launch {
                             try {
-                                serverStatus = exitApi.request(activity, uid, scope)
+                                serverStatus = requestCloudExitWithStatusRecovery(
+                                    scope = scope,
+                                    request = { exitApi.request(activity, uid, scope) },
+                                    status = { exitApi.status(uid) },
+                                )
                                 confirmationOpen = false
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -244,6 +256,34 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
         },
         dismissButton = { TextAction("돌아가기", { if (!requestBusy) confirmationOpen = false }) },
     )
+}
+
+internal suspend fun requestCloudExitWithStatusRecovery(
+    scope: CloudExitScope,
+    request: suspend () -> CloudExitSnapshot,
+    status: suspend () -> CloudExitSnapshot,
+): CloudExitSnapshot = try {
+    request()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    if (failure is CloudAccountFailure ||
+        (failure as? CloudBackupException)?.result == CloudBackupResult.ACCOUNT_CHANGED
+    ) throw failure
+
+    // A response can be lost after the server accepts the request. Check once before offering email.
+    val observed = try {
+        status()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        if ((error as? CloudBackupException)?.result == CloudBackupResult.ACCOUNT_CHANGED) throw error
+        null
+    }
+    observed?.takeIf {
+        it.deletionPending || it.accountRemovalPending ||
+            (it.scope == scope && it.state == CloudExitState.COMPLETED)
+    } ?: throw failure
 }
 
 @Composable
@@ -278,5 +318,5 @@ private fun CloudExitSnapshot.exitStatusText(): String = when (state) {
 private fun Exception.exitFailureText(): String = when (this) {
     is CloudAccountFailure -> if (notice == CloudAccountNotice.CANCELLED)
         "Google 계정 재인증을 취소했습니다." else "Google 계정 재인증에 실패했습니다."
-    else -> "서버에서 삭제 요청을 접수하지 못했습니다. 계정이나 네트워크 상태를 확인해 주세요."
+    else -> "서버에서 삭제 요청 처리 상태를 확인하지 못했습니다. 계정이나 네트워크 상태를 확인해 주세요."
 }
