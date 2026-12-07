@@ -48,6 +48,23 @@ function runtime(name, overrides = {}) {
   };
 }
 
+const OWNER_TEST_EMAIL = 'GALLIPICK_PRODUCTION_BILLING_OWNER_TEST_EMAIL';
+const CLOUD_ONLY_SALES = 'GALLIPICK_PRODUCTION_CLOUD_ONLY_SALES';
+const OWNER = 'owner.test@example.com';
+
+function cloudOnlyFixture() {
+  const play = Object.fromEntries(Object.keys(PRODUCT_PRICE_POLICY).map(id => [id, subscription(id)]));
+  play.gallipick_ad_free.basePlans = [
+    validPlan('monthly', 1000, { state: 'INACTIVE' }),
+    validPlan('annual', 9900, { available: false }),
+    validPlan('not-yet-launched', 1000, { state: 'DRAFT' }),
+  ];
+  const cloud = Object.fromEntries(REQUIRED_FUNCTIONS.map(name =>
+    [name, runtime(name, { [CLOUD_ONLY_SALES]: 'true', [OWNER_TEST_EMAIL]: OWNER })]));
+  const envs = REQUIRED_FUNCTIONS.map(name => cloud[name].serviceConfig.environmentVariables);
+  return { play, cloud, envs };
+}
+
 test('a passing fixture has Cloud monthly-only and ad-free monthly/annual in Korea', () => {
   const play = Object.fromEntries(Object.keys(PRODUCT_PRICE_POLICY).map(key =>
     [key, subscription(key)]));
@@ -59,6 +76,117 @@ test('a passing fixture has Cloud monthly-only and ad-free monthly/annual in Kor
   assert.equal(audit.playProducts.every(p => p.ready), true);
   assert.equal(audit.cloudFunctions.every(p => p.ready), true);
   assert.equal(JSON.stringify(audit).includes('GALLIPICK_PRODUCTION_CLOUD_MAX_ORIGINAL_BYTES'), false);
+});
+
+test('Cloud-only live checkout accepts retired ad-removal plans and a private owner tester', () => {
+  const { play, cloud } = cloudOnlyFixture();
+  const active = play.gallipick_ad_free.basePlans[1];
+  // The Play API defaults omitted availability to false and allows otherRegionsConfig to be omitted.
+  delete active.regionalConfigs[0].newSubscriberAvailability;
+  delete active.otherRegionsConfig;
+  const audit = evaluateCheckoutReadiness(play, cloud);
+  assert.equal(audit.checkoutConfigurationReady, true);
+  assert.equal(audit.playProducts.every(product => product.ready), true);
+  assert.equal(audit.cloudFunctions.every(fn => fn.ready), true);
+  for (const privateValue of [OWNER, OWNER_TEST_EMAIL, CLOUD_ONLY_SALES]) {
+    assert.equal(JSON.stringify(audit).includes(privateValue), false);
+  }
+});
+
+test('either new environment field activates the Cloud-only requirements for both functions', () => {
+  for (const [field, value] of [[CLOUD_ONLY_SALES, 'true'], [OWNER_TEST_EMAIL, OWNER]]) {
+    const { play, cloud, envs } = cloudOnlyFixture();
+    // Keep the old Play catalog valid so falling back to the legacy policy would pass.
+    play.gallipick_ad_free = subscription('gallipick_ad_free');
+    for (const env of envs) {
+      delete env[CLOUD_ONLY_SALES];
+      delete env[OWNER_TEST_EMAIL];
+    }
+    envs[0][field] = value;
+    const audit = evaluateCheckoutReadiness(play, cloud);
+    assert.equal(audit.checkoutConfigurationReady, false);
+    assert.equal(audit.cloudFunctions.every(fn => !fn.ready), true);
+  }
+});
+
+test('Cloud-only live checkout requires an exact true flag and one canonical owner per function', () => {
+  const variants = [
+    [CLOUD_ONLY_SALES, 'false'], [CLOUD_ONLY_SALES, true],
+    [OWNER_TEST_EMAIL, ''], [OWNER_TEST_EMAIL, null],
+    [OWNER_TEST_EMAIL, 'Owner.test@example.com'], [OWNER_TEST_EMAIL, ` ${OWNER}`],
+    [OWNER_TEST_EMAIL, `${OWNER}\n`], [OWNER_TEST_EMAIL, `${OWNER},another@example.com`],
+    [OWNER_TEST_EMAIL, `${'a'.repeat(65)}@example.com`],
+    [OWNER_TEST_EMAIL, `owner@${'a'.repeat(255)}.com`],
+  ];
+  for (const [field, value] of variants) {
+    const { play, cloud, envs } = cloudOnlyFixture();
+    envs[1][field] = value;
+    const audit = evaluateCheckoutReadiness(play, cloud);
+    assert.equal(audit.checkoutConfigurationReady, false);
+    assert.equal(audit.cloudFunctions[1].ready, false);
+    assert.equal(evaluateCloudFunction(REQUIRED_FUNCTIONS[1], cloud[REQUIRED_FUNCTIONS[1]]).ready, false);
+  }
+});
+
+test('Cloud-only live checkout rejects different owner accounts without exposing either account', () => {
+  const { play, cloud, envs } = cloudOnlyFixture();
+  const otherOwner = 'second.owner@example.com';
+  envs[1][OWNER_TEST_EMAIL] = otherOwner;
+  const audit = evaluateCheckoutReadiness(play, cloud);
+  assert.equal(audit.checkoutConfigurationReady, false);
+  assert.equal(audit.ownerTesterConsistency?.state, 'FAIL');
+  for (const email of [OWNER, otherOwner]) {
+    assert.equal(JSON.stringify(audit).includes(email), false);
+  }
+});
+
+test('the owner tester never permits a legacy live billing test allowlist', () => {
+  for (const [field, value] of [
+    ['GALLIPICK_PRODUCTION_BILLING_TEST_UIDS', 'legacy-test-id'],
+    ['GALLIPICK_PRODUCTION_BILLING_TEST_EMAILS', 'legacy@example.com'],
+    ['GALLIPICK_PRODUCTION_BILLING_TEST_EMAILS', []],
+  ]) {
+    const { play, cloud, envs } = cloudOnlyFixture();
+    envs[1][field] = value;
+    const audit = evaluateCheckoutReadiness(play, cloud);
+    assert.equal(audit.checkoutConfigurationReady, false);
+    assert.equal(audit.cloudFunctions[1].checks.testAllowlistEmpty.state, 'FAIL');
+  }
+});
+
+test('Cloud-only live checkout rejects active ad-removal sales in any existing or future region', () => {
+  for (const availability of [
+    { regionalConfigs: [{ regionCode: 'US', newSubscriberAvailability: true }] },
+    { otherRegionsConfig: { newSubscriberAvailability: true } },
+  ]) {
+    const { play, cloud } = cloudOnlyFixture();
+    play.gallipick_ad_free.basePlans.push({ ...validPlan('another-plan', 1000, { available: false }),
+      ...availability });
+    const audit = evaluateCheckoutReadiness(play, cloud);
+    assert.equal(audit.checkoutConfigurationReady, false);
+    assert.equal(audit.playProducts.find(product => product.productId === 'gallipick_ad_free')
+      .checks.newSalesBlocked?.state, 'FAIL');
+  }
+});
+
+test('Cloud-only live checkout fails closed on unknown ad-removal plan availability', () => {
+  const variants = [
+    product => { delete product.basePlans; },
+    product => { product.basePlans.push({ basePlanId: 'unknown', state: 'STATE_UNSPECIFIED' }); },
+    product => { product.basePlans.push(null); },
+    product => { product.basePlans.push({ ...product.basePlans[1], state: 'INACTIVE' }); },
+    product => { delete product.basePlans[1].regionalConfigs; },
+    product => { product.basePlans[1].regionalConfigs[0].newSubscriberAvailability = 'true'; },
+    product => { product.basePlans[1].otherRegionsConfig = null; },
+  ];
+  for (const modify of variants) {
+    const { play, cloud } = cloudOnlyFixture();
+    modify(play.gallipick_ad_free);
+    const audit = evaluateCheckoutReadiness(play, cloud);
+    assert.equal(audit.checkoutConfigurationReady, false);
+    assert.equal(audit.playProducts.find(product => product.productId === 'gallipick_ad_free')
+      .checks.newSalesBlocked?.state, 'UNVERIFIED');
+  }
 });
 
 test('Play Cloud annual ACTIVE for any new subscribers is a hard stop', () => {

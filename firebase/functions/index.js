@@ -10,7 +10,7 @@ import { authorize, BackupError, createBackupService, PILOT_MAX_OWNER_FILES, PRO
     PRODUCTION_BACKUP_PROTOCOL_VERSION } from './backup.js';
 import { pilotSettings, requirePrivateBucket } from './pilot.js';
 import { billingSettings, createBillingService, PILOT_ACCOUNT_QUOTA_BYTES, PRODUCTION_PROJECT,
-    productionBillingSettings } from './cloud-billing.js';
+    productionBillingProfiles, productionBillingProfileForAccount } from './cloud-billing.js';
 import { createPlaySubscriptions } from './play-subscriptions.js';
 import { createKmsPurchaseTokenEscrow } from './play-token-escrow.js';
 import { PRODUCTION_CLOUD_MAX_BYTES } from './monetization-entitlements.js';
@@ -64,10 +64,21 @@ async function checkedBucket(bucketName, allowLegacyRegional = false) {
     return bucket;
 }
 
-function services(privateVault = false) {
+function billingProfileForAccount(auth) {
+    if (!production) return undefined;
+    return productionBillingProfileForAccount(productionBillingProfiles(project, process.env), auth);
+}
+
+function billingProfilesForWorkers() {
+    if (!production) return [undefined];
+    const { primary, ownerTest } = productionBillingProfiles(project, process.env);
+    return ownerTest ? [primary, ownerTest] : [primary];
+}
+
+function services(privateVault, productionSettings) {
     const db = getFirestore(app);
     if (production) {
-        const settings = productionBillingSettings(project, process.env);
+        const settings = productionSettings;
         const tokenEscrow = settings.tokenEscrowEnabled
             ? createKmsPurchaseTokenEscrow({
                 project, mode: settings.mode,
@@ -162,7 +173,7 @@ function endpoint(operation, billingRequest = false) {
     return onCall(callOptions, async request => {
         try {
             if (!request.auth) throw new BackupError('unauthenticated', 'Sign in to start a backup.');
-            const configured = services();
+            const configured = services(false, billingProfileForAccount(request.auth));
             const { backup, billing, resumable } = configured;
             const protocolVersion = request.data?.cloudProtocolVersion;
             if (billingRequest) {
@@ -206,7 +217,7 @@ export const secretCloud = onCall({ ...androidCallableOptions, timeoutSeconds: 5
         if (production && version !== PRODUCTION_BACKUP_PROTOCOL_VERSION && version !== RESUMABLE_PROTOCOL_VERSION) {
             throw new BackupError('failed-precondition', 'Secret cloud is unavailable.');
         }
-        const { vault, billing } = services(true);
+        const { vault, billing } = services(true, billingProfileForAccount(request.auth));
         if (!vault) throw new BackupError('failed-precondition', 'Secret cloud is unavailable.');
         if (production) {
             const access = cloudOperationAccess(request.data?.action, true);
@@ -402,9 +413,15 @@ export const processResumableBackups = onSchedule({
     ...options, schedule: 'every 2 minutes', timeoutSeconds: 170, memory: '512MiB', maxInstances: 1, concurrency: 1,
 }, async () => {
     if (process.env.GALLIPICK_RESUMABLE_ENABLED !== 'true') return;
-    for (const privateVault of [false, true]) {
-        const result = await services(privateVault).resumable?.processPending({ timeBudgetMs: 65_000 });
-        if (result?.failures) console.warn('A resumable backup worker pass will retry.', { failures: result.failures });
+    const profiles = billingProfilesForWorkers();
+    const timeBudgetMs = Math.floor(65_000 / profiles.length);
+    for (const settings of profiles) {
+        for (const privateVault of [false, true]) {
+            const result = await services(privateVault, settings).resumable?.processPending({ timeBudgetMs });
+            if (result?.failures) {
+                console.warn('A resumable backup worker pass will retry.', { failures: result.failures });
+            }
+        }
     }
 });
 
@@ -413,7 +430,9 @@ export const refreshCloudSubscription = onMessagePublished({ ...options, topic, 
         let message;
         try { message = event.data.message.json; } catch { return; }
         try {
-            await services().billing.reconcileNotification(message);
+            for (const settings of billingProfilesForWorkers()) {
+                if (await services(false, settings).billing.reconcileNotification(message)) break;
+            }
         } catch (error) {
             if (error instanceof BackupError && !['unavailable', 'aborted'].includes(error.code)) return;
             throw new Error('The Play subscription could not be refreshed.');
