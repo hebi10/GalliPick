@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { BackupError, productionBackupPlan, PRODUCTION_BACKUP_PROTOCOL_VERSION, PRODUCTION_BACKUP_PREFIXES } from './backup.js';
 import { billingSettings, createBillingService, PILOT_ACCOUNT_QUOTA_BYTES, PRODUCTION_PROJECT,
-    productionBillingSettings } from './cloud-billing.js';
+    productionBillingProfileForAccount, productionBillingProfiles, productionBillingSettings } from './cloud-billing.js';
 
 const products = [
     { productId: 'cloud_small_test', basePlanId: 'monthly', quotaBytes: 100 },
@@ -980,6 +980,147 @@ test('current-sale Cloud is monthly only but standalone ad-free retains monthly 
     ]);
     assert.equal(liveCloud.verificationProducts.length, 8);
     assert.equal(licenseCloud.products.filter(p => p.kind === 'CLOUD' && p.basePlanId === 'annual').length, 0);
+});
+
+test('Cloud-only sales advertise monthly Cloud while preserving historic standalone receipts', async () => {
+    const settings = productionBillingSettings(PRODUCTION_PROJECT, {
+        ...cloudEnv('live'), GALLIPICK_PRODUCTION_CLOUD_ONLY_SALES: 'true',
+    });
+    assert.deepEqual(settings.products.map(p => `${p.productId}:${p.basePlanId}`), [
+        'gallipick_cloud_10gb:monthly', 'gallipick_cloud_50gb:monthly', 'gallipick_cloud_100gb:monthly',
+    ]);
+    const { service, purchases } = createHarness({ settings });
+    const uid = 'existing-standalone-subscriber';
+    const compatibilityPlan = await service.getPlan(user(uid));
+    assert.deepEqual(compatibilityPlan.products.filter(product => product.kind === 'AD_FREE')
+        .map(product => `${product.productId}:${product.basePlanId}`).sort(), [
+        'gallipick_ad_free:annual', 'gallipick_ad_free:monthly',
+    ], 'App v41 must recognize existing Play purchases before restoring them');
+    purchases.set(token(60), subscription({ uid, product: annual, testPurchase: null,
+        startTime: '2026-11-18T12:00:00Z' }));
+    const restored = await verify(service, uid, token(60));
+    assert.equal(restored.adFreeProductId, 'gallipick_ad_free');
+    assert.equal(restored.adFreeBasePlanId, 'annual');
+    assert.equal(restored.quotaBytes, 0);
+});
+
+const ownerTestEmail = 'owner-license-test@example.test';
+const ownerTestCloudEnv = { ...cloudEnv('live'),
+    GALLIPICK_PRODUCTION_BILLING_OWNER_TEST_EMAIL: ownerTestEmail,
+    GALLIPICK_PRODUCTION_CLOUD_ONLY_SALES: 'true' };
+
+function googleAccountWithEmail(uid, email, verified = true, provider = 'google.com') {
+    return { uid, token: { email, email_verified: verified, firebase: { sign_in_provider: provider } } };
+}
+
+test('the owner test profile requires the exact verified Google account email', () => {
+    const profiles = productionBillingProfiles(PRODUCTION_PROJECT, ownerTestCloudEnv);
+    const profileFor = auth => productionBillingProfileForAccount(profiles, auth);
+    assert.equal(profileFor(googleAccountWithEmail('owner-a', ownerTestEmail.toUpperCase())).mode, 'license-test');
+    for (const auth of [
+        googleAccountWithEmail('owner-a', ownerTestEmail, false),
+        googleAccountWithEmail('owner-a', ownerTestEmail, true, 'password'),
+        googleAccountWithEmail('owner-a', 'different-owner-license-test@example.test'),
+        googleAccountWithEmail('', ownerTestEmail),
+        user('owner-a'),
+        null,
+    ]) {
+        assert.equal(profileFor(auth).mode, 'live');
+    }
+    assert.equal(profiles.primary.products.length, 3);
+    assert.deepEqual(profiles.ownerTest.products, profiles.primary.products);
+    assert.equal(productionBillingProfiles(PRODUCTION_PROJECT, cloudEnv('live')).ownerTest, null);
+    assert.equal(productionBillingProfiles(PRODUCTION_PROJECT, cloudEnv('license-test', 'owner-a')).ownerTest, null);
+});
+
+test('owner test billing configuration permits one email in public live mode', () => {
+    for (const env of [
+        { ...ownerTestCloudEnv, GALLIPICK_PRODUCTION_BILLING_OWNER_TEST_EMAIL: `${ownerTestEmail},extra@example.test` },
+        { ...ownerTestCloudEnv, GALLIPICK_PRODUCTION_BILLING_TEST_UIDS: 'owner-a' },
+        { ...ownerTestCloudEnv, GALLIPICK_PRODUCTION_BILLING_TEST_EMAILS: ownerTestEmail },
+        { ...cloudEnv('license-test', 'owner-a'), GALLIPICK_PRODUCTION_BILLING_OWNER_TEST_EMAIL: ownerTestEmail },
+    ]) {
+        assert.throws(() => productionBillingProfiles(PRODUCTION_PROJECT, env), isCode('failed-precondition'));
+    }
+});
+
+test('owner test receipts and public paid receipts keep separate entitlements and usage', async () => {
+    const profiles = productionBillingProfiles(PRODUCTION_PROJECT, ownerTestCloudEnv);
+    const { serviceFor, records, purchases } = createHarness();
+    const serviceForAccount = auth => serviceFor(productionBillingProfileForAccount(profiles, auth));
+    const owner = googleAccountWithEmail('owner-a', ownerTestEmail);
+    const customer = googleAccountWithEmail('public-customer', 'public-customer@example.test');
+    const ownerService = serviceForAccount(owner);
+    const customerService = serviceForAccount(customer);
+    const ownerHash = accountId(owner.uid);
+    const customerHash = accountId(customer.uid);
+
+    records.set(`gallipickProductionLicenseBackupAccounts/${ownerHash}`, { allocatedBytes: 12 });
+    records.set(`gallipickProductionBackupAccounts/${ownerHash}`, { allocatedBytes: 99 });
+    records.set(`gallipickProductionBackupAccounts/${customerHash}`, { allocatedBytes: 34 });
+    purchases.set(token(61), subscription({ uid: owner.uid, product: cloudOffer(10) }));
+    purchases.set(token(62), subscription({ uid: customer.uid, product: cloudOffer(50), testPurchase: null }));
+    purchases.set(token(63), subscription({ uid: customer.uid, product: cloudOffer(10) }));
+    purchases.set(token(64), subscription({ uid: owner.uid, product: cloudOffer(50), testPurchase: null }));
+    const checkReceipt = (service, auth, id) => service.verify(auth, {
+        purchaseToken: token(id), cloudProtocolVersion: PRODUCTION_BACKUP_PROTOCOL_VERSION,
+    });
+
+    await verify(serviceFor(licenseCloud), owner.uid, token(61));
+    assert.equal((await ownerService.getPlan(owner)).quotaBytes, 10_000_000_000);
+    const testPlan = await checkReceipt(ownerService, owner, 61);
+    assert.equal(testPlan.testPurchasesOnly, true);
+    assert.equal(testPlan.quotaBytes, 10_000_000_000);
+    assert.equal(testPlan.usedBytes, 12);
+    const livePlan = await checkReceipt(customerService, customer, 62);
+    assert.equal(livePlan.testPurchasesOnly, false);
+    assert.equal(livePlan.quotaBytes, 50_000_000_000);
+    assert.equal(livePlan.usedBytes, 34);
+    await assert.rejects(checkReceipt(customerService, customer, 63), isCode('permission-denied'));
+    await assert.rejects(checkReceipt(ownerService, owner, 64), isCode('permission-denied'));
+    assert.equal(records.has(`gallipickProductionBillingAccounts/${ownerHash}`), false);
+    assert.equal(records.has(`gallipickProductionLicenseBillingAccounts/${customerHash}`), false);
+    assert.equal((await ownerService.getPlan(owner)).quotaBytes, 10_000_000_000);
+    assert.equal((await customerService.getPlan(customer)).quotaBytes, 50_000_000_000);
+});
+
+test('mixed-profile Play notifications reconcile each binding in its original billing ledger', async () => {
+    const profiles = productionBillingProfiles(PRODUCTION_PROJECT, ownerTestCloudEnv);
+    const { serviceFor, purchases } = createHarness();
+    const liveService = serviceFor(profiles.primary);
+    const ownerService = serviceFor(profiles.ownerTest);
+    const owner = googleAccountWithEmail('owner-a', ownerTestEmail);
+    const customer = user('public-customer');
+    const testToken = token(65);
+    const liveToken = token(66);
+    const unboundTest = token(67);
+    const missingToken = token(68);
+    const originalProduct = cloudOffer(10);
+    const missing = () => { throw new BackupError('not-found', 'Synthetic missing Play purchase'); };
+    purchases.set(testToken, subscription({ uid: owner.uid, product: originalProduct }));
+    purchases.set(liveToken, subscription({ uid: customer.uid, product: originalProduct, testPurchase: null }));
+    await ownerService.verify(owner, { purchaseToken: testToken });
+    await liveService.verify(customer, { purchaseToken: liveToken });
+
+    purchases.set(unboundTest, subscription({ uid: customer.uid, product: originalProduct, linkedPurchaseToken: liveToken }));
+    purchases.set(missingToken, missing);
+    assert.equal(await liveService.reconcileNotification(renewalEvent(unboundTest)), false);
+    assert.equal(await liveService.reconcileNotification(renewalEvent(missingToken)), false);
+    assert.equal(await ownerService.reconcileNotification(renewalEvent(missingToken)), false);
+
+    const expires = now + 70_000;
+    purchases.set(testToken, subscription({ uid: owner.uid, product: originalProduct, expires }));
+    assert.equal(await liveService.reconcileNotification(renewalEvent(testToken)), false);
+    assert.equal(await ownerService.reconcileNotification(renewalEvent(testToken)), true);
+    assert.equal((await ownerService.getPlan(owner)).expiresAtMs, expires);
+    purchases.set(testToken, missing);
+    assert.equal(await liveService.reconcileNotification(renewalEvent(testToken)), false);
+    assert.equal(await ownerService.reconcileNotification(renewalEvent(testToken)), true);
+    assert.equal((await ownerService.getPlan(owner)).quotaBytes, 0);
+
+    purchases.set(liveToken, subscription({ uid: customer.uid, product: originalProduct, testPurchase: null, expires }));
+    assert.equal(await liveService.reconcileNotification(renewalEvent(liveToken)), true);
+    assert.equal((await liveService.getPlan(customer)).expiresAtMs, expires);
 });
 
 test('unbound new Cloud annual purchase is denied, while Play-proven historical annual retains storage and ads', async () => {

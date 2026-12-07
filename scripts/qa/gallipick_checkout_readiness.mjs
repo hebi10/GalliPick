@@ -9,6 +9,10 @@ const SERVICE_ACCOUNT = 'gallipick-billing@gallipick-production.iam.gserviceacco
 const API_PLAY = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PACKAGE}/subscriptions`;
 const API_CLOUD = `https://cloudfunctions.googleapis.com/v2/projects/${PROJECT}/locations/${REGION}/functions`;
 const MAX_ORIGINAL = 268_435_456;
+const CLOUD_ONLY_SALES = 'GALLIPICK_PRODUCTION_CLOUD_ONLY_SALES';
+const OWNER_TEST_EMAIL = 'GALLIPICK_PRODUCTION_BILLING_OWNER_TEST_EMAIL';
+// Keep the standalone audit aligned with the production billing email validator.
+const TEST_EMAIL = /^[a-z0-9]+(?:[._+-][a-z0-9]+)*@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,63}$/;
 
 export const PRODUCT_PRICE_POLICY = Object.freeze({
   gallipick_ad_free: { monthly: 1000, annual: 9900 },
@@ -21,6 +25,17 @@ export const REQUIRED_FUNCTIONS = Object.freeze(['getCloudPlan', 'verifyCloudSub
 const validMap = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const status = (ok, unavailable = false) => unavailable ? 'UNVERIFIED' : ok ? 'PASS' : 'FAIL';
 const plain = (state, detail) => ({ state, detail });
+const emptyAllowlist = value => value === undefined || (typeof value === 'string' && value.trim() === '');
+
+function declaresCloudOnlyBilling(settings) {
+  return validMap(settings) && (Object.hasOwn(settings, CLOUD_ONLY_SALES) ||
+    Object.hasOwn(settings, OWNER_TEST_EMAIL));
+}
+
+function validOwnerEmail(value) {
+  return typeof value === 'string' && value.length <= 254 && value.indexOf('@') <= 64 &&
+    TEST_EMAIL.test(value);
+}
 
 function krwAmount(value) {
   if (!validMap(value) || value.currencyCode !== 'KRW') return null;
@@ -71,11 +86,45 @@ function evaluateCloudAnnual(subscription) {
     : plain('PASS', 'ANNUAL_NOT_ACTIVE');
 }
 
-export function evaluatePlaySubscription(productId, resource) {
+function validAvailability(config) {
+  // Play documents that omitted newSubscriberAvailability defaults to false.
+  return validMap(config) && (config.newSubscriberAvailability === undefined ||
+    typeof config.newSubscriberAvailability === 'boolean');
+}
+
+function evaluateStandaloneAdRemoval(basePlans) {
+  const unknown = plain('UNVERIFIED', 'AD_REMOVAL_SALES_AVAILABILITY_UNVERIFIED');
+  if (!Array.isArray(basePlans)) return unknown;
+  const ids = new Set();
+  for (const plan of basePlans) {
+    if (!validMap(plan) || typeof plan.basePlanId !== 'string' ||
+        !/^[a-z0-9][a-z0-9-]{0,62}$/.test(plan.basePlanId) || ids.has(plan.basePlanId) ||
+        !['DRAFT', 'INACTIVE', 'ACTIVE'].includes(plan.state)) return unknown;
+    ids.add(plan.basePlanId);
+    if (plan.state !== 'ACTIVE') continue;
+
+    const { regionalConfigs, otherRegionsConfig } = plan;
+    if (!Array.isArray(regionalConfigs) || regionalConfigs.some(region =>
+      !validAvailability(region) || typeof region.regionCode !== 'string' ||
+      !/^[A-Z]{2}$/.test(region.regionCode)) ||
+      (otherRegionsConfig !== undefined && !validAvailability(otherRegionsConfig))) return unknown;
+    if (regionalConfigs.some(region => region.newSubscriberAvailability === true) ||
+        otherRegionsConfig?.newSubscriberAvailability === true) {
+      return plain('FAIL', 'AD_REMOVAL_STILL_AVAILABLE_FOR_NEW_SUBSCRIBERS');
+    }
+  }
+  return plain('PASS', 'AD_REMOVAL_NOT_AVAILABLE_TO_NEW_SUBSCRIBERS');
+}
+
+export function evaluatePlaySubscription(productId, resource, { requireCloudOnlySales = false } = {}) {
   const expected = PRODUCT_PRICE_POLICY[productId];
   if (!expected) return { productId, ready: false, checks: { product: plain('UNVERIFIED', 'UNKNOWN_PRODUCT') } };
   if (!validMap(resource) || resource.productId !== productId || resource.packageName !== PACKAGE) {
     return { productId, ready: false, checks: { product: plain('UNVERIFIED', 'PRODUCT_NOT_VERIFIED') } };
+  }
+  if (requireCloudOnlySales && productId === 'gallipick_ad_free') {
+    const newSalesBlocked = evaluateStandaloneAdRemoval(resource.basePlans);
+    return { productId, ready: newSalesBlocked.state === 'PASS', checks: { newSalesBlocked } };
   }
   const checks = {};
   for (const [plan, amount] of Object.entries(expected)) {
@@ -85,7 +134,7 @@ export function evaluatePlaySubscription(productId, resource) {
   return { productId, ready: Object.values(checks).every(value => value.state === 'PASS'), checks };
 }
 
-export function evaluateCloudFunction(functionName, metadata) {
+export function evaluateCloudFunction(functionName, metadata, { requireCloudOnlySales = false } = {}) {
   if (!REQUIRED_FUNCTIONS.includes(functionName)) {
     return { functionName, ready: false, checks: { function: plain('UNVERIFIED', 'NOT_APPROVED_FUNCTION') } };
   }
@@ -95,6 +144,7 @@ export function evaluateCloudFunction(functionName, metadata) {
   }
   const settings = metadata.serviceConfig.environmentVariables;
   const env = validMap(settings) ? settings : {};
+  const cloudOnlyBilling = requireCloudOnlySales || declaresCloudOnlyBilling(env);
   const checks = {
     deployed: plain(status(metadata.state === 'ACTIVE'), 'FUNCTION_DEPLOYED_STATE'),
     serviceAccount: plain(status(metadata.serviceConfig.serviceAccountEmail === SERVICE_ACCOUNT),
@@ -103,8 +153,9 @@ export function evaluateCloudFunction(functionName, metadata) {
       'PRODUCTION_BILLING_ENABLED'),
     billingLive: plain(status(env.GALLIPICK_PRODUCTION_BILLING_MODE === 'live'),
       'BILLING_MODE_LIVE'),
-    testAllowlistEmpty: plain(status(!env.GALLIPICK_PRODUCTION_BILLING_TEST_UIDS?.trim() &&
-      !env.GALLIPICK_PRODUCTION_BILLING_TEST_EMAILS?.trim()), 'NO_TEST_AUDIENCE_IN_LIVE_MODE'),
+    testAllowlistEmpty: plain(status(emptyAllowlist(env.GALLIPICK_PRODUCTION_BILLING_TEST_UIDS) &&
+      emptyAllowlist(env.GALLIPICK_PRODUCTION_BILLING_TEST_EMAILS)), cloudOnlyBilling
+      ? 'LEGACY_TEST_ALLOWLISTS_EMPTY' : 'NO_TEST_AUDIENCE_IN_LIVE_MODE'),
     cloudEnabled: plain(status(env.GALLIPICK_PRODUCTION_CLOUD_ENABLED === 'true'),
       'PRODUCTION_CLOUD_ENABLED'),
     cloudLiveEnabled: plain(status(env.GALLIPICK_PRODUCTION_CLOUD_LIVE_ENABLED === 'true'),
@@ -117,6 +168,10 @@ export function evaluateCloudFunction(functionName, metadata) {
       Number(env.GALLIPICK_PRODUCTION_CLOUD_MAX_ORIGINAL_BYTES) <= MAX_ORIGINAL),
       'BOUNDED_ORIGINAL_SIZE'),
   };
+  if (cloudOnlyBilling) {
+    checks.cloudOnlySales = plain(status(env[CLOUD_ONLY_SALES] === 'true'), 'CLOUD_ONLY_SALES_ENABLED');
+    checks.ownerTester = plain(status(validOwnerEmail(env[OWNER_TEST_EMAIL])), 'SINGLE_OWNER_TESTER_CONFIGURED');
+  }
   if (!validMap(settings)) {
     for (const [key, item] of Object.entries(checks)) {
       if (key !== 'deployed' && key !== 'serviceAccount') {
@@ -129,17 +184,27 @@ export function evaluateCloudFunction(functionName, metadata) {
 }
 
 export function evaluateCheckoutReadiness(playResources, cloudFunctions) {
+  const environments = REQUIRED_FUNCTIONS.map(id => cloudFunctions?.[id]?.serviceConfig?.environmentVariables);
+  const requireCloudOnlySales = environments.some(declaresCloudOnlyBilling);
+  const options = { requireCloudOnlySales };
   const products = Object.keys(PRODUCT_PRICE_POLICY).map(id =>
-    evaluatePlaySubscription(id, playResources?.[id]));
+    evaluatePlaySubscription(id, playResources?.[id], options));
   const functions = REQUIRED_FUNCTIONS.map(id =>
-    evaluateCloudFunction(id, cloudFunctions?.[id]));
+    evaluateCloudFunction(id, cloudFunctions?.[id], options));
+  const owners = environments.map(env => env?.[OWNER_TEST_EMAIL]);
+  const ownerTesterConsistency = requireCloudOnlySales
+    ? plain(status(owners.every(owner => validOwnerEmail(owner) && owner === owners[0])),
+      'OWNER_TESTER_MATCHES_ACROSS_REQUIRED_FUNCTIONS')
+    : null;
   return {
     policy: 'GP-CHECKOUT-OPS-02',
     packageName: PACKAGE,
     region: 'KR',
-    checkoutConfigurationReady: products.every(item => item.ready) && functions.every(item => item.ready),
+    checkoutConfigurationReady: products.every(item => item.ready) && functions.every(item => item.ready) &&
+      (!ownerTesterConsistency || ownerTesterConsistency.state === 'PASS'),
     playProducts: products,
     cloudFunctions: functions,
+    ...(ownerTesterConsistency && { ownerTesterConsistency }),
     note: 'Configuration review only; not a Play purchase, billing confirmation or Android QA.',
   };
 }

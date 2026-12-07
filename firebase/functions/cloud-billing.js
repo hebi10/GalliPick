@@ -27,6 +27,13 @@ const UNCOMPLETED_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_PENDING', '
 const ACK_PENDING = 'ACKNOWLEDGEMENT_STATE_PENDING';
 const ACK_COMPLETE = 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED';
 const hash = value => createHash('sha256').update(value).digest('hex');
+const validTestEmail = email => email.length <= 254 && email.indexOf('@') <= 64 && TEST_EMAIL.test(email);
+
+function verifiedGoogleEmail(auth) {
+    const token = auth?.token;
+    return token?.firebase?.sign_in_provider === 'google.com' && token.email_verified === true &&
+        typeof token.email === 'string' ? token.email.toLowerCase() : null;
+}
 
 export function billingSettings(project, env) {
     if (project !== 'gallipick-dev' || env.GALLIPICK_BILLING_ENABLED !== 'true') return { enabled: false, products: [] };
@@ -61,7 +68,7 @@ export function productionBillingSettings(project, env) {
     if (!['license-test', 'live'].includes(mode) || (mode === 'license-test' && licenseAudienceSize === 0)
         || (mode === 'live' && licenseAudienceSize !== 0) || licenseAudienceSize > 10
         || [...users].some(uid => !/^[A-Za-z0-9_-]{1,128}$/.test(uid))
-        || [...emails].some(email => email.length > 254 || email.indexOf('@') > 64 || !TEST_EMAIL.test(email))) {
+        || [...emails].some(email => !validTestEmail(email))) {
         throw new BackupError('failed-precondition', 'The production billing configuration is invalid.');
     }
     const configuredLimit = env.GALLIPICK_PRODUCTION_CLOUD_MAX_ORIGINAL_BYTES;
@@ -77,13 +84,36 @@ export function productionBillingSettings(project, env) {
     }
     const backupNamespace = mode === 'live' ? 'gallipickProductionBackup' : 'gallipickProductionLicenseBackup';
     const verificationProducts = productionMonetizationCatalog(true);
-    return { enabled: true, products: productionNewSaleCatalog(cloudEnabled),
-        verificationProducts, mode, users, emails, cloudEnabled,
+    const cloudOnlySales = env.GALLIPICK_PRODUCTION_CLOUD_ONLY_SALES === 'true';
+    const catalog = productionNewSaleCatalog(cloudEnabled);
+    const products = cloudOnlySales ? catalog.filter(plan => plan.kind === 'CLOUD') : catalog;
+    return { enabled: true, products, verificationProducts, mode, users, emails, cloudEnabled, cloudOnlySales,
         retentionEnabled: cloudEnabled && env.GALLIPICK_PRODUCTION_CLOUD_RETENTION_ENABLED === 'true',
         manualGrantsEnabled,
         tokenEscrowEnabled: env.GALLIPICK_PRODUCTION_PLAY_TOKEN_ESCROW_ENABLED === 'true',
         maxOriginalBytes: cloudEnabled ? fileLimit : null, backupNamespace,
         replacementCheckoutEnabled: cloudEnabled && env.GALLIPICK_PRODUCTION_CLOUD_UPLOADS_PAUSED === 'false' };
+}
+
+export function productionBillingProfiles(project, env) {
+    const primary = productionBillingSettings(project, env);
+    const ownerEmail = env.GALLIPICK_PRODUCTION_BILLING_OWNER_TEST_EMAIL?.trim();
+    if (!ownerEmail) return { primary, ownerTest: null };
+    if (primary.mode !== 'live' || !validTestEmail(ownerEmail)) {
+        throw new BackupError('failed-precondition', 'The separate owner test billing configuration is invalid.');
+    }
+    const ownerTest = productionBillingSettings(project, {
+        ...env,
+        GALLIPICK_PRODUCTION_BILLING_MODE: 'license-test',
+        GALLIPICK_PRODUCTION_BILLING_TEST_UIDS: '',
+        GALLIPICK_PRODUCTION_BILLING_TEST_EMAILS: ownerEmail,
+    });
+    return { primary, ownerTest };
+}
+
+export function productionBillingProfileForAccount({ primary, ownerTest }, auth) {
+    return typeof auth?.uid === 'string' && auth.uid.length > 0 && ownerTest?.emails.has(verifiedGoogleEmail(auth))
+        ? ownerTest : primary;
 }
 
 function purchaseLine(purchase, settings, now) {
@@ -218,9 +248,8 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
     const allowedEmailHashes = new Set([...emails].map(hash));
     const countProductionRequest = createRequestLimiter(db, `${scope}RequestLimits`, 120);
     function authorizeAccount(auth) {
-        const email = typeof auth?.token?.email === 'string' ? auth.token.email.toLowerCase() : null;
-        const licenseEmailHash = settings.mode === 'license-test' && auth?.token?.email_verified === true
-            && emails.has(email) ? hash(email) : null;
+        const email = verifiedGoogleEmail(auth);
+        const licenseEmailHash = settings.mode === 'license-test' && emails.has(email) ? hash(email) : null;
         const owner = authorize(auth, users, settings.mode === 'live' || settings.mode === 'disabled' || licenseEmailHash !== null);
         return { owner, licenseEmailHash };
     }
@@ -310,7 +339,12 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             // Play-verified legacy subscriber must still be able to inspect it in Android.
             const legacyOwned = ownedCloud && !settings.products.some(product =>
                 product.productId === ownedCloud.productId && product.basePlanId === ownedCloud.basePlanId);
-            const products = legacyOwned ? [...settings.products, ownedCloud] : settings.products;
+            // Published Android builds use products to recover existing standalone purchases.
+            // Play controls standalone offer availability when new sales are closed.
+            const standaloneRecovery = settings.cloudOnlySales
+                ? trustedProducts.filter(product => product.kind === 'AD_FREE') : [];
+            const products = [...settings.products, ...standaloneRecovery];
+            if (legacyOwned) products.push(ownedCloud);
             const legacyRecoveryProducts = (settings.verificationProducts ?? [])
                 .filter(product => product.kind === 'CLOUD' && product.basePlanId === 'annual' &&
                     !products.some(active => active.productId === product.productId &&
@@ -540,8 +574,16 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             let owner = binding?.owner;
             let licenseEmailHash = binding?.licenseEmailHash;
             if (owner == null) {
-                const purchase = await play.get(token);
+                let purchase;
+                try {
+                    purchase = await play.get(token);
+                } catch (error) {
+                    if (error instanceof BackupError && error.code === 'not-found') return false;
+                    throw error;
+                }
                 if (production) {
+                    // The matching profile can still reconcile a token bound to its own ledger.
+                    if ((purchase?.testPurchase != null) !== (settings.mode === 'license-test')) return false;
                     const prior = purchase?.linkedPurchaseToken;
                     if (typeof prior !== 'string' || !PURCHASE_TOKEN.test(prior)) return false;
                     const priorBinding = (await tokenRef(hash(prior)).get()).data();
