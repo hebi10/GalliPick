@@ -86,6 +86,16 @@ class SecretCloudPasswordSettingsTest {
         submit().assertDoesNotExist()
     }
 
+    @Test fun repeatedCloseDisposesTheVaultSessionOnce() {
+        var closed = 0
+        val session = fakeSession { closed++ }
+
+        session.close()
+        session.close()
+
+        assertEquals(1, closed)
+    }
+
     @Test fun rechecksRegistrationStatusWhenTheServerMayAlreadyHaveSavedIt() {
         var saved = false
         var statusReads = 0

@@ -5,6 +5,7 @@ const secretReads = new Set(['status', 'unlock', 'listBackups', 'getBackupDownlo
 const secretWrites = new Set(['setup', 'beginBackup', 'finishBackup', 'getBackupPart']);
 
 export function cloudOperationAccess(operation, secret = false) {
+    if (secret && operation === 'lock') return 'revoke';
     const reads = secret ? secretReads : backupReads;
     const writes = secret ? secretWrites : backupWrites;
     if (reads.has(operation)) return 'read';

@@ -52,12 +52,11 @@ function reserveAttempt(attempts, now) {
     return { ...attempts, count: attempts.count + 1 };
 }
 
-function checkSession(record, token, now) {
-    const credential = credentialFor(record);
+function matchesActiveSession(record, digest, now) {
     const { session } = record;
-    if (!credential || !Number.isSafeInteger(session?.expiresAtMs) || session.expiresAtMs <= now
-        || typeof session.digest !== 'string' || !hashPattern.test(session.digest)
-        || !timingSafeEqual(decodeHash(session.digest), decodeHash(tokenDigest(token)))) throw denied();
+    return credentialFor(record) !== null && Number.isSafeInteger(session?.expiresAtMs) && session.expiresAtMs > now
+        && typeof session.digest === 'string' && hashPattern.test(session.digest)
+        && timingSafeEqual(decodeHash(session.digest), decodeHash(digest));
 }
 
 export function createSecretCloud({ db, authorizeOwner, backup, resumable, credentialCollection, now = Date.now }) {
@@ -102,11 +101,22 @@ export function createSecretCloud({ db, authorizeOwner, backup, resumable, crede
             const { action, password, token, ...data } = input ?? {};
             if (action === 'status') return { configured: credentialFor((await ref.get()).data() ?? {}) !== null };
             if (action === 'setup' || action === 'unlock') return openSession(ref, password, action === 'setup');
-            if (typeof action !== 'string' || !Object.hasOwn(backupOperations, action)) {
+            if (action !== 'lock' && (typeof action !== 'string' || !Object.hasOwn(backupOperations, action))) {
                 throw new BackupError('invalid-argument', 'The requested secret cloud action is unsupported.');
             }
             if (typeof token !== 'string' || !tokenPattern.test(token)) throw denied();
-            checkSession((await ref.get()).data() ?? {}, token, now());
+            const digest = tokenDigest(token);
+            if (action === 'lock') {
+                await db.runTransaction(async transaction => {
+                    const record = (await transaction.get(ref)).data() ?? {};
+                    if (matchesActiveSession(record, digest, now())) {
+                        // Preserve the digest so a concurrent unlock can still complete its comparison.
+                        transaction.set(ref, { ...record, session: { digest, expiresAtMs: 0 } });
+                    }
+                });
+                return { locked: true };
+            }
+            if (!matchesActiveSession((await ref.get()).data() ?? {}, digest, now())) throw denied();
             const protocol = data.cloudProtocolVersion === 2 ? resumable : backup;
             const operation = backupOperations[action];
             if (typeof protocol?.[operation] !== 'function') {
