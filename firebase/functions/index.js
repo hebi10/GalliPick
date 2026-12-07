@@ -16,7 +16,7 @@ import { createKmsPurchaseTokenEscrow } from './play-token-escrow.js';
 import { PRODUCTION_CLOUD_MAX_BYTES } from './monetization-entitlements.js';
 import { createSecretCloud } from './secret-cloud.js';
 import { createResumableBackupService } from './resumable-backup.js';
-import { cloudOperationAccess } from './cloud-api-access.js';
+import { cloudOperationAccess, firstCheckoutAvailable } from './cloud-api-access.js';
 import { createAccountExitService, mayProcessBackupAfterAccountExit } from './account-exit.js';
 import { createAdminOverviewService } from './admin-overview.js';
 import { createAdminMembersService } from './admin-members.js';
@@ -216,7 +216,7 @@ export const prepareFirstCloudCheckout = onCall(androidCallableOptions, async re
         await accountExitService().assertActive(request.auth, 'read');
         const configured = services(false, billingProfileForAccount(request.auth));
         const plan = await billingPlan(await configured.billing.getPlan(request.auth), request.data, configured, request.auth);
-        if (!plan.enabled || !plan.cloudCheckoutAllowed) {
+        if (!firstCheckoutAvailable(plan, request.data)) {
             throw new BackupError('failed-precondition', 'Cloud checkout is unavailable.');
         }
         return await configured.billing.prepareFirstCheckoutIntent(request.auth, request.data);

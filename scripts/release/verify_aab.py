@@ -75,7 +75,7 @@ def verify_archive(bundle):
             for entry in archive.infolist():
                 name = entry.orig_filename
                 lowered = name.lower()
-                if (lowered in names or "\\" in name or name.startswith("/")
+                if (lowered in names or "\\" in name or "\x00" in name or name.startswith("/")
                         or ".." in PurePosixPath(name).parts or stat.S_ISLNK(entry.external_attr >> 16)):
                     raise ReleaseError("The AAB contains duplicate or unsafe ZIP entries.")
                 names.add(lowered)

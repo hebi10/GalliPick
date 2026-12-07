@@ -79,7 +79,7 @@ internal fun GalliPickApp(
     homeBanner: (@Composable () -> Unit)? = null,
     adsPrivacyOptionsRequired: Boolean = false,
     onAdsPrivacyOptions: () -> Unit = {},
-    adsConfigured: Boolean = false,
+    refreshCloudAccessInAppUi: Boolean = true,
     adRemovalSalesEnabled: Boolean = false,
     adRemoval: AdRemovalStatus = AdRemovalStatus.NOT_PURCHASED,
     onBillingScreenVisible: (Boolean) -> Unit = {},
@@ -113,7 +113,7 @@ internal fun GalliPickApp(
         cloudConnection.session.available && cloudConnection.billing != null
     val showAdRemovalOffer = canOpenBilling && adRemovalSalesEnabled
     val showAdRemovalSettings = canOpenBilling && (adRemovalSalesEnabled || adRemoval == AdRemovalStatus.VERIFIED_AD_FREE)
-    if (!adsConfigured) RefreshProductionCloudBackupAccess(cloudConnection)
+    if (refreshCloudAccessInAppUi) RefreshProductionCloudBackupAccess(cloudConnection)
     val cloudFiles = rememberCloudFilesState(
         cloudConnection,
         active = destination == Destination.FILES,

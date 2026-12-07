@@ -29,6 +29,7 @@ const UNCOMPLETED_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_PENDING', '
 const SUBSCRIPTION_REVOKED = 12;
 const SUBSCRIPTION_PURCHASED = 4;
 const CHECKOUT_INTENT_TTL_MS = 30 * 60 * 1000;
+const CHECKOUT_INTENT_LIMIT = 4;
 const VOIDED_SUBSCRIPTION = 1;
 const FULL_REFUND = 1;
 const VOIDED_LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
@@ -48,6 +49,12 @@ function verifiedGoogleEmail(auth) {
 
 function billingReconciliationBlocked(exit) {
     return exit && (exit.scope === 'ACCOUNT' || !['COMPLETED', 'RESUMED'].includes(exit.status));
+}
+
+function activeCheckoutIntents({ checkoutIntents, checkoutIntent }, time) {
+    const stored = Array.isArray(checkoutIntents) ? checkoutIntents : [checkoutIntent];
+    return stored.filter(intent => typeof intent?.id === 'string' && CHECKOUT_INTENT_ID.test(intent.id) &&
+        Number.isSafeInteger(intent.expiresAtMs) && intent.expiresAtMs > time);
 }
 
 export function billingSettings(project, env) {
@@ -524,11 +531,12 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             }
 
             const time = now();
-            const intent = current.checkoutIntent;
-            const consumeIntent = production && !binding && checkoutIntentMatches(intent, owner, purchase, licenseEmailHash, time);
+            const intents = activeCheckoutIntents(current, time);
+            const consumedIntent = production && !binding
+                ? intents.find(intent => checkoutIntentMatches(intent, owner, purchase, licenseEmailHash, time)) : null;
             if (requireFirstCheckoutIntent && !binding) {
                 const exit = (await transaction.get(db.doc(`gallipickAccountExitRequests/${owner}`))).data();
-                if (!consumeIntent || billingReconciliationBlocked(exit)) {
+                if (!consumedIntent || billingReconciliationBlocked(exit)) {
                     throw new BackupError('failed-precondition', 'The first checkout intent is no longer valid.');
                 }
             }
@@ -556,9 +564,10 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 // Play revoked or cannot find its previously bound Cloud purchase.
                 cloudLifecycle = { ...cloudLifecycle, recoveryAllowed: false, checkedAtMs: time };
             }
+            const remainingIntents = intents.filter(intent => intent.id !== consumedIntent?.id);
             transaction.set(account, { revision, entitlements,
                 ...(cloudLifecycle ? { cloudLifecycle } : {}),
-                ...(intent && !consumeIntent ? { checkoutIntent: intent } : {}) });
+                ...(remainingIntents.length > 0 ? { checkoutIntents: remainingIntents } : {}) });
             const audience = licenseEmailHash === null ? { owner } : { owner, licenseEmailHash };
             transaction.set(token, purchase ? audience : { ...audience, invalidated: true });
             if (prior) transaction.set(prior, { owner, retiredBy: tokenHash });
@@ -685,16 +694,20 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 if (billingReconciliationBlocked(exit.data()) || productionBenefits(current, createdAtMs).adsRemoved) {
                     throw new BackupError('failed-precondition', 'This account cannot start a first checkout.');
                 }
-                const previous = current.checkoutIntent;
-                if (previous?.productId === productId && previous.basePlanId === basePlanId &&
-                    previous.mode === settings.mode && previous.licenseEmailHash === licenseEmailHash &&
-                    previous.expiresAtMs > createdAtMs) {
+                const { checkoutIntent, checkoutIntents, ...accountState } = current;
+                const intents = activeCheckoutIntents({ checkoutIntent, checkoutIntents }, createdAtMs);
+                const previous = intents.find(intent => intent.productId === productId && intent.basePlanId === basePlanId &&
+                    intent.mode === settings.mode && intent.licenseEmailHash === licenseEmailHash);
+                if (previous) {
                     return { checkoutIntentId: previous.id, expiresAtMs: previous.expiresAtMs };
+                }
+                if (intents.length >= CHECKOUT_INTENT_LIMIT) {
+                    throw new BackupError('resource-exhausted', 'Too many checkouts are already prepared for this account.');
                 }
                 const id = randomBytes(24).toString('base64url');
                 const expiresAtMs = createdAtMs + CHECKOUT_INTENT_TTL_MS;
-                transaction.set(ref, { ...current, checkoutIntent: { id, productId, basePlanId, mode: settings.mode,
-                    licenseEmailHash, createdAtMs, expiresAtMs } });
+                transaction.set(ref, { ...accountState, checkoutIntents: [...intents, { id, productId, basePlanId,
+                    mode: settings.mode, licenseEmailHash, createdAtMs, expiresAtMs }] });
                 return { checkoutIntentId: id, expiresAtMs };
             });
         },
@@ -753,8 +766,9 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                         const intentId = ids?.obfuscatedExternalProfileId;
                         if (typeof owner !== 'string' || !HASH.test(owner) || typeof intentId !== 'string' ||
                             !CHECKOUT_INTENT_ID.test(intentId)) return false;
-                        const intent = (await ownerRef(owner).get()).data()?.checkoutIntent;
-                        if (intent?.id !== intentId) return false;
+                        const account = (await ownerRef(owner).get()).data();
+                        const intent = activeCheckoutIntents(account ?? {}, now()).find(item => item.id === intentId);
+                        if (!intent) return false;
                         licenseEmailHash = intent.licenseEmailHash;
                         const inspected = inspectPurchase(purchase, owner, settings, now());
                         if (!checkoutIntentMatches(intent, owner, inspected, licenseEmailHash, now())) return false;
