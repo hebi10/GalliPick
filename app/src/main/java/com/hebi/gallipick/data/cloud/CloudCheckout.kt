@@ -8,6 +8,26 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val CHECKOUT_CALLBACK_TIMEOUT_MS = 180_000L
 private val checkoutQueryDelaysMs = listOf(0L, 500L, 1_000L, 2_000L, 4_000L, 8_000L, 15_000L, 15_000L, 15_000L)
 
+internal fun CloudBillingPlan.confirmPurchase(
+    purchasedProductIds: Collection<String>,
+    expectedProduct: CloudBillingProduct?,
+    nowMillis: Long,
+): CloudBillingNotice {
+    if (!enabled) return CloudBillingNotice.UNAVAILABLE
+    val cloud = activeCloudProductId(nowMillis)
+    val adFree = activeStandaloneAdFreeProductId(nowMillis)
+    val confirmed = if (expectedProduct == null) {
+        (cloud != null && cloud in purchasedProductIds) ||
+            (adFree != null && adFree in purchasedProductIds)
+    } else {
+        val activeId = if (expectedProduct.isStandaloneAdFree) adFree else cloud
+        val activeBasePlan = if (expectedProduct.isStandaloneAdFree) adFreeBasePlanId else activeBasePlanId
+        activeId == expectedProduct.productId && expectedProduct.productId in purchasedProductIds &&
+            activeBasePlan == expectedProduct.basePlanId
+    }
+    return if (confirmed) CloudBillingNotice.VERIFIED else CloudBillingNotice.PENDING
+}
+
 internal suspend fun verifyCloudCheckout(
     plan: CloudBillingPlan,
     verify: suspend () -> CloudBillingUpdate,

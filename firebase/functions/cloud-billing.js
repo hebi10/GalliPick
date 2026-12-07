@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { authorize, BackupError, createRequestLimiter, PILOT_MAX_OWNER_FILES, PRODUCTION_BACKUP_PROTOCOL_VERSION,
     PRODUCTION_MAX_FILE_BYTES, PRODUCTION_MAX_OWNER_FILES } from './backup.js';
 import { productionMonetizationCatalog, productionNewSaleCatalog,
@@ -18,6 +18,7 @@ const HASH = /^[a-f0-9]{64}$/;
 const PRODUCT_ID = /^[a-z0-9][a-z0-9_.]{0,149}$/;
 const BASE_PLAN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PURCHASE_TOKEN = /^[\x21-\x7e]{8,4096}$/;
+const CHECKOUT_INTENT_ID = /^[A-Za-z0-9_-]{32}$/;
 const PLAY_ORDER_ID = /^GPA\.\d{4}-\d{4}-\d{4}-\d{5}(?:\.{1,2}\d{1,12})?$/;
 const TEST_EMAIL = /^[a-z0-9]+(?:[._+-][a-z0-9]+)*@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,63}$/;
 const ACCEPTED_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
@@ -26,6 +27,8 @@ const INACTIVE_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_PAUSED', 'SUBS
     'SUBSCRIPTION_STATE_EXPIRED']);
 const UNCOMPLETED_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_PENDING', 'SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED']);
 const SUBSCRIPTION_REVOKED = 12;
+const SUBSCRIPTION_PURCHASED = 4;
+const CHECKOUT_INTENT_TTL_MS = 30 * 60 * 1000;
 const VOIDED_SUBSCRIPTION = 1;
 const FULL_REFUND = 1;
 const VOIDED_LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
@@ -41,6 +44,10 @@ function verifiedGoogleEmail(auth) {
     const token = auth?.token;
     return token?.firebase?.sign_in_provider === 'google.com' && token.email_verified === true &&
         typeof token.email === 'string' ? token.email.toLowerCase() : null;
+}
+
+function billingReconciliationBlocked(exit) {
+    return exit && (exit.scope === 'ACCOUNT' || !['COMPLETED', 'RESUMED'].includes(exit.status));
 }
 
 export function billingSettings(project, env) {
@@ -274,6 +281,8 @@ function inspectPurchase(purchase, owner, settings, now) {
         purchasedProductId,
         externalOwner,
         entitlement,
+        checkoutIntentId: purchase.externalAccountIdentifiers?.obfuscatedExternalProfileId,
+        inAppCheckout: purchase.outOfAppPurchaseContext == null,
         latestSuccessfulOrderId: item.latestSuccessfulOrderId,
         acknowledge: eligible && acknowledgement === ACK_PENDING,
         linkedHash: !uncompleted && typeof linked === 'string' ? hash(linked) : null,
@@ -471,7 +480,18 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
         });
     }
 
-    function persist(owner, tokenHash, revision, purchase, licenseEmailHash, protectedEscrow = null) {
+    function checkoutIntentMatches(intent, owner, purchase, licenseEmailHash, time) {
+        return Boolean(intent && purchase?.entitlement && purchase.inAppCheckout && purchase.externalOwner === owner &&
+            !purchase.linkedHash &&
+            intent.id === purchase.checkoutIntentId && intent.mode === settings.mode &&
+            intent.licenseEmailHash === licenseEmailHash && time < intent.expiresAtMs &&
+            purchase.purchaseStartedAtMs >= intent.createdAtMs && purchase.purchaseStartedAtMs <= time &&
+            intent.productId === purchase.entitlement.productId && intent.basePlanId === purchase.entitlement.basePlanId &&
+            settings.products.some(plan => plan.productId === intent.productId && plan.basePlanId === intent.basePlanId));
+    }
+
+    function persist(owner, tokenHash, revision, purchase, licenseEmailHash, protectedEscrow = null,
+        requireFirstCheckoutIntent = false) {
         return db.runTransaction(async transaction => {
             const account = ownerRef(owner);
             const token = tokenRef(tokenHash);
@@ -504,6 +524,14 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             }
 
             const time = now();
+            const intent = current.checkoutIntent;
+            const consumeIntent = production && !binding && checkoutIntentMatches(intent, owner, purchase, licenseEmailHash, time);
+            if (requireFirstCheckoutIntent && !binding) {
+                const exit = (await transaction.get(db.doc(`gallipickAccountExitRequests/${owner}`))).data();
+                if (!consumeIntent || billingReconciliationBlocked(exit)) {
+                    throw new BackupError('failed-precondition', 'The first checkout intent is no longer valid.');
+                }
+            }
             const entitlements = Object.fromEntries(Object.entries(current.entitlements ?? {}).filter(([key, item]) =>
                 HASH.test(key) && Number.isSafeInteger(item?.expiresAtMs) && item.expiresAtMs > time));
             if (purchase?.entitlement && purchase.entitlement.expiresAtMs > time) entitlements[tokenHash] = purchase.entitlement;
@@ -529,7 +557,8 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 cloudLifecycle = { ...cloudLifecycle, recoveryAllowed: false, checkedAtMs: time };
             }
             transaction.set(account, { revision, entitlements,
-                ...(cloudLifecycle ? { cloudLifecycle } : {}) });
+                ...(cloudLifecycle ? { cloudLifecycle } : {}),
+                ...(intent && !consumeIntent ? { checkoutIntent: intent } : {}) });
             const audience = licenseEmailHash === null ? { owner } : { owner, licenseEmailHash };
             transaction.set(token, purchase ? audience : { ...audience, invalidated: true });
             if (prior) transaction.set(prior, { owner, retiredBy: tokenHash });
@@ -576,7 +605,8 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 protectedEscrow = null;
             }
         }
-        const needsAcknowledgment = await persist(owner, tokenHash, revision, purchase, licenseEmailHash, protectedEscrow);
+        const needsAcknowledgment = await persist(owner, tokenHash, revision, purchase, licenseEmailHash, protectedEscrow,
+            notification?.requireFirstCheckoutIntent === true);
         if (needsAcknowledgment && !notification?.readOnlyPlay) {
             try {
                 await play.acknowledge(purchaseToken, purchase.purchasedProductId);
@@ -636,6 +666,39 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             return { ...plan, verifiedMediaCount: await countVerifiedMedia(owner) };
         },
 
+        async prepareFirstCheckoutIntent(auth, input) {
+            const { owner, licenseEmailHash } = authorizeAccount(auth);
+            if (!production || !settings.enabled) {
+                throw new BackupError('failed-precondition', 'First checkout recovery is unavailable.');
+            }
+            const { productId, basePlanId } = input ?? {};
+            if (!settings.products.some(plan => plan.productId === productId && plan.basePlanId === basePlanId)) {
+                throw new BackupError('invalid-argument', 'A currently offered subscription plan is required.');
+            }
+            await countProductionRequest(owner);
+            return db.runTransaction(async transaction => {
+                const ref = ownerRef(owner);
+                const [account, exit] = await Promise.all([transaction.get(ref),
+                    transaction.get(db.doc(`gallipickAccountExitRequests/${owner}`))]);
+                const current = account.data() ?? { revision: 0, entitlements: {} };
+                const createdAtMs = now();
+                if (billingReconciliationBlocked(exit.data()) || productionBenefits(current, createdAtMs).adsRemoved) {
+                    throw new BackupError('failed-precondition', 'This account cannot start a first checkout.');
+                }
+                const previous = current.checkoutIntent;
+                if (previous?.productId === productId && previous.basePlanId === basePlanId &&
+                    previous.mode === settings.mode && previous.licenseEmailHash === licenseEmailHash &&
+                    previous.expiresAtMs > createdAtMs) {
+                    return { checkoutIntentId: previous.id, expiresAtMs: previous.expiresAtMs };
+                }
+                const id = randomBytes(24).toString('base64url');
+                const expiresAtMs = createdAtMs + CHECKOUT_INTENT_TTL_MS;
+                transaction.set(ref, { ...current, checkoutIntent: { id, productId, basePlanId, mode: settings.mode,
+                    licenseEmailHash, createdAtMs, expiresAtMs } });
+                return { checkoutIntentId: id, expiresAtMs };
+            });
+        },
+
         async verify(auth, input) {
             const { owner, licenseEmailHash } = authorizeAccount(auth);
             if (!settings.enabled) throw new BackupError('failed-precondition', 'Play billing is disabled.');
@@ -666,6 +729,7 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             if (!binding && (revoked || voidedOrderId !== null)) return false;
             let owner = binding?.owner;
             let licenseEmailHash = binding?.licenseEmailHash;
+            let requireFirstCheckoutIntent = false;
             if (owner == null) {
                 let purchase;
                 try {
@@ -678,10 +742,24 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                     // The matching profile can still reconcile a token bound to its own ledger.
                     if ((purchase?.testPurchase != null) !== (settings.mode === 'license-test')) return false;
                     const prior = purchase?.linkedPurchaseToken;
-                    if (typeof prior !== 'string' || !PURCHASE_TOKEN.test(prior)) return false;
-                    const priorBinding = (await tokenRef(hash(prior)).get()).data();
-                    owner = priorBinding?.owner;
-                    licenseEmailHash = priorBinding?.licenseEmailHash;
+                    if (typeof prior === 'string' && PURCHASE_TOKEN.test(prior)) {
+                        const priorBinding = (await tokenRef(hash(prior)).get()).data();
+                        owner = priorBinding?.owner;
+                        licenseEmailHash = priorBinding?.licenseEmailHash;
+                    } else {
+                        if (prior != null || subscription?.notificationType !== SUBSCRIPTION_PURCHASED) return false;
+                        const ids = purchase?.externalAccountIdentifiers;
+                        owner = ids?.obfuscatedExternalAccountId;
+                        const intentId = ids?.obfuscatedExternalProfileId;
+                        if (typeof owner !== 'string' || !HASH.test(owner) || typeof intentId !== 'string' ||
+                            !CHECKOUT_INTENT_ID.test(intentId)) return false;
+                        const intent = (await ownerRef(owner).get()).data()?.checkoutIntent;
+                        if (intent?.id !== intentId) return false;
+                        licenseEmailHash = intent.licenseEmailHash;
+                        const inspected = inspectPurchase(purchase, owner, settings, now());
+                        if (!checkoutIntentMatches(intent, owner, inspected, licenseEmailHash, now())) return false;
+                        requireFirstCheckoutIntent = true;
+                    }
                 } else {
                     owner = purchase?.externalAccountIdentifiers?.obfuscatedExternalAccountId;
                 }
@@ -691,12 +769,11 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 || (settings.mode !== 'live' && !allowedOwners.has(owner) && !licenseEmailAllowed)) return false;
             if (production) {
                 const exit = (await db.doc(`gallipickAccountExitRequests/${owner}`).get()).data();
-                if (exit && (exit.scope === 'ACCOUNT' || (exit.status !== 'COMPLETED'
-                    && exit.status !== 'RESUMED'))) return false;
+                if (billingReconciliationBlocked(exit)) return false;
             }
             // Re-fetch after reserving the revision. The notification is only a refresh signal.
             await reconcile(owner, token, licenseEmailAllowed ? licenseEmailHash : null,
-                { revoked, voidedOrderId, readOnlyPlay });
+                { revoked, voidedOrderId, readOnlyPlay, requireFirstCheckoutIntent });
             return true;
         },
 

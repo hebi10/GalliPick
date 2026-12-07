@@ -353,7 +353,9 @@ class CloudCheckoutUiTest {
         planChoice("연간").assertDoesNotExist()
         compose.onNodeWithText("구매 복구").assertExists()
         planChoice("10 GB").performScrollTo().performClick()
-        billingCta().assertIsEnabled().assert(hasText("10 GB 구독하기 · 월 ₩1,900"))
+        billingCta().assertIsEnabled().assert(hasText("10 GB 구독하기 · 월 ₩1,900")).performClick()
+        compose.onNodeWithText("GalliPick 계정 · 테스트 계정").assertIsDisplayed()
+        compose.onNodeWithText("테스트 결제입니다.", substring = true).assertIsDisplayed()
     }
 
     @Test

@@ -2,6 +2,8 @@ package com.hebi.gallipick.data.cloud
 
 import android.app.Activity
 import java.io.Closeable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 internal const val GALLIPICK_STANDALONE_AD_FREE = "gallipick_ad_free"
 internal const val GALLIPICK_RETIRED_CLOUD_PILOT = "gallipick_cloud_pilot"
@@ -34,6 +36,8 @@ internal interface CloudBilling {
 }
 
 internal interface CloudBillingSession : Closeable {
+    val purchaseUpdates: Flow<Unit> get() = emptyFlow()
+
     suspend fun loadPlan(): CloudBillingPlan
     suspend fun loadOverviewPlan(): CloudBillingPlan = loadPlan()
     suspend fun load(): CloudBillingSnapshot

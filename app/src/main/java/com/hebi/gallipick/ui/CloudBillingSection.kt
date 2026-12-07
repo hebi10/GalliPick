@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -64,6 +65,8 @@ import com.hebi.gallipick.data.cloud.confirmedReplacement
 import com.hebi.gallipick.data.cloud.hasServerSubscription
 import com.hebi.gallipick.data.cloud.isAvailableForNewCheckout
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -245,7 +248,13 @@ private fun CloudBillingControls(
         }
     }
 
-    LaunchedEffect(session) { refresh() }
+    LaunchedEffect(session) {
+        refresh()
+        session.purchaseUpdates.collect {
+            snapshotFlow { busy }.first { !it }
+            refresh()
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (refreshAfterManagement) {
             refreshAfterManagement = false
@@ -504,6 +513,8 @@ private fun CloudBillingControls(
         BillingConfirmationDialog(
             offer = offer,
             replacement = replacement,
+            accountLabel = accountLabel,
+            testPurchase = plan?.testPurchasesOnly == true,
             onDismiss = ::clearSelection,
             onConfirm = {
                 clearSelection()

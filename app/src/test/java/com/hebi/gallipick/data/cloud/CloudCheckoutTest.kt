@@ -23,6 +23,22 @@ class CloudCheckoutTest {
         CloudBillingNotice.VERIFIED,
     )
 
+    @Test fun anEnabledPlanWithoutThePurchasedBenefitRemainsPending() {
+        assertEquals(CloudBillingNotice.PENDING, plan.confirmPurchase(listOf(product.productId), product, 100))
+        assertEquals(CloudBillingNotice.PENDING, verified.plan!!.copy(activeBasePlanId = "annual")
+            .confirmPurchase(listOf(product.productId), product, 100))
+    }
+
+    @Test fun aPurchaseIsConfirmedOnlyForAnActiveMatchingBenefit() {
+        val activePlan = verified.plan!!.copy(activeBasePlanId = product.basePlanId)
+        assertEquals(CloudBillingNotice.VERIFIED,
+            activePlan.confirmPurchase(listOf(product.productId), product, 100))
+        assertEquals(CloudBillingNotice.PENDING,
+            activePlan.confirmPurchase(listOf("unrelated-subscription"), null, 100))
+        assertEquals(CloudBillingNotice.PENDING,
+            activePlan.confirmPurchase(listOf(product.productId), product, 240_000))
+    }
+
     @Test fun returnFromCheckoutRecoversWithoutACallback() = runTest {
         val updates = Channel<CloudBillingUpdate>(Channel.CONFLATED)
         val resumed = CompletableDeferred<Unit>()

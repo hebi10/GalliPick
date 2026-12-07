@@ -208,6 +208,23 @@ export const getBackupDownload = endpoint('download');
 export const getBackupPart = endpoint('getPart');
 export const getBackupStatus = endpoint('status');
 export const getCloudPlan = endpoint('getPlan', true);
+
+export const prepareFirstCloudCheckout = onCall(androidCallableOptions, async request => {
+    try {
+        if (!request.auth) throw new BackupError('unauthenticated', 'Sign in before starting checkout.');
+        if (!production) throw new BackupError('failed-precondition', 'Production checkout is unavailable.');
+        await accountExitService().assertActive(request.auth, 'read');
+        const configured = services(false, billingProfileForAccount(request.auth));
+        const plan = await billingPlan(await configured.billing.getPlan(request.auth), request.data, configured, request.auth);
+        if (!plan.enabled || !plan.cloudCheckoutAllowed) {
+            throw new BackupError('failed-precondition', 'Cloud checkout is unavailable.');
+        }
+        return await configured.billing.prepareFirstCheckoutIntent(request.auth, request.data);
+    } catch (error) {
+        if (error instanceof BackupError) throw new HttpsError(error.code, error.message);
+        throw new HttpsError('unavailable', 'Cloud checkout is temporarily unavailable.');
+    }
+});
 export const verifyCloudSubscription = endpoint('verify', true);
 
 export const secretCloud = onCall({ ...androidCallableOptions, timeoutSeconds: 540 }, async request => {

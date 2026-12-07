@@ -20,7 +20,10 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -29,6 +32,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+
+private val checkoutIntentPattern = Regex("[A-Za-z0-9_-]{22,64}")
 
 internal class PlayCloudBilling(
     context: Context,
@@ -49,9 +54,19 @@ internal class PlayCloudBilling(
     private inner class Session(private val uid: String) : CloudBillingSession {
         @Volatile private var closed = false
         @Volatile private var checkout: Channel<PurchaseUpdate>? = null
+        private val updatesOutsideCheckout = MutableSharedFlow<Unit>(
+            replay = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        override val purchaseUpdates = updatesOutsideCheckout.asSharedFlow()
         private val billing = lazy {
             BillingClient.newBuilder(appContext)
-                .setListener { result, purchases -> checkout?.trySend(PurchaseUpdate(result, purchases.orEmpty())) }
+                .setListener { result, purchases ->
+                    val delivered = checkout?.trySend(PurchaseUpdate(result, purchases.orEmpty()))?.isSuccess == true
+                    if (!delivered && result.responseCode == BillingClient.BillingResponseCode.OK &&
+                        !purchases.isNullOrEmpty()
+                    ) updatesOutsideCheckout.tryEmit(Unit)
+                }
                 .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
                 .enableAutoServiceReconnection()
                 .build()
@@ -136,8 +151,20 @@ internal class PlayCloudBilling(
                         (!offer.product.isStandaloneAdFree && !refreshed.cloudCheckoutAllowed)
                     ) return@withCheckoutLock CloudBillingUpdate(refreshed, CloudBillingNotice.UNAVAILABLE)
                 }
-                launchCheckout(activity, plan, freshOffer)
+                val checkoutIntent = if (backupAccess?.development == false) {
+                    prepareFirstCheckoutIntent(freshOffer.quote.product)
+                } else null
+                launchCheckout(activity, plan, freshOffer, checkoutIntentId = checkoutIntent)
             }
+
+        private suspend fun prepareFirstCheckoutIntent(product: CloudBillingProduct): String {
+            val token = tokenFor(uid)
+            ensureCurrentAccount()
+            val input = JSONObject().put("productId", product.productId).put("basePlanId", product.basePlanId)
+            val result = transport.call("prepareFirstCloudCheckout", token, input)
+            ensureCurrentAccount()
+            return (result.opt("checkoutIntentId") as? String)?.takeIf(checkoutIntentPattern::matches) ?: unavailable()
+        }
 
         override suspend fun replace(activity: Activity, offer: CloudBillingReplacementOffer): CloudBillingUpdate =
             withCheckoutLock {
@@ -177,6 +204,7 @@ internal class PlayCloudBilling(
             plan: CloudBillingPlan,
             offer: PlayOffer,
             replacement: ReplacementCheckout? = null,
+            checkoutIntentId: String? = null,
         ): CloudBillingUpdate {
             ensureCurrentAccount()
             if (activity.isFinishing || activity.isDestroyed || checkout != null) unavailable()
@@ -198,6 +226,7 @@ internal class PlayCloudBilling(
                     .setProductDetails(offer.details)
                     .setOfferToken(offer.offerToken)
                 val params = BillingFlowParams.newBuilder().setObfuscatedAccountId(plan.obfuscatedAccountId)
+                checkoutIntentId?.let { params.setObfuscatedProfileId(it) }
                 if (replacement != null) {
                     productParams.setSubscriptionProductReplacementParams(SubscriptionProductReplacementParams.newBuilder()
                         .setOldProductId(replacement.offer.current.productId)
@@ -226,10 +255,10 @@ internal class PlayCloudBilling(
                     resolveUpdate = { update ->
                         ensureCurrentAccount()
                         if (update.result.responseCode == BillingClient.BillingResponseCode.OK) {
-                            verifyCheckoutPurchase(plan, update.purchases, replacement)
+                            verifyCheckoutPurchase(plan, update.purchases, offer.quote.product, replacement)
                         } else CloudBillingUpdate(plan, update.result.toNotice())
                     },
-                    queryPurchases = { queryCheckoutPurchases(plan, replacement) },
+                    queryPurchases = { queryCheckoutPurchases(plan, offer.quote.product, replacement) },
                 )
             } finally {
                 lifecycle?.removeObserver(observer)
@@ -319,6 +348,7 @@ internal class PlayCloudBilling(
                 !isValidCloudBillingCatalog(products + legacyRecoveryProducts, production = production)) unavailable()
             val activeProductId = response.opt("activeProductId") as? String
             val activeBasePlanId = response.opt("activeBasePlanId") as? String
+                ?: products.singleOrNull { !production && it.productId == activeProductId }?.basePlanId
             val activeExpiry = response.optLong("expiresAtMs").takeIf { it > 0 }
             if (activeProductId != null &&
                 (activeExpiry == null || products.none { it.productId == activeProductId && !it.isStandaloneAdFree })) {
@@ -416,6 +446,7 @@ internal class PlayCloudBilling(
 
         private suspend fun queryCheckoutPurchases(
             plan: CloudBillingPlan,
+            expectedProduct: CloudBillingProduct,
             replacement: ReplacementCheckout?,
         ): CloudBillingUpdate? {
             val purchases = try {
@@ -424,7 +455,7 @@ internal class PlayCloudBilling(
                 if (!error.canRetryPlayQuery()) throw error
                 return null
             }
-            return verifyCheckoutPurchase(plan, purchases, replacement)
+            return verifyCheckoutPurchase(plan, purchases, expectedProduct, replacement)
         }
 
         private suspend fun readPlayPurchases(): List<Purchase> {
@@ -451,9 +482,10 @@ internal class PlayCloudBilling(
         private suspend fun verifyCheckoutPurchase(
             plan: CloudBillingPlan,
             purchases: List<Purchase>,
+            expectedProduct: CloudBillingProduct,
             replacement: ReplacementCheckout?,
         ): CloudBillingUpdate {
-            if (replacement == null) return verifyPurchase(plan, purchases)
+            if (replacement == null) return verifyPurchase(plan, purchases, expectedProduct)
             ensureCurrentAccount()
             val target = replacement.offer.target.product
             val next = purchases.filter { it.packageName == APP_PACKAGE && it.purchaseToken != replacement.oldToken }
@@ -478,7 +510,11 @@ internal class PlayCloudBilling(
             }
         }
 
-        private suspend fun verifyPurchase(plan: CloudBillingPlan, purchases: List<Purchase>): CloudBillingUpdate {
+        private suspend fun verifyPurchase(
+            plan: CloudBillingPlan,
+            purchases: List<Purchase>,
+            expectedProduct: CloudBillingProduct? = null,
+        ): CloudBillingUpdate {
             ensureCurrentAccount()
             val appSubscriptions = purchases.filter { purchase ->
                 purchase.packageName == APP_PACKAGE &&
@@ -502,7 +538,8 @@ internal class PlayCloudBilling(
                             else serverPlan(purchase.purchaseToken.takeIf { it.isNotBlank() } ?: unavailable())
                         }
                     }
-                    val notice = if (refreshed.enabled) CloudBillingNotice.VERIFIED else CloudBillingNotice.UNAVAILABLE
+                    val notice = refreshed.confirmPurchase(purchased.map { it.products.single() },
+                        expectedProduct, System.currentTimeMillis())
                     val activeId = refreshed.activeSubscriptionProductId(System.currentTimeMillis())
                     val autoRenewing = purchased.firstOrNull { it.products.single() == activeId }?.isAutoRenewing
                     CloudBillingUpdate(refreshed, notice, autoRenewing)

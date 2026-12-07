@@ -558,6 +558,105 @@ test('production notifications recheck canonical billing state without binding p
     assert.equal((await service.getPlan(user('owner-a'))).adFreeProductId, null);
 });
 
+const purchasedEvent = purchaseToken => ({ packageName: 'com.hebi.gallipick',
+    subscriptionNotification: { purchaseToken, notificationType: 4 } });
+
+function firstCheckoutReceipt({ checkoutIntentId, product = cloudOffer(10), startsAt = now + 500,
+    uid = 'owner-a', testPurchase = null } = {}) {
+    const receipt = subscription({ uid, product, testPurchase, startTime: new Date(startsAt).toISOString() });
+    receipt.externalAccountIdentifiers.obfuscatedExternalProfileId = checkoutIntentId;
+    return receipt;
+}
+
+test('Play recovers a prepared first checkout after app exit and consumes its one-time intent', async () => {
+    const { service, serviceFor, purchases, setTime, records } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const product = cloudOffer(10);
+    const { checkoutIntentId, expiresAtMs } = await service.prepareFirstCheckoutIntent(auth, product);
+    assert.match(checkoutIntentId, /^[A-Za-z0-9_-]{32}$/);
+    assert.ok(expiresAtMs > now);
+    purchases.set(token(1), firstCheckoutReceipt({ checkoutIntentId }));
+    setTime(now + 1000);
+    const afterAppExit = serviceFor(liveCloud);
+    assert.equal(await afterAppExit.reconcileNotification(purchasedEvent(token(1))), true);
+    assert.equal((await afterAppExit.getPlan(auth)).activeProductId, product.productId);
+    assert.equal((await afterAppExit.getPlan(auth)).quotaBytes, 10_000_000_000);
+    await assert.rejects(service.prepareFirstCheckoutIntent(auth, product), isCode('failed-precondition'));
+
+    purchases.set(token(2), firstCheckoutReceipt({ checkoutIntentId }));
+    assert.equal(await afterAppExit.reconcileNotification(purchasedEvent(token(2))), false);
+    assert.equal([...records.keys()].filter(path => path.includes('BillingTokens/')).length, 1);
+    assert.equal(JSON.stringify([...records]).includes(token(1)), false);
+});
+
+test('only canonical first-purchase receipts matching the intent owner, catalog, profile and time are recovered', async () => {
+    const { service, purchases, setTime } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const product = cloudOffer(10);
+    const unbound = checkoutIntentId => firstCheckoutReceipt({ checkoutIntentId });
+    setTime(now + 1000);
+    purchases.set(token(1), unbound('a'.repeat(32)));
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), false);
+    const { checkoutIntentId, expiresAtMs } = await service.prepareFirstCheckoutIntent(auth, product);
+    setTime(now + 3000);
+    const options = { checkoutIntentId, startsAt: now + 2000 };
+    const mismatches = [
+        { ...options, checkoutIntentId: undefined },
+        { ...options, checkoutIntentId: 'b'.repeat(32) },
+        { ...options, uid: 'owner-b' },
+        { ...options, testPurchase: {} },
+        { ...options, product: cloudOffer(50) },
+        { ...options, product: cloudOffer(10, 'annual') },
+        { ...options, startsAt: now + 999 },
+        { ...options, startsAt: now + 30_000 },
+    ];
+    for (const mismatch of mismatches) {
+        purchases.set(token(1), firstCheckoutReceipt(mismatch));
+        assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), false);
+    }
+    purchases.set(token(1), { ...firstCheckoutReceipt(options), outOfAppPurchaseContext: {} });
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), false);
+    purchases.set(token(1), firstCheckoutReceipt(options));
+    assert.equal(await service.reconcileNotification(renewalEvent(token(1))), false);
+    setTime(expiresAtMs);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), false);
+    assert.equal((await service.getPlan(auth)).activeProductId, null);
+});
+
+test('a checkout receipt must still match when Play is re-read for the billing transaction', async () => {
+    const { service, purchases, setTime } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const { checkoutIntentId } = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    const good = firstCheckoutReceipt({ checkoutIntentId });
+    const changed = firstCheckoutReceipt({ checkoutIntentId, product: cloudOffer(50) });
+    let reads = 0;
+    purchases.set(token(1), () => ++reads === 1 ? good : changed);
+    setTime(now + 1000);
+    await assert.rejects(service.reconcileNotification(purchasedEvent(token(1))), isCode('failed-precondition'));
+    assert.equal((await service.getPlan(auth)).activeProductId, null);
+    purchases.set(token(1), good);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), true);
+});
+
+test('first checkout records verified license scope without retrieving or storing a raw email', async () => {
+    const email = 'intent-tester@example.com';
+    const uid = 'email-license-tester';
+    const settings = productionBillingSettings(PRODUCTION_PROJECT, { ...cloudEnv('license-test'),
+        GALLIPICK_PRODUCTION_BILLING_TEST_EMAILS: email });
+    const { service, serviceFor, purchases, setTime, records } = createHarness({ settings });
+    const auth = { uid, token: { email, email_verified: true, firebase: { sign_in_provider: 'google.com' } } };
+    const product = cloudOffer(10);
+    await assert.rejects(service.prepareFirstCheckoutIntent({ ...auth, token: { ...auth.token, email_verified: false } }, product),
+        isCode('permission-denied'));
+    const { checkoutIntentId } = await service.prepareFirstCheckoutIntent(auth, product);
+    purchases.set(token(1), firstCheckoutReceipt({ uid, checkoutIntentId, testPurchase: {} }));
+    setTime(now + 1000);
+    assert.equal(await serviceFor(licenseCloud).reconcileNotification(purchasedEvent(token(1))), false);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), true);
+    assert.equal((await service.getPlan(auth)).activeProductId, product.productId);
+    assert.equal(JSON.stringify([...records]).includes(email), false);
+});
+
 test('verified Google email can enroll a new UID only in the production license test environment', async () => {
     const email = 'cloud-tester@example.com';
     const settings = productionBillingSettings(PRODUCTION_PROJECT, productionEnv('license-test', '', email));
