@@ -315,6 +315,8 @@ internal fun CloudBillingReplacementTiming.displayText(): String = when (this) {
 internal fun BillingConfirmationDialog(
     offer: CloudBillingOffer,
     replacement: CloudBillingReplacementOffer?,
+    accountLabel: String,
+    testPurchase: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -342,8 +344,13 @@ internal fun BillingConfirmationDialog(
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Text("Google Play에서 금액과 결제수단을 확인해 주세요.",
-                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("GalliPick 계정 · $accountLabel", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (testPurchase) "테스트 결제입니다. Google Play에서 본계정과 테스트 카드가 표시될 때만 진행해 주세요."
+                    else "Google Play 결제창에서 계정, 금액, 결제수단을 확인해 주세요.",
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         },
         confirmButton = {

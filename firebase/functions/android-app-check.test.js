@@ -34,7 +34,7 @@ test('Android App Check observes legacy requests by default and enforces only wh
     const enforcing = await import('./index.js?app-check-enforcing');
 
     for (const name of ['beginBackup', 'finishBackup', 'listBackups', 'getBackupDownload', 'getBackupPart',
-        'getBackupStatus', 'getCloudPlan', 'verifyCloudSubscription', 'secretCloud', 'requestAccountExit',
+        'getBackupStatus', 'getCloudPlan', 'verifyCloudSubscription', 'prepareFirstCloudCheckout', 'secretCloud', 'requestAccountExit',
         'resumeCloudAfterDeletion', 'getAccountExitStatus']) {
         const current = await callWithoutTokens(monitoring[name]);
         assert.notEqual(current.error.message, 'Unauthenticated', name);
