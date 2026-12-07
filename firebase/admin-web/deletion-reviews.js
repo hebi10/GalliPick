@@ -136,7 +136,8 @@ export function createDeletionReviewPanel(root, api) {
           " · " + statusName(entry.status) +
           " · 접수 " + time(entry.requestedAtMs) +
           " · 처리 목표 " + time(entry.deadlineAtMs));
-        if (entry.status === "MANUAL_REVIEW" &&
+        if (typeof api.retry === "function" && typeof api.reauthenticate === "function" &&
+            entry.status === "MANUAL_REVIEW" &&
             /^[a-f0-9]{64}$/.test(entry.ownerId ?? "") &&
             /^[a-f0-9]{32}$/.test(entry.deletionRequestId ?? "")) {
           appendRetryControl(li, entry);
