@@ -581,7 +581,7 @@ class CloudCheckoutUiTest {
                         }
                     },
                     homeBanner = { GalliHomeBanner(activity, ads) },
-                    adsConfigured = ads.configured || ads.previewOnly,
+                    refreshCloudAccessInAppUi = false,
                     adRemovalSalesEnabled = adRemovalSalesEnabled,
                     adRemoval = ads.removal,
                     onBillingScreenVisible = { billingVisible = it },

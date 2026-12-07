@@ -84,7 +84,7 @@ class AabMetadataTests(unittest.TestCase):
                                   ("base/assets/signing.properties", b"fixture"),
                                   ("base/assets/GalliPick-signing-recovery.zip", b"fixture"),
                                   ("base/assets/notes.txt", b"-----BEGIN PRIVATE KEY-----"),
-                                  ("../outside", b"fixture"), ("base\\assets\\key", b"fixture")]:
+                                  ("../outside", b"fixture"), ("base\\assets\\key", b"fixture"), ("base/assets/entry\x00suffix", b"fixture")]:
                 with self.subTest(name=name):
                     with zipfile.ZipFile(bundle, "w") as archive:
                         entry = zipfile.ZipInfo(name)

@@ -157,7 +157,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else null,
                 homeBanner = { GalliHomeBanner(this@MainActivity, adsSession) },
-                adsConfigured = adsSession.configured || adsSession.previewOnly,
+                refreshCloudAccessInAppUi = false,
                 adRemovalSalesEnabled = adRemovalSalesEnabled,
                 adRemoval = adsSession.removal,
                 adPreviewEnabled = isDebuggable && adsSession.previewOnly,

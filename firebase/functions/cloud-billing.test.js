@@ -589,6 +589,62 @@ test('Play recovers a prepared first checkout after app exit and consumes its on
     assert.equal(JSON.stringify([...records]).includes(token(1)), false);
 });
 
+test('a second device with a different selection does not displace a valid first checkout', async () => {
+    const { service, serviceFor, purchases, setTime } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const first = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    const secondDevice = serviceFor(liveCloud);
+    const second = await secondDevice.prepareFirstCheckoutIntent(auth, cloudOffer(50));
+    assert.ok(first.checkoutIntentId !== second.checkoutIntentId, 'different selections have different checkout IDs');
+    const reused = await secondDevice.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    assert.ok(reused.checkoutIntentId === first.checkoutIntentId, 'the same selection retains its checkout ID');
+    assert.equal(reused.expiresAtMs, first.expiresAtMs);
+
+    purchases.set(token(1), firstCheckoutReceipt(first));
+    purchases.set(token(2), firstCheckoutReceipt({ ...second, product: cloudOffer(50) }));
+    setTime(now + 1000);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), true);
+    assert.equal((await service.getPlan(auth)).activeProductId, 'gallipick_cloud_10gb');
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(2))), true);
+    assert.equal((await service.getPlan(auth)).activeProductId, 'gallipick_cloud_50gb');
+});
+
+test('first checkout intents cap concurrent selections and reclaim slots when they expire', async () => {
+    const { service, purchases, setTime } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const first = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    setTime(now + 1000);
+    await service.prepareFirstCheckoutIntent(auth, cloudOffer(50));
+    await service.prepareFirstCheckoutIntent(auth, cloudOffer(100));
+    await service.prepareFirstCheckoutIntent(auth, monthly);
+    await assert.rejects(service.prepareFirstCheckoutIntent(auth, annual), isCode('resource-exhausted'));
+    const reused = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    assert.ok(reused.checkoutIntentId === first.checkoutIntentId, 'a full account can reuse an existing selection');
+    assert.equal(reused.expiresAtMs, first.expiresAtMs);
+
+    setTime(first.expiresAtMs);
+    await service.prepareFirstCheckoutIntent(auth, annual);
+    purchases.set(token(1), firstCheckoutReceipt(first));
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), false);
+    await assert.rejects(service.prepareFirstCheckoutIntent(auth, cloudOffer(10)), isCode('resource-exhausted'));
+});
+
+test('a legacy singular checkout intent remains usable after a different selection is prepared', async () => {
+    const { service, purchases, records, setTime } = createHarness({ settings: liveCloud });
+    const uid = 'owner-a';
+    const auth = user(uid);
+    const { productId, basePlanId } = cloudOffer(10);
+    const checkoutIntentId = 'a'.repeat(32);
+    records.set(`gallipickProductionBillingAccounts/${accountId(uid)}`, { revision: 0, entitlements: {},
+        checkoutIntent: { id: checkoutIntentId, productId, basePlanId, mode: 'live', licenseEmailHash: null,
+            createdAtMs: now, expiresAtMs: now + 30 * 60_000 } });
+    await service.prepareFirstCheckoutIntent(auth, cloudOffer(50));
+    purchases.set(token(1), firstCheckoutReceipt({ checkoutIntentId }));
+    setTime(now + 1000);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), true);
+    assert.equal((await service.getPlan(auth)).activeProductId, productId);
+});
+
 test('only canonical first-purchase receipts matching the intent owner, catalog, profile and time are recovered', async () => {
     const { service, purchases, setTime } = createHarness({ settings: liveCloud });
     const auth = user('owner-a');

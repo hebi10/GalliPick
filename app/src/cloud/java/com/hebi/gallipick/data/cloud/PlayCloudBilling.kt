@@ -152,15 +152,19 @@ internal class PlayCloudBilling(
                     ) return@withCheckoutLock CloudBillingUpdate(refreshed, CloudBillingNotice.UNAVAILABLE)
                 }
                 val checkoutIntent = if (backupAccess?.development == false) {
-                    prepareFirstCheckoutIntent(freshOffer.quote.product)
+                    prepareFirstCheckoutIntent(freshOffer.quote.product, plan.testPurchasesOnly)
                 } else null
                 launchCheckout(activity, plan, freshOffer, checkoutIntentId = checkoutIntent)
             }
 
-        private suspend fun prepareFirstCheckoutIntent(product: CloudBillingProduct): String {
+        private suspend fun prepareFirstCheckoutIntent(
+            product: CloudBillingProduct,
+            testOnly: Boolean,
+        ): String {
             val token = tokenFor(uid)
             ensureCurrentAccount()
             val input = JSONObject().put("productId", product.productId).put("basePlanId", product.basePlanId)
+                .put("testPurchasesOnly", testOnly)
             val result = transport.call("prepareFirstCloudCheckout", token, input)
             ensureCurrentAccount()
             return (result.opt("checkoutIntentId") as? String)?.takeIf(checkoutIntentPattern::matches) ?: unavailable()
