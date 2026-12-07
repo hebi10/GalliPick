@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { BackupError, productionBackupPlan, PRODUCTION_BACKUP_PROTOCOL_VERSION, PRODUCTION_BACKUP_PREFIXES } from './backup.js';
 import { billingSettings, createBillingService, PILOT_ACCOUNT_QUOTA_BYTES, PRODUCTION_PROJECT,
-    productionBillingProfileForAccount, productionBillingProfiles, productionBillingSettings } from './cloud-billing.js';
+    productionBillingProfileForAccount, productionBillingProfiles, productionBillingSettings,
+    reconcileRecentVoidedSubscriptions } from './cloud-billing.js';
 
 const products = [
     { productId: 'cloud_small_test', basePlanId: 'monthly', quotaBytes: 100 },
@@ -689,6 +690,113 @@ test('Play RTDN renewal moves expiry forward and hold/revocation removes access 
     assert.equal(await service.reconcileNotification(renewalEvent(token(1))), true);
     assert.equal(records.get(accountPath).cloudLifecycle.recoveryAllowed, false);
     await assert.rejects(service.requireCloudAccess(auth, 'read'), isCode('permission-denied'));
+});
+
+test('Play revoke permanently blocks recovery from the affected Cloud token', async () => {
+    const { service, purchases, setTime } = createHarness({ settings: guardedLiveCloud });
+    const auth = user('owner-a');
+    const cloud = cloudOffer(50);
+    const expiry = now + 20_000;
+    const paid = { product: cloud, testPurchase: null, expires: expiry };
+    purchases.set(token(1), subscription(paid));
+    await verify(service, 'owner-a', token(1));
+    purchases.set(token(2), subscription({ product: monthly, testPurchase: null, expires: expiry }));
+    await verify(service, 'owner-a', token(2));
+    setTime(now + 1000);
+    purchases.set(token(1), subscription({ ...paid, state: 'EXPIRED', expires: now + 500 }));
+    const notify = notificationType => service.reconcileNotification({ packageName: 'com.hebi.gallipick',
+        subscriptionNotification: { purchaseToken: token(1), notificationType } });
+    assert.equal(await notify(12), true);
+    await assert.rejects(service.requireCloudAccess(auth, 'read'), isCode('permission-denied'));
+    await assert.rejects(service.requireCloudAccess(auth, 'write'), isCode('permission-denied'));
+    assert.equal((await service.getPlan(auth)).cloudRecoveryEndsAtMs, null);
+    assert.equal((await service.getPlan(auth)).adFreeProductId, monthly.productId);
+
+    await notify(13);
+    purchases.set(token(1), subscription(paid));
+    await verify(service, 'owner-a', token(1));
+    const plan = await service.getPlan(auth);
+    assert.equal(plan.activeProductId, null);
+    assert.equal(plan.adFreeProductId, monthly.productId);
+    await assert.rejects(service.requireCloudAccess(auth, 'read'), isCode('permission-denied'));
+});
+
+test('a first-seen expired Cloud receipt never creates a new recovery window', async () => {
+    const { service, purchases, setTime } = createHarness({ settings: guardedLiveCloud });
+    const auth = user('owner-a');
+    const expiry = now + 1000;
+    setTime(expiry + 1000);
+    purchases.set(token(1), subscription({ product: cloudOffer(10), testPurchase: null,
+        state: 'EXPIRED', expires: expiry }));
+    const plan = await verify(service, 'owner-a', token(1));
+    assert.equal(plan.cloudLifecycleState, 'NO_VERIFIED_CLOUD_EXPIRY');
+    await assert.rejects(service.requireCloudAccess(auth, 'read'), isCode('permission-denied'));
+});
+
+test('a voided historical order preserves current benefits and never erases normal recovery', async () => {
+    const { service, purchases, setTime } = createHarness({ settings: guardedLiveCloud });
+    const auth = user('owner-a');
+    const cloud = cloudOffer(10);
+    const orderId = 'GPA.1111-2222-3333-44444..1';
+    const historicalOrder = 'GPA.1111-2222-3333-44444..0';
+    const expiry = now + 20_000;
+    const receipt = (state = 'ACTIVE') => {
+        const result = subscription({ product: cloud, testPurchase: null, expires: expiry, state });
+        result.lineItems[0].latestSuccessfulOrderId = orderId;
+        return result;
+    };
+    const notify = voidedOrder => service.reconcileNotification({ packageName: 'com.hebi.gallipick',
+        voidedPurchaseNotification: { purchaseToken: token(1), orderId: voidedOrder, productType: 1, refundType: 1 } });
+    purchases.set(token(1), receipt());
+    await verify(service, 'owner-a', token(1));
+    await notify(historicalOrder);
+    assert.equal((await service.requireCloudAccess(auth, 'write')).state, 'PAID');
+
+    setTime(expiry + 1000);
+    purchases.set(token(1), receipt('EXPIRED'));
+    await notify(historicalOrder);
+    assert.equal((await service.requireCloudAccess(auth, 'read')).state, 'READ_ONLY_RECOVERY');
+    await notify(orderId);
+    await assert.rejects(service.requireCloudAccess(auth, 'read'), isCode('permission-denied'));
+});
+
+test('bounded Play catch-up reconciles a missed revoke and preserves an active renewal', async () => {
+    const { service, purchases, setTime, acknowledged } = createHarness({ settings: guardedLiveCloud });
+    const auth = user('owner-a');
+    const orderIds = ['GPA.1111-2222-3333-44444..1', 'GPA.5555-6666-7777-88888..1'];
+    const results = [cloudOffer(10), monthly].map((product, index) => {
+        const receipt = subscription({ product, testPurchase: null });
+        receipt.lineItems[0].latestSuccessfulOrderId = orderIds[index];
+        return receipt;
+    });
+    purchases.set(token(1), results[0]);
+    purchases.set(token(2), results[1]);
+    await verify(service, 'owner-a', token(1));
+    await verify(service, 'owner-a', token(2));
+    setTime(now + 1000);
+    results[0].subscriptionState = 'SUBSCRIPTION_STATE_EXPIRED';
+    results[0].lineItems[0].expiryTime = new Date(now + 500).toISOString();
+    results[1].acknowledgementState = 'ACKNOWLEDGEMENT_STATE_PENDING';
+    const entry = (purchaseToken, orderId) => ({ purchaseToken, orderId, voidedTimeMillis: String(now + 500) });
+    const pages = [{ purchases: [entry(token(1), orderIds[0]), entry(token(2), 'invalid-order')], nextPageToken: 'second' },
+        { purchases: [entry(token(2), 'GPA.5555-6666-7777-88888..0')] }];
+    const play = { async listVoidedSubscriptions({ pageToken }) { return pages[Number(pageToken === 'second')]; } };
+    const summary = await reconcileRecentVoidedSubscriptions({ play, billingServices: [service], nowMs: now + 1000 });
+    assert.deepEqual(summary, { scanned: 3, reconciled: 2, failed: 0, saturated: false, retryNeeded: false });
+    await assert.rejects(service.requireCloudAccess(auth, 'read'), isCode('permission-denied'));
+    assert.equal((await service.getPlan(auth)).adFreeProductId, monthly.productId);
+    assert.deepEqual(acknowledged, []);
+});
+
+test('Play catch-up reports provider failures and unfinished pages without exposing provider data', async () => {
+    const billingServices = [createHarness({ settings: guardedLiveCloud }).service];
+    const failingPlay = { async listVoidedSubscriptions() { throw new Error('synthetic sensitive provider detail'); } };
+    assert.deepEqual(await reconcileRecentVoidedSubscriptions({ play: failingPlay, billingServices, nowMs: now }),
+        { scanned: 0, reconciled: 0, failed: 1, saturated: false, retryNeeded: true });
+    const paginatedPlay = { async listVoidedSubscriptions() { return { purchases: [], nextPageToken: 'same-page' }; } };
+    assert.deepEqual(await reconcileRecentVoidedSubscriptions({ play: paginatedPlay, billingServices,
+        nowMs: now, maximumPages: 2 }),
+        { scanned: 0, reconciled: 0, failed: 0, saturated: true, retryNeeded: true });
 });
 
 test('license-test and live Cloud access remain isolated, even for the same Firebase UID', async () => {
