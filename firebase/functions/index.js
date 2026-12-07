@@ -10,7 +10,7 @@ import { authorize, BackupError, createBackupService, PILOT_MAX_OWNER_FILES, PRO
     PRODUCTION_BACKUP_PROTOCOL_VERSION } from './backup.js';
 import { pilotSettings, requirePrivateBucket } from './pilot.js';
 import { billingSettings, createBillingService, PILOT_ACCOUNT_QUOTA_BYTES, PRODUCTION_PROJECT,
-    productionBillingProfiles, productionBillingProfileForAccount } from './cloud-billing.js';
+    productionBillingProfiles, productionBillingProfileForAccount, reconcileRecentVoidedSubscriptions } from './cloud-billing.js';
 import { createPlaySubscriptions } from './play-subscriptions.js';
 import { createKmsPurchaseTokenEscrow } from './play-token-escrow.js';
 import { PRODUCTION_CLOUD_MAX_BYTES } from './monetization-entitlements.js';
@@ -423,6 +423,19 @@ export const processResumableBackups = onSchedule({
             }
         }
     }
+});
+
+export const reconcileVoidedCloudSubscriptions = onSchedule({
+    ...options, schedule: 'every 15 minutes', maxInstances: 1, concurrency: 1,
+}, async () => {
+    if (!production) return;
+    const settings = billingProfilesForWorkers().filter(profile => profile.enabled);
+    if (settings.length === 0) return;
+    const result = await reconcileRecentVoidedSubscriptions({
+        play: createPlaySubscriptions(),
+        billingServices: settings.map(profile => services(false, profile).billing),
+    });
+    if (result.retryNeeded) console.warn('A Play voided purchase scan will retry.', result);
 });
 
 export const refreshCloudSubscription = onMessagePublished({ ...options, topic, retry: true },

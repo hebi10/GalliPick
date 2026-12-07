@@ -18,12 +18,20 @@ const HASH = /^[a-f0-9]{64}$/;
 const PRODUCT_ID = /^[a-z0-9][a-z0-9_.]{0,149}$/;
 const BASE_PLAN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PURCHASE_TOKEN = /^[\x21-\x7e]{8,4096}$/;
+const PLAY_ORDER_ID = /^GPA\.\d{4}-\d{4}-\d{4}-\d{5}(?:\.{1,2}\d{1,12})?$/;
 const TEST_EMAIL = /^[a-z0-9]+(?:[._+-][a-z0-9]+)*@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,63}$/;
 const ACCEPTED_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
     'SUBSCRIPTION_STATE_CANCELED']);
 const INACTIVE_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_PAUSED', 'SUBSCRIPTION_STATE_ON_HOLD',
     'SUBSCRIPTION_STATE_EXPIRED']);
 const UNCOMPLETED_SUBSCRIPTION_STATES = new Set(['SUBSCRIPTION_STATE_PENDING', 'SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED']);
+const SUBSCRIPTION_REVOKED = 12;
+const VOIDED_SUBSCRIPTION = 1;
+const FULL_REFUND = 1;
+const VOIDED_LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
+const VOIDED_PAGE_SIZE = 50;
+const VOIDED_MAX_PAGES = 4;
+const VOIDED_CATCH_UP_BUDGET_MS = 60_000;
 const ACK_PENDING = 'ACKNOWLEDGEMENT_STATE_PENDING';
 const ACK_COMPLETE = 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED';
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -116,6 +124,71 @@ export function productionBillingProfileForAccount({ primary, ownerTest }, auth)
         ? ownerTest : primary;
 }
 
+export async function reconcileRecentVoidedSubscriptions({ play, billingServices, nowMs = Date.now(),
+    maximumPages = VOIDED_MAX_PAGES }) {
+    if (!Number.isSafeInteger(nowMs) || nowMs <= VOIDED_LOOKBACK_MS || !Number.isSafeInteger(maximumPages) ||
+        maximumPages < 1 || maximumPages > VOIDED_MAX_PAGES || !Array.isArray(billingServices) ||
+        billingServices.length < 1 || billingServices.length > 2) {
+        throw new BackupError('invalid-argument', 'A bounded production billing catch-up is required.');
+    }
+    const result = { scanned: 0, reconciled: 0, failed: 0, saturated: false, retryNeeded: false };
+    const deadline = Date.now() + VOIDED_CATCH_UP_BUDGET_MS;
+    const seenCursors = new Set();
+    let pageToken;
+    for (let pageIndex = 0; pageIndex < maximumPages; pageIndex++) {
+        let page;
+        try {
+            page = await play.listVoidedSubscriptions({ startTimeMs: nowMs - VOIDED_LOOKBACK_MS,
+                endTimeMs: nowMs, maxResults: VOIDED_PAGE_SIZE, pageToken });
+        } catch {
+            // Play errors may include customer metadata or continuation tokens.
+            result.failed++;
+            break;
+        }
+        if (!Array.isArray(page?.purchases) || page.purchases.length > VOIDED_PAGE_SIZE) {
+            result.failed++;
+            break;
+        }
+        for (const purchase of page.purchases) {
+            if (Date.now() >= deadline) {
+                result.saturated = true;
+                break;
+            }
+            result.scanned++;
+            const { purchaseToken, orderId, voidedTimeMillis, voidedQuantity } = purchase ?? {};
+            const voidedAt = Number(voidedTimeMillis);
+            if (typeof purchaseToken !== 'string' || !PURCHASE_TOKEN.test(purchaseToken) ||
+                typeof orderId !== 'string' || !PLAY_ORDER_ID.test(orderId) || voidedQuantity != null ||
+                typeof voidedTimeMillis !== 'string' || !/^\d{1,16}$/.test(voidedTimeMillis) ||
+                !Number.isSafeInteger(voidedAt) || voidedAt <= 0 || voidedAt > nowMs) continue;
+            // The listing includes one-time purchases too. A bound subscription and a matching canonical
+            // order are both required in the same guarded path used for Play notifications.
+            const message = { packageName: PLAY_BILLING_PACKAGE, voidedPurchaseNotification: {
+                purchaseToken, orderId, productType: VOIDED_SUBSCRIPTION, refundType: FULL_REFUND,
+            } };
+            try {
+                for (const billing of billingServices) {
+                    if (await billing.reconcileNotification(message, { readOnlyPlay: true })) {
+                        result.reconciled++;
+                        break;
+                    }
+                }
+            } catch {
+                result.failed++;
+            }
+        }
+        if (result.saturated || !page.nextPageToken) break;
+        if (Date.now() >= deadline || pageIndex + 1 === maximumPages || seenCursors.has(page.nextPageToken)) {
+            result.saturated = true;
+            break;
+        }
+        pageToken = page.nextPageToken;
+        seenCursors.add(pageToken);
+    }
+    result.retryNeeded = result.failed > 0 || result.saturated;
+    return result;
+}
+
 function purchaseLine(purchase, settings, now) {
     const items = purchase.lineItems;
     const products = settings.verificationProducts ?? settings.products;
@@ -201,6 +274,7 @@ function inspectPurchase(purchase, owner, settings, now) {
         purchasedProductId,
         externalOwner,
         entitlement,
+        latestSuccessfulOrderId: item.latestSuccessfulOrderId,
         acknowledge: eligible && acknowledgement === ACK_PENDING,
         linkedHash: !uncompleted && typeof linked === 'string' ? hash(linked) : null,
         replacementSourcePrice: canReplace ? playRecurringPrice(item.autoRenewingPlan.recurringPrice) : null,
@@ -439,9 +513,10 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 throw new BackupError('resource-exhausted', 'Too many subscriptions are active.');
             }
             let cloudLifecycle = current.cloudLifecycle;
-            if (production && purchase?.cloudEvidence) {
+            const sameToken = cloudLifecycle?.tokenHash === tokenHash;
+            const previouslyPaidCloud = current.entitlements?.[tokenHash]?.quotaBytes > 0;
+            if (production && purchase?.cloudEvidence && (purchase.entitlement || sameToken || previouslyPaidCloud)) {
                 const evidence = purchase.cloudEvidence;
-                const sameToken = cloudLifecycle?.tokenHash === tokenHash;
                 const replacedToken = cloudLifecycle?.tokenHash === purchase.linkedHash;
                 if (!cloudLifecycle || sameToken || replacedToken || !Number.isSafeInteger(cloudLifecycle.expiresAtMs)
                     || evidence.expiresAtMs >= cloudLifecycle.expiresAtMs) {
@@ -449,7 +524,7 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                         expiresAtMs: evidence.expiresAtMs, recoveryAllowed: evidence.recoveryAllowed,
                         checkedAtMs: time };
                 }
-            } else if (production && !purchase && cloudLifecycle?.tokenHash === tokenHash) {
+            } else if (production && !purchase && sameToken) {
                 // Play revoked or cannot find its previously bound Cloud purchase.
                 cloudLifecycle = { ...cloudLifecycle, recoveryAllowed: false, checkedAtMs: time };
             }
@@ -468,7 +543,7 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
         });
     }
 
-    async function reconcile(owner, purchaseToken, licenseEmailHash = null) {
+    async function reconcile(owner, purchaseToken, licenseEmailHash = null, notification = null) {
         const tokenHash = hash(purchaseToken);
         const revision = await nextRevision(owner);
         let result;
@@ -480,9 +555,19 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             return;
         }
         const purchase = inspectPurchase(result, owner, settings, now());
+        const expired = result.subscriptionState === 'SUBSCRIPTION_STATE_EXPIRED';
+        if (notification?.revoked && !expired) {
+            // A revoke event can precede its canonical Play update. Retry without granting from that snapshot.
+            throw new BackupError('unavailable', 'Play has not confirmed that the subscription was revoked.');
+        }
+        if (expired && (notification?.revoked || (notification?.voidedOrderId != null &&
+            notification.voidedOrderId === purchase.latestSuccessfulOrderId))) {
+            await persist(owner, tokenHash, revision, null, licenseEmailHash);
+            return;
+        }
         if (purchase.linkedHash === tokenHash) throw new BackupError('data-loss', 'The Play subscription replacement is invalid.');
         let protectedEscrow = null;
-        if (production && settings.tokenEscrowEnabled && purchase.cloudEvidence && tokenEscrow) {
+        if (!notification?.readOnlyPlay && production && settings.tokenEscrowEnabled && purchase.cloudEvidence && tokenEscrow) {
             try {
                 protectedEscrow = await tokenEscrow.encrypt({ purchaseToken, owner, tokenHash });
             } catch {
@@ -491,7 +576,8 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 protectedEscrow = null;
             }
         }
-        if (await persist(owner, tokenHash, revision, purchase, licenseEmailHash, protectedEscrow)) {
+        const needsAcknowledgment = await persist(owner, tokenHash, revision, purchase, licenseEmailHash, protectedEscrow);
+        if (needsAcknowledgment && !notification?.readOnlyPlay) {
             try {
                 await play.acknowledge(purchaseToken, purchase.purchasedProductId);
             } catch {
@@ -563,14 +649,21 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                 ? checkedSource : undefined);
         },
 
-        // Invoke only from the dedicated Play Pub/Sub subscription, never from an HTTP client.
-        async reconcileNotification(notification) {
+        // Invoke only from the dedicated Play Pub/Sub subscription or authenticated Play catch-up.
+        async reconcileNotification(notification, { readOnlyPlay = false } = {}) {
             if (!settings.enabled || notification?.packageName !== PLAY_BILLING_PACKAGE) return false;
-            const token = notification.subscriptionNotification?.purchaseToken
-                ?? (notification.voidedPurchaseNotification?.productType === 1 ? notification.voidedPurchaseNotification.purchaseToken : null);
+            const subscription = notification.subscriptionNotification;
+            const voided = notification.voidedPurchaseNotification;
+            const token = subscription?.purchaseToken
+                ?? (voided?.productType === VOIDED_SUBSCRIPTION ? voided.purchaseToken : null);
             if (typeof token !== 'string' || !PURCHASE_TOKEN.test(token)) return false;
             const binding = (await tokenRef(hash(token)).get()).data();
             if (binding?.retiredBy || binding?.invalidated) return false;
+            const revoked = subscription?.notificationType === SUBSCRIPTION_REVOKED;
+            const voidedOrderId = !subscription && voided?.refundType === FULL_REFUND &&
+                typeof voided.orderId === 'string' && PLAY_ORDER_ID.test(voided.orderId) ? voided.orderId : null;
+            // Invalidate only previously bound receipts. An unknown token may link a different purchase.
+            if (!binding && (revoked || voidedOrderId !== null)) return false;
             let owner = binding?.owner;
             let licenseEmailHash = binding?.licenseEmailHash;
             if (owner == null) {
@@ -602,7 +695,8 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
                     && exit.status !== 'RESUMED'))) return false;
             }
             // Re-fetch after reserving the revision. The notification is only a refresh signal.
-            await reconcile(owner, token, licenseEmailAllowed ? licenseEmailHash : null);
+            await reconcile(owner, token, licenseEmailAllowed ? licenseEmailHash : null,
+                { revoked, voidedOrderId, readOnlyPlay });
             return true;
         },
 

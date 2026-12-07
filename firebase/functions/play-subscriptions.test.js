@@ -47,3 +47,24 @@ test('identifies a permanently unavailable subscription only on Play lookups', a
     await assert.rejects(play.get(token), error => error.code === 'not-found' && !error.message.includes(token));
     await assert.rejects(play.acknowledge(token, 'cloud_test'), error => error.code === 'failed-precondition');
 });
+
+test('lists bounded voided purchases for the GalliPick package without Play mutations', async () => {
+    const requests = [];
+    const purchase = { orderId: 'GPA.1111-2222-3333-44444..0' };
+    const play = createPlaySubscriptions(async () => ({ async request(options) {
+        requests.push(options);
+        return { data: { voidedPurchases: [purchase], tokenPagination: { nextPageToken: 'next-page' } } };
+    } }));
+    const endTimeMs = Date.now();
+    const startTimeMs = endTimeMs - 1000;
+    assert.deepEqual(await play.listVoidedSubscriptions({ startTimeMs, endTimeMs, maxResults: 20, pageToken: 'cursor' }),
+        { purchases: [purchase], nextPageToken: 'next-page' });
+    await assert.rejects(() => play.listVoidedSubscriptions({ startTimeMs: endTimeMs, endTimeMs, maxResults: 20 }),
+        error => error.code === 'invalid-argument');
+    await assert.rejects(() => play.listVoidedSubscriptions({ startTimeMs, endTimeMs, maxResults: 1000 }),
+        error => error.code === 'invalid-argument');
+    assert.deepEqual(requests, [{ method: 'GET',
+        url: 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.hebi.gallipick/purchases/voidedpurchases',
+        params: { startTime: startTimeMs, endTime: endTimeMs, maxResults: 20, token: 'cursor', type: 1,
+            includeQuantityBasedPartialRefund: false }, timeout: 10_000 }]);
+});
