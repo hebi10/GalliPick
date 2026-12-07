@@ -75,10 +75,9 @@ private fun CloudBillingPlan.verifiedManualCloudQuota(nowMillis: Long): Long {
 
 private sealed interface CloudOverviewUsageStatus {
     data object Loading : CloudOverviewUsageStatus
-    data object Unavailable : CloudOverviewUsageStatus
     data object AccountRestricted : CloudOverviewUsageStatus
     data object Failed : CloudOverviewUsageStatus
-    data class Ready(val usage: CloudOverviewUsage) : CloudOverviewUsageStatus
+    data class Loaded(val usage: CloudOverviewUsage?, val checkoutPreparing: Boolean) : CloudOverviewUsageStatus
 }
 
 @Composable
@@ -92,6 +91,7 @@ internal fun CloudOverviewStorageCard(
         if (showLibraryStatus) CloudAccountCard { CloudStatusMessage("이 빌드에서 보관함 이용 상태를 확인할 수 없습니다.") }
         return
     }
+    val production = connection.usesProductionBackupPlan
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var retry by remember(connection, uid) { mutableIntStateOf(0) }
     var status by remember(connection, uid) { mutableStateOf<CloudOverviewUsageStatus>(CloudOverviewUsageStatus.Loading) }
@@ -101,8 +101,10 @@ internal fun CloudOverviewStorageCard(
             status = CloudOverviewUsageStatus.Loading
             val result = try {
                 val plan = billing.open(uid).use { it.loadOverviewPlan() }
-                val usage = cloudOverviewUsage(plan, connection.usesProductionBackupPlan, System.currentTimeMillis())
-                if (usage == null) CloudOverviewUsageStatus.Unavailable else CloudOverviewUsageStatus.Ready(usage)
+                CloudOverviewUsageStatus.Loaded(
+                    usage = cloudOverviewUsage(plan, production, System.currentTimeMillis()),
+                    checkoutPreparing = production && (!plan.enabled || !plan.cloudCheckoutAllowed),
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -115,15 +117,12 @@ internal fun CloudOverviewStorageCard(
     }
 
     CloudAccountCard {
-        if (status !is CloudOverviewUsageStatus.Ready) CloudOverviewStorageHeading()
-        when (val current = status) {
+        val current = status
+        if ((current as? CloudOverviewUsageStatus.Loaded)?.usage == null) CloudOverviewStorageHeading()
+        when (current) {
             CloudOverviewUsageStatus.Loading -> CloudStatusMessage(
                 if (showLibraryStatus) "저장공간 사용량과 보관함 이용 상태를 확인하는 중입니다."
                 else "저장공간 사용량을 확인하는 중입니다.",
-            )
-            CloudOverviewUsageStatus.Unavailable -> CloudStatusMessage(
-                if (showLibraryStatus) "현재 계정에서는 저장공간과 보관함 정보를 확인할 수 없습니다."
-                else "저장공간 정보를 사용할 수 없습니다.",
             )
             CloudOverviewUsageStatus.AccountRestricted -> CloudStatusMessage(
                 "현재 계정은 클라우드 저장공간 정보를 확인할 수 없습니다. Google 계정을 확인해 주세요.",
@@ -135,9 +134,17 @@ internal fun CloudOverviewStorageCard(
                 )
                 ActionButton("다시 확인", { retry++ })
             }
-            is CloudOverviewUsageStatus.Ready -> {
-                CloudOverviewStorageDetails(current.usage)
-                if (showLibraryStatus) CloudStatusMessage("현재 계정에서 보관함을 열 수 없습니다.")
+            is CloudOverviewUsageStatus.Loaded -> {
+                if (current.checkoutPreparing) CloudStatusMessage("클라우드 요금제는 준비 중입니다.")
+                if (current.usage != null) {
+                    CloudOverviewStorageDetails(current.usage)
+                    if (showLibraryStatus) CloudStatusMessage("현재 계정에서 보관함을 열 수 없습니다.")
+                } else if (!current.checkoutPreparing) {
+                    CloudStatusMessage(
+                        if (showLibraryStatus) "현재 계정에서는 저장공간과 보관함 정보를 확인할 수 없습니다."
+                        else "저장공간 정보를 사용할 수 없습니다.",
+                    )
+                }
             }
         }
     }
