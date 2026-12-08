@@ -57,6 +57,9 @@ import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountNotice
 import com.hebi.gallipick.data.cloud.CloudAccountOperation
 import com.hebi.gallipick.data.cloud.CloudAccountStatus
+import com.hebi.gallipick.data.cloud.CloudBackupNamespace
+import com.hebi.gallipick.data.cloud.CloudBackupPhase
+import com.hebi.gallipick.data.cloud.CloudBackupResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -113,6 +116,9 @@ internal fun CloudScreen(
     var switchingCheckoutAccount by remember { mutableStateOf(false) }
     val canOpenBilling = connection.billing != null && access != CloudAccessState.UNAVAILABLE
     val accountUid = account?.uid
+    val manualUpload = accountUid?.let { uid ->
+        LocalCloudManualUpload.current?.stateFor(CloudManualUploadOwner(uid, namespace ?: CloudBackupNamespace.DEVELOPMENT))
+    }
     LaunchedEffect(accountUid, access, checkoutSignInPending, switchingCheckoutAccount) {
         if (!switchingCheckoutAccount && checkoutSignInPending && access == CloudAccessState.SIGNED_IN) {
             checkoutUid = accountUid
@@ -190,6 +196,21 @@ internal fun CloudScreen(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+            }
+            if ((route == CloudRoute.OVERVIEW || route == CloudRoute.LIBRARY) && access == CloudAccessState.SIGNED_IN) {
+                val uploadNotice = when (manualUpload?.phase) {
+                    CloudBackupPhase.READING_ORIGINAL -> "클라우드에 올릴 원본을 확인하는 중입니다."
+                    CloudBackupPhase.UPLOADING -> "클라우드에 원본을 올리는 중입니다."
+                    CloudBackupPhase.VERIFYING -> "서버에서 원본을 확인하는 중입니다."
+                    null -> when {
+                        manualUpload?.paused == true -> "업로드가 일시중지되었습니다. 원본 백업에서 이어서 올릴 수 있습니다."
+                        manualUpload?.result == CloudBackupResult.VERIFICATION_PENDING -> null
+                        manualUpload?.result != null && manualUpload.result != CloudBackupResult.VERIFIED ->
+                            "업로드가 완료되지 않았습니다. 원본 백업에서 다시 시도할 수 있습니다."
+                        else -> null
+                    }
+                }
+                uploadNotice?.let { CloudStatusMessage(it) }
             }
             when {
                 access == CloudAccessState.CHOOSING_ACCOUNT || access == CloudAccessState.SIGNING_OUT ->

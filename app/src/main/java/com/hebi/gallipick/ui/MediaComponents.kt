@@ -39,16 +39,12 @@ import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoOcrIndexPolicy
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
-import com.hebi.gallipick.data.cloud.CloudBackupProgress
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.launch
 
 private object ThumbnailCache {
     val permits = Semaphore(4)
@@ -232,21 +228,16 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
 ) {
     var previewOpen by remember(item.uri, item.fingerprint, item.volumeVersion) { mutableStateOf(false) }
     if (previewOpen) MediaPreviewDialog(item, onDismiss = { previewOpen = false }, onOpen = onOpen)
-    val scope = rememberCoroutineScope()
+    val upload = LocalCloudManualUpload.current ?: rememberCloudManualUpload()
     val backupNamespace = accountUid?.let { cloudBackup?.accessFor(it)?.namespace }
-    val uploadKey = listOf(item.uri, item.fingerprint, item.volumeVersion, accountUid, cloudBackup, backupNamespace)
-    var uploadPhase by remember(uploadKey) { mutableStateOf<CloudBackupPhase?>(null) }
-    var uploadProgress by remember(uploadKey) { mutableStateOf<CloudBackupProgress?>(null) }
-    var uploadBusy by remember(uploadKey) { mutableStateOf(false) }
-    var uploadResult by remember(uploadKey) { mutableStateOf<CloudBackupResult?>(null) }
-    var uploaded by remember(uploadKey) { mutableStateOf(false) }
-    var confirmUpload by remember(uploadKey) { mutableStateOf(false) }
-    var uploadCancelled by remember(uploadKey) { mutableStateOf(false) }
-    var uploadJob by remember(uploadKey) { mutableStateOf<Job?>(null) }
-    DisposableEffect(uploadKey) {
-        onDispose { uploadJob?.cancel() }
-    }
-    val backedUp = cloudVerified || uploaded
+    val owner = if (accountUid != null && backupNamespace != null) CloudManualUploadOwner(accountUid, backupNamespace) else null
+    val activeUpload = owner?.let(upload::stateFor)
+    val itemUpload = activeUpload?.takeIf { it.matches(item) }
+    val uploadPhase = itemUpload?.phase
+    val uploadResult = itemUpload?.result
+    val uploadCancelled = itemUpload?.paused == true
+    var confirmUpload by remember(item.uri, item.fingerprint, item.volumeVersion, owner) { mutableStateOf(false) }
+    val backedUp = cloudVerified || uploadResult == CloudBackupResult.VERIFIED
     val keepOnlyCloud = onKeepOnlyCloud.takeIf {
         !folderProtected && !item.isProtected && !item.isFavorite &&
             accountUid != null && cloudBackup?.canKeepCloudOnly(item, accountUid) == true
@@ -263,7 +254,7 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
             ActionButton("미리보기", { previewOpen = true }, actionModifier, filled = true,
                 icon = if (item.kind == MediaKind.VIDEO) Icons.Outlined.PlayArrow else Icons.Outlined.ZoomIn)
         }
-        if (confirmUpload && cloudDetailAccess == DetailCloudAccess.READY && cloudBackup != null && accountUid != null) {
+        if (confirmUpload && cloudDetailAccess == DetailCloudAccess.READY && cloudBackup != null && owner != null) {
             CloudStorageChoiceDialog(
                 item = item,
                 accountLabel = cloudAccountEmail ?: "현재 로그인한 Google 계정",
@@ -274,31 +265,9 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     confirmUpload = false
                     if (backedUp) {
                         if (cloudOnly) keepOnlyCloud?.invoke()
-                    } else if (!uploadBusy) {
-                        uploadBusy = true
-                        uploadCancelled = false
-                        uploadResult = null
-                        uploadProgress = null
-                        uploadJob = scope.launch {
-                            try {
-                                val result = cloudBackup.upload(item, accountUid,
-                                    onProgress = { uploadProgress = it }) { uploadPhase = it }
-                                ensureActive()
-                                uploadResult = result
-                                if (result == CloudBackupResult.VERIFIED) {
-                                    uploaded = true
-                                    if (cloudOnly) keepOnlyCloud?.invoke()
-                                }
-                            } catch (_: CancellationException) {
-                                uploadCancelled = true
-                            } catch (_: Exception) {
-                                uploadResult = CloudBackupResult.FAILED
-                            } finally {
-                                uploadBusy = false
-                                uploadPhase = null
-                                uploadProgress = null
-                                uploadJob = null
-                            }
+                    } else {
+                        upload.start(owner, item, keepOnlyCloud.takeIf { cloudOnly }) { onProgress, onPhase ->
+                            cloudBackup.upload(item, owner.uid, onProgress = onProgress, onPhase = onPhase)
                         }
                     }
                 },
@@ -313,7 +282,7 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
             ActionButton(
                 when {
                     backedUp -> "보관 완료"
-                    uploadBusy -> "보관 중"
+                    uploadPhase != null -> "보관 중"
                     cloudDetailAccess == DetailCloudAccess.SIGN_IN -> "로그인하여 보관"
                     cloudDetailAccess == DetailCloudAccess.PLAN_REQUIRED -> "요금제·이용 권한 확인"
                     cloudDetailAccess == DetailCloudAccess.CHECK_ACCESS -> "보관 권한 다시 확인"
@@ -325,7 +294,7 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     else onRequestCloud()
                 },
                 modifier = actionModifier,
-                enabled = ableToAct && !uploadBusy && !backedUp,
+                enabled = ableToAct && activeUpload?.phase == null && !backedUp,
                 icon = Icons.Outlined.CloudUpload,
             )
         }
@@ -367,21 +336,17 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     }
                 }
                 if (!beside) actions(Modifier.fillMaxWidth())
-                if (backedUp && !uploadBusy && keepOnlyCloud != null && cloudDetailAccess == DetailCloudAccess.READY) {
+                if (backedUp && uploadPhase == null && keepOnlyCloud != null && cloudDetailAccess == DetailCloudAccess.READY) {
                     TextAction("클라우드에만 보관", onClick = keepOnlyCloud)
                 }
-                if (uploadBusy) {
-                    TextAction("보관 중지", {
-                        uploadCancelled = true
-                        uploadJob?.cancel()
-                    })
+                if (uploadPhase != null) {
+                    TextAction("보관 중지", { owner?.let(upload::pause) })
                     Text(when (uploadPhase) {
                         CloudBackupPhase.READING_ORIGINAL -> "원본 확인 중"
                         CloudBackupPhase.UPLOADING -> "클라우드 업로드 중"
                         CloudBackupPhase.VERIFYING -> "서버에서 원본 검증 중"
-                        null -> "클라우드 보관 준비 중"
                     }, color = Muted, style = MaterialTheme.typography.bodySmall)
-                    uploadProgress?.let { progress ->
+                    itemUpload?.progress?.let { progress ->
                         Text("${bytesLabel(progress.uploadedBytes)} / ${bytesLabel(progress.totalBytes)}",
                             color = Muted, style = MaterialTheme.typography.bodySmall)
                     }

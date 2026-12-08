@@ -219,7 +219,7 @@ internal fun FilesScreenContent(
         if (onKeepOnlyCloud == null || detail == null || cloudOwner == null || cloudNamespace == null) null
         else {
             {
-                detailVersion = null
+                if (detailVersion == detail.detailVersion()) detailVersion = null
                 onKeepOnlyCloud(detail, cloudOwner, cloudNamespace)
             }
         }

@@ -27,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,12 +49,8 @@ import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupAccess
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
-import com.hebi.gallipick.data.cloud.CloudBackupProgress
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.domain.MediaItem
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 
 internal fun cloudOriginalLimitLabel(bytes: Long): String {
     val mebibyte = 1024L * 1024L
@@ -180,7 +175,10 @@ internal fun CloudBackupControls(
     privateVault: Boolean = false,
     onKeepOnlyCloud: ((MediaItem) -> Unit)? = null,
 ) {
-    val scope = rememberCoroutineScope()
+    val owner = CloudManualUploadOwner(uid, access.namespace)
+    val sharedUpload = if (privateVault) null else LocalCloudManualUpload.current
+    val upload = sharedUpload ?: rememberCloudManualUpload()
+    val activeUpload = upload.stateFor(owner)
     val supportsResume = access.allowsResumableUpload(System.currentTimeMillis())
     val maximumBytes = access.maximumManualOriginalBytes(System.currentTimeMillis())
     val eligible = remember(state.access, state.items, maximumBytes) {
@@ -191,37 +189,27 @@ internal fun CloudBackupControls(
     var showPicker by remember { mutableStateOf(false) }
     var showStorageChoice by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf<MediaItem?>(null) }
-    var phase by remember { mutableStateOf<CloudBackupPhase?>(null) }
-    var progress by remember { mutableStateOf<CloudBackupProgress?>(null) }
-    var result by remember { mutableStateOf<CloudBackupResult?>(null) }
-    var paused by remember { mutableStateOf(false) }
-    var uploadJob by remember { mutableStateOf<Job?>(null) }
-    val currentSelection = selection?.let { selected ->
+    val selected = selection ?: activeUpload?.takeUnless { it.result == CloudBackupResult.VERIFIED }?.item
+    val currentSelection = selected?.let { original ->
         eligible.firstOrNull {
-            it.uri == selected.uri && it.fingerprint == selected.fingerprint &&
-                it.volumeVersion == selected.volumeVersion
+            it.uri == original.uri && it.fingerprint == original.fingerprint &&
+                it.volumeVersion == original.volumeVersion
         }
     }
     val selectedResumable = supportsResume && currentSelection?.let { it.sizeBytes > access.maximumOriginalBytes } == true
+    val displayedUpload = activeUpload?.takeIf { transfer -> selection?.let(transfer::matches) != false }
+    val phase = displayedUpload?.phase
+    val progress = displayedUpload?.progress
+    val result = displayedUpload?.result
+    val paused = displayedUpload?.paused == true
     val startUpload: (MediaItem, Boolean) -> Unit = { original, cloudOnly ->
-        phase = CloudBackupPhase.READING_ORIGINAL
-        progress = null
-        result = null
-        paused = false
-        uploadJob = scope.launch {
-            try {
-                val uploaded = backup.upload(original, uid, onProgress = { progress = it }) { phase = it }
-                ensureActive()
-                result = uploaded
-                if (uploaded == CloudBackupResult.VERIFIED) {
-                    selection = null
-                    if (cloudOnly) onKeepOnlyCloud?.invoke(original)
-                }
-            } finally {
-                phase = null
-                progress = null
-                uploadJob = null
-            }
+        val onVerified = onKeepOnlyCloud?.takeIf { cloudOnly }?.let { keepOnlyCloud ->
+            { keepOnlyCloud(original) }
+        }
+        if (upload.start(owner, original, onVerified) { onProgress, onPhase ->
+                backup.upload(original, uid, onProgress = onProgress, onPhase = onPhase)
+            }) {
+            selection = null
         }
     }
     if (showStorageChoice && currentSelection != null && onKeepOnlyCloud != null &&
@@ -278,7 +266,7 @@ internal fun CloudBackupControls(
                 { showPicker = true },
                 Modifier.fillMaxWidth(),
                 filled = currentSelection == null,
-                enabled = !state.loading && state.catalogError == null && eligible.isNotEmpty() && phase == null,
+                enabled = !state.loading && state.catalogError == null && eligible.isNotEmpty() && activeUpload?.phase == null,
             )
         }
         if (currentSelection != null) {
@@ -300,9 +288,9 @@ internal fun CloudBackupControls(
                 },
                 Modifier.fillMaxWidth(),
                 filled = true,
-                enabled = !state.loading && state.catalogError == null && phase == null,
+                enabled = !state.loading && state.catalogError == null && activeUpload?.phase == null,
             )
-        } else if (selection != null && phase == null) {
+        } else if (selected != null && phase == null) {
             Text("파일 상태가 바뀌었습니다. 다시 선택해 주세요.", color = Muted)
         }
         progress?.let { transfer ->
@@ -312,10 +300,7 @@ internal fun CloudBackupControls(
                 color = Muted, style = MaterialTheme.typography.bodySmall)
         }
         if (selectedResumable && phase == CloudBackupPhase.UPLOADING) {
-            TextAction("업로드 일시중지", onClick = {
-                paused = true
-                uploadJob?.cancel()
-            })
+            TextAction("업로드 일시중지", onClick = { upload.pause(owner) })
         }
         val message = when (phase) {
             CloudBackupPhase.READING_ORIGINAL -> "원본 파일을 확인하는 중입니다."
@@ -352,8 +337,6 @@ internal fun CloudBackupControls(
                     items(eligible, key = { it.uri }) { item ->
                         Column(Modifier.fillMaxWidth().clickable {
                             selection = item
-                            result = null
-                            paused = false
                             showPicker = false
                         }.padding(vertical = 12.dp)) {
                             Text(item.displayName, color = Ink)

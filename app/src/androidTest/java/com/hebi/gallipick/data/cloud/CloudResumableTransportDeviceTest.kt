@@ -1,7 +1,26 @@
 package com.hebi.gallipick.data.cloud
 
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.domain.MediaHasher
+import com.hebi.gallipick.domain.MediaItem
+import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.ui.CloudManualUploadOwner
+import com.hebi.gallipick.ui.CloudRoute
+import com.hebi.gallipick.ui.CloudScreen
+import com.hebi.gallipick.ui.GalliPickTheme
+import com.hebi.gallipick.ui.LocalCloudManualUpload
+import com.hebi.gallipick.ui.TextAction
+import com.hebi.gallipick.ui.rememberCloudManualUpload
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -10,6 +29,8 @@ import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.Certificate
 import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -17,6 +38,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -31,6 +53,59 @@ class CloudResumableTransportDeviceTest {
     private val finalPartBytes = 23L
     private val totalBytes = uploadPartBytes + finalPartBytes
     private val transferId = "d".repeat(32)
+
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun movingFromBackupToLibraryKeepsTheManualTransferRunning() {
+        val backend = object : CloudAccountBackend {
+            override val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity(uid, null, null))
+            override suspend fun signIn(googleIdToken: String) = error("No real account")
+            override fun signOut() = Unit
+            override suspend fun clearGoogleState() = Unit
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val backup = CloudBackup(context, backend.account, { uid }, { error("No real tokens") },
+            CloudBackupTransport(callableEndpoint, setOf(storageBucket)))
+        val connection = CloudAccountConnection(
+            session = CloudAccountSession(backend), backupTransport = backup, getGoogleIdToken = { "" },
+        )
+        val owner = CloudManualUploadOwner(uid, CloudBackupNamespace.DEVELOPMENT)
+        val item = MediaItem("content://media/video/1", 1, "external", "fixture.mp4", MediaKind.VIDEO, mime,
+            "Movies/", totalBytes, 1920, 1080, 500, 0, 0, 0)
+        val releasePart = CompletableDeferred<Unit>()
+        val verified = CompletableDeferred<Unit>()
+
+        compose.setContent {
+            GalliPickTheme {
+                val manualUpload = rememberCloudManualUpload()
+                CompositionLocalProvider(LocalCloudManualUpload provides manualUpload) {
+                    CloudScreen(connection) { route ->
+                        if (route == CloudRoute.BACKUP) {
+                            TextAction("전송 시작", {
+                                manualUpload.start(owner, item, onVerified = { verified.complete(Unit) }) { _, phase ->
+                                    phase(CloudBackupPhase.UPLOADING)
+                                    releasePart.await()
+                                    CloudBackupResult.VERIFIED
+                                }
+                            })
+                        }
+                        if (route == CloudRoute.LIBRARY) Text("보관함 테스트")
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithTag("cloud-route-BACKUP").performScrollTo().performClick()
+        compose.onNodeWithText("전송 시작").performClick()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.onNodeWithTag("cloud-route-LIBRARY").performScrollTo().performClick()
+        compose.onNodeWithText("보관함 테스트").assertIsDisplayed()
+        val notice = compose.onNodeWithText("클라우드에 원본을 올리는 중입니다.")
+        notice.assertIsDisplayed()
+        compose.runOnIdle { releasePart.complete(Unit) }
+        compose.waitUntil(timeoutMillis = 5_000) { verified.isCompleted }
+        notice.assertDoesNotExist()
+    }
 
     @Test fun twoPartTransferWaitsForServerVerificationAfterSendingExactBytes() = runBlocking {
         val uploadHash = MediaHasher.sha256(original())
