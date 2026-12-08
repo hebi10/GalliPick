@@ -84,6 +84,42 @@ class TrashReviewFlowTest {
         }
     }
 
+    @Test fun cloudCopyMustStillBeAvailableBeforeLaunchingAndroidApproval() = runBlocking {
+        val checks = AtomicInteger()
+        withReviewedFile(verifyCloudCopy = {
+            checks.incrementAndGet()
+            false
+        }) { vm, uri ->
+            val launchCount = AtomicInteger()
+            compose.runOnIdle {
+                vm.trashReview.proceed(isResumed = { true }) { _, _ -> launchCount.incrementAndGet() }
+            }
+            withTimeout(15_000) {
+                vm.ui.first { it.message == "클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다." }
+            }
+            assertEquals(1, checks.get())
+            assertEquals(0, launchCount.get())
+            assertFalse(vm.repository.reader.current(uri.toString())!!.isTrashed)
+        }
+    }
+
+    @Test fun verifiedCloudCopyAllowsASeparateAndroidApprovalRequestForThatFile() = runBlocking {
+        withReviewedFile(verifyCloudCopy = { true }) { vm, uri ->
+            val launched = CopyOnWriteArrayList<String>()
+            compose.runOnIdle {
+                assertTrue(vm.ui.value.selected.isEmpty())
+                vm.trashReview.proceed(isResumed = { true }) { items, restore ->
+                    assertFalse(restore)
+                    launched.addAll(items.map { it.uri })
+                }
+            }
+            compose.waitUntil(15_000) { launched.isNotEmpty() }
+            assertEquals(listOf(uri.toString()), launched.toList())
+            assertFalse(vm.repository.reader.current(uri.toString())!!.isTrashed)
+            compose.runOnIdle { vm.trashReview.onApprovalResult(approved = false) }
+        }
+    }
+
     private fun saveReviewDiagnostics(pauses: Int) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
@@ -104,7 +140,10 @@ class TrashReviewFlowTest {
         }
     }
 
-    private suspend fun withReviewedFile(check: suspend (AppViewModel, Uri) -> Unit) {
+    private suspend fun withReviewedFile(
+        verifyCloudCopy: (suspend () -> Boolean)? = null,
+        check: suspend (AppViewModel, Uri) -> Unit,
+    ) {
         val app = compose.activity.application as GalliPickApplication
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "review-selection-${System.nanoTime()}.png")
@@ -127,8 +166,16 @@ class TrashReviewFlowTest {
             }
             withTimeout(15_000) { vm.ui.first { !it.loading && it.filtered.any { item -> item.uri == uri.toString() } } }
             compose.onAllNodesWithText("파일").onFirst().performClick()
-            compose.runOnIdle { vm.toggleSelection(uri.toString()) }
-            compose.onNodeWithText("휴지통으로").performClick()
+            if (verifyCloudCopy == null) {
+                compose.runOnIdle { vm.toggleSelection(uri.toString()) }
+                compose.onNodeWithText("휴지통으로").performClick()
+            } else {
+                compose.runOnIdle {
+                    val item = vm.ui.value.items.single { it.uri == uri.toString() }
+                    vm.trashReview.review(listOf(item), restore = false, isResumed = { true },
+                        cloudCopy = CloudDeviceCopyCheck(verifyCloudCopy) { true })
+                }
+            }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("휴지통 이동 요청").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
             check(vm, uri)

@@ -77,6 +77,7 @@ internal class CloudSpaceAnalysis(context: Context, private val repository: Medi
         candidates: List<MediaItem>,
         originals: List<CloudOriginal>,
         accountUid: String,
+        maximumOriginalBytes: Long = CLOUD_BACKUP_MAX_BYTES,
         isCurrentAccount: () -> Boolean,
     ): List<VerifiedGalleryMatch> = withContext(Dispatchers.IO) {
         val jobContext = currentCoroutineContext()
@@ -87,7 +88,7 @@ internal class CloudSpaceAnalysis(context: Context, private val repository: Medi
             }
         }
         checkAccount()
-        val index = CloudGalleryMatchPolicy.validOriginals(originals)
+        val index = CloudGalleryMatchPolicy.validOriginals(originals, maximumOriginalBytes)
             .groupBy { it.sizeBytes to it.mimeType.lowercase(Locale.ROOT) }
         buildList {
             for (expected in candidates) {

@@ -34,7 +34,10 @@ import com.hebi.gallipick.ui.CloudBackupSection
 import com.hebi.gallipick.ui.CloudBillingSection
 import com.hebi.gallipick.ui.CloudLibrarySection
 import com.hebi.gallipick.ui.CloudSpaceSection
+import com.hebi.gallipick.data.cloud.CloudBackupNamespace
+import com.hebi.gallipick.data.cloud.CloudSpaceAnalysis
 import com.hebi.gallipick.data.cloud.CloudSpaceBackupProof
+import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.ui.GalliHomeBanner
 import com.hebi.gallipick.ui.rememberGalliAdsSession
 import com.hebi.gallipick.ui.GalliPickApp
@@ -93,12 +96,28 @@ class MainActivity : ComponentActivity() {
                 trashReview.onApprovalResult(result.resultCode == Activity.RESULT_OK)
             }
 
+            val analysis = remember(vm.repository) { CloudSpaceAnalysis(applicationContext, vm.repository) }
+            val keepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? =
+                if (cloudAccount == null) null else { item, uid, namespace ->
+                    val backup = cloudAccount.backup
+                    if (backup == null || backup.accessFor(uid)?.namespace != namespace) {
+                        vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
+                    } else {
+                        trashReview.review(listOf(item), restore = false, isResumed = isResumed,
+                            cloudCopy = CloudDeviceCopyCheck(
+                                verify = { backup.verifyCloudCopyForDeviceRemoval(item, uid, namespace, analysis) },
+                                isCurrent = { backup.accessFor(uid)?.namespace == namespace },
+                            ))
+                    }
+                }
+
             GalliPickApp(
                 vm = vm,
                 onRequestPermission = { permissionLauncher.launch(requiredPermissions()) },
                 onOpenSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) },
                 mediaPermissionSettingsRequired = mediaPermissionSettingsRequired,
                 onTrash = { trashReview.review(it, restore = false, isResumed = isResumed) },
+                onKeepOnlyCloud = keepOnlyCloud,
                 onOpenMedia = { item ->
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -129,7 +148,7 @@ class MainActivity : ComponentActivity() {
                                     } catch (_: Exception) { vm.showMessage("복원한 파일을 열 수 있는 앱이 없습니다.") }
                                 }
                             CloudRoute.BACKUP ->
-                                CloudBackupSection(cloudAccount, uiState) {
+                                CloudBackupSection(cloudAccount, uiState, onKeepOnlyCloud = keepOnlyCloud) {
                                     permissionLauncher.launch(requiredPermissions())
                                 }
                             CloudRoute.SECRET -> SecretCloudSection(cloudAccount, uiState) {

@@ -25,13 +25,14 @@ internal object CloudGalleryMatchPolicy {
         else listOf(candidates[index]) + candidates.take(index) + candidates.drop(index + 1)
     }
 
-    fun validOriginals(originals: List<CloudOriginal>): List<CloudOriginal> =
-        originals.filter { original ->
-            original.sizeBytes in 1..CLOUD_BACKUP_MAX_BYTES &&
-                original.sha256.matches(sha256) &&
-                original.uploadId == "${original.sha256}-${original.sizeBytes}" &&
-                CLOUD_MEDIA_MIME_TYPE.matches(original.mimeType)
-        }
+    fun validOriginals(
+        originals: List<CloudOriginal>, maximumBytes: Long = CLOUD_BACKUP_MAX_BYTES,
+    ): List<CloudOriginal> = originals.filter { original ->
+        original.sizeBytes in 1..maximumBytes &&
+            original.sha256.matches(sha256) &&
+            original.uploadId == "${original.sha256}-${original.sizeBytes}" &&
+            CLOUD_MEDIA_MIME_TYPE.matches(original.mimeType)
+    }
 
     fun candidates(deviceItems: List<MediaItem>, originals: List<CloudOriginal>): List<MediaItem> {
         val allowed = validOriginals(originals)

@@ -47,6 +47,21 @@ class CloudGalleryMatchPolicyTest {
             listOf(local), listOf(original().copy(sha256 = "invalid"))).isEmpty())
     }
 
+    @Test fun explicitRemovalVerificationCanMatchAResumableVideoWithoutWideningGalleryScans() {
+        val bytes = 1_200_000_000L
+        val cloud = original(mime = "video/mp4", bytes = bytes)
+            .copy(transferProtocolVersion = CLOUD_RESUMABLE_PROTOCOL_VERSION)
+        val local = device(bytes = bytes, mime = "video/mp4").copy(kind = MediaKind.VIDEO)
+
+        assertTrue(CloudGalleryMatchPolicy.candidates(listOf(local), listOf(cloud)).isEmpty())
+        assertEquals(listOf(cloud), CloudGalleryMatchPolicy.validOriginals(
+            listOf(cloud), maximumBytes = CLOUD_RESUMABLE_ORIGINAL_MAX_BYTES,
+        ))
+        assertTrue(CloudGalleryMatchPolicy.validOriginals(
+            listOf(cloud), maximumBytes = CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES,
+        ).isEmpty())
+    }
+
     @Test fun onlyVisibleStableLocalOriginalsEnterVerification() {
         val local = device()
         val input = listOf(

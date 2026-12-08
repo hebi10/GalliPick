@@ -18,7 +18,14 @@ internal class CloudVideoStreamCapability(
     override fun toString(): String = "CloudVideoStreamCapability(redacted)"
 }
 
-internal fun isCloudVideoStreamable(original: CloudOriginal, maximumBytes: Long = CLOUD_BACKUP_MAX_BYTES): Boolean =
+internal fun isCloudVideoStreamable(
+    original: CloudOriginal,
+    maximumBytes: Long = if (original.transferProtocolVersion == CLOUD_RESUMABLE_PROTOCOL_VERSION) {
+        CLOUD_RESUMABLE_ORIGINAL_MAX_BYTES
+    } else {
+        CLOUD_BACKUP_MAX_BYTES
+    },
+): Boolean =
     original.mimeType.startsWith("video/") &&
         original.sizeBytes in 1..maximumBytes &&
         original.sha256.matches(Regex("[a-f0-9]{64}")) &&

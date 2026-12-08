@@ -2,10 +2,15 @@ package com.hebi.gallipick.ui
 
 import android.text.format.Formatter
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -40,11 +48,13 @@ import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountIdentity
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupAccess
+import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupProgress
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.domain.MediaItem
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 internal fun cloudOriginalLimitLabel(bytes: Long): String {
@@ -82,9 +92,65 @@ internal fun CloudOriginalTransferNotice(
 }
 
 @Composable
+internal fun CloudStorageChoiceDialog(
+    item: MediaItem,
+    accountLabel: String,
+    resumeAvailable: Boolean,
+    canKeepOnlyCloud: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (Boolean) -> Unit,
+    lastKnownRemainingBytes: Long? = null,
+) {
+    var cloudOnly by remember(canKeepOnlyCloud) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("클라우드에 보관") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(item.displayName, style = MaterialTheme.typography.titleSmall)
+                CloudOriginalTransferNotice(accountLabel, bytesLabel(item.sizeBytes),
+                    lastKnownRemainingBytes = lastKnownRemainingBytes)
+                Column(Modifier.selectableGroup()) {
+                    CloudStorageOption("기기와 클라우드에 보관", !cloudOnly, true) { cloudOnly = false }
+                    CloudStorageOption("클라우드에만 보관", cloudOnly, canKeepOnlyCloud) { cloudOnly = true }
+                }
+                if (cloudOnly) {
+                    Text("보관을 확인한 뒤 Android 승인을 받으면 기기 사본을 휴지통으로 옮깁니다. 클라우드 파일을 열려면 인터넷과 클라우드 이용 권한이 필요합니다.")
+                } else if (!canKeepOnlyCloud) {
+                    Text("보호 설정이나 클라우드 미리보기 지원 범위에 따라 기기 사본을 함께 보관합니다.")
+                }
+                Text(if (resumeAvailable) "모바일 데이터가 사용될 수 있습니다. 중단하면 같은 파일에서 이어서 올릴 수 있습니다."
+                    else "모바일 데이터가 사용될 수 있으며 파일 크기와 저장 용량 제한이 적용됩니다.")
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(cloudOnly) }) { Text("보관 시작") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun CloudStorageOption(
+    label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, enabled = enabled,
+            role = Role.RadioButton, onClick = onClick),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected, onClick = null, enabled = enabled)
+        Text(label, color = if (enabled) Ink else Muted, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
 internal fun CloudBackupSection(
     connection: CloudAccountConnection,
     state: AppUiState,
+    onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
     requestAccess: () -> Unit,
 ) {
     val backup = connection.backup ?: return
@@ -92,9 +158,10 @@ internal fun CloudBackupSection(
     val account = observedAccount ?: return
     val uid = account.uid
     val access = backup.accessFor(uid) ?: return
-    key(uid) {
+    key(uid, access.namespace) {
         if (access.allowsManualUpload(System.currentTimeMillis())) {
-            CloudBackupControls(backup, uid, access, state, requestAccess, account.transferAccountLabel)
+            CloudBackupControls(backup, uid, access, state, requestAccess, account.transferAccountLabel,
+                onKeepOnlyCloud = onKeepOnlyCloud?.let { request -> { item -> request(item, uid, access.namespace) } })
         }
         else CloudAccountCard {
             CloudStatusMessage("새 백업을 추가할 수 없습니다. 요금제·결제에서 구독 상태와 남은 공간을 확인해 주세요.")
@@ -111,6 +178,7 @@ internal fun CloudBackupControls(
     requestAccess: () -> Unit,
     accountLabel: String,
     privateVault: Boolean = false,
+    onKeepOnlyCloud: ((MediaItem) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val supportsResume = access.allowsResumableUpload(System.currentTimeMillis())
@@ -121,6 +189,7 @@ internal fun CloudBackupControls(
             (it.mimeType.startsWith("image/") || it.mimeType.startsWith("video/")) }
     }
     var showPicker by remember { mutableStateOf(false) }
+    var showStorageChoice by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf<MediaItem?>(null) }
     var phase by remember { mutableStateOf<CloudBackupPhase?>(null) }
     var progress by remember { mutableStateOf<CloudBackupProgress?>(null) }
@@ -134,6 +203,42 @@ internal fun CloudBackupControls(
         }
     }
     val selectedResumable = supportsResume && currentSelection?.let { it.sizeBytes > access.maximumOriginalBytes } == true
+    val startUpload: (MediaItem, Boolean) -> Unit = { original, cloudOnly ->
+        phase = CloudBackupPhase.READING_ORIGINAL
+        progress = null
+        result = null
+        paused = false
+        uploadJob = scope.launch {
+            try {
+                val uploaded = backup.upload(original, uid, onProgress = { progress = it }) { phase = it }
+                ensureActive()
+                result = uploaded
+                if (uploaded == CloudBackupResult.VERIFIED) {
+                    selection = null
+                    if (cloudOnly) onKeepOnlyCloud?.invoke(original)
+                }
+            } finally {
+                phase = null
+                progress = null
+                uploadJob = null
+            }
+        }
+    }
+    if (showStorageChoice && currentSelection != null && onKeepOnlyCloud != null &&
+        !state.loading && state.catalogError == null
+    ) {
+        CloudStorageChoiceDialog(
+            item = currentSelection, accountLabel = accountLabel, resumeAvailable = selectedResumable,
+            lastKnownRemainingBytes = access.lastKnownRemainingBytes,
+            canKeepOnlyCloud = !currentSelection.isProtected && !currentSelection.isFavorite &&
+                !currentSelection.hasFolderProtection(state.protectedFolders) && backup.canKeepCloudOnly(currentSelection, uid),
+            onDismiss = { showStorageChoice = false },
+            onConfirm = { cloudOnly ->
+                showStorageChoice = false
+                startUpload(currentSelection, cloudOnly)
+            },
+        )
+    }
 
     Column(
         Modifier.fillMaxWidth().galliCardSurface(AppSurface).padding(GalliUiMetrics.cardPadding),
@@ -178,9 +283,11 @@ internal fun CloudBackupControls(
         }
         if (currentSelection != null) {
             Text(currentSelection.displayName, style = MaterialTheme.typography.bodyMedium)
-            CloudOriginalTransferNotice(
-                accountLabel, bytesLabel(currentSelection.sizeBytes), privateVault, access.lastKnownRemainingBytes,
-            )
+            if (onKeepOnlyCloud == null) {
+                CloudOriginalTransferNotice(
+                    accountLabel, bytesLabel(currentSelection.sizeBytes), privateVault, access.lastKnownRemainingBytes,
+                )
+            }
             ActionButton(
                 when (result) {
                     null -> if (paused) "이어서 올리기" else "선택한 원본 백업"
@@ -188,20 +295,8 @@ internal fun CloudBackupControls(
                     else -> if (selectedResumable) "이어서 올리기" else "원본 백업 다시 시도"
                 },
                 {
-                    phase = CloudBackupPhase.READING_ORIGINAL
-                    progress = null
-                    result = null
-                    paused = false
-                    uploadJob = scope.launch {
-                        try {
-                            result = backup.upload(currentSelection, uid, onProgress = { progress = it }) { phase = it }
-                            if (result == CloudBackupResult.VERIFIED) selection = null
-                        } finally {
-                            phase = null
-                            progress = null
-                            uploadJob = null
-                        }
-                    }
+                    if (onKeepOnlyCloud != null) showStorageChoice = true
+                    else startUpload(currentSelection, false)
                 },
                 Modifier.fillMaxWidth(),
                 filled = true,
