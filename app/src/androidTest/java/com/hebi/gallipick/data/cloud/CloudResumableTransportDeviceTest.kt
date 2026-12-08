@@ -1,5 +1,7 @@
 package com.hebi.gallipick.data.cloud
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
@@ -32,6 +34,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -162,6 +165,94 @@ class CloudResumableTransportDeviceTest {
         assertTrue("Every scripted request must be used", calls.isEmpty())
     }
 
+    @Test fun ordinaryJpegAppearsInTheCatalogAfterVerificationAndRestoresTheOriginal() = runBlocking {
+        val output = ByteArrayOutputStream()
+        val bitmap = Bitmap.createBitmap(16, 12, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(Color.BLUE)
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output))
+        } finally {
+            bitmap.recycle()
+        }
+        verifyOrdinaryMedia("fixture.jpg", "image/jpeg", output.toByteArray())
+    }
+
+    @Test fun standardMp4AppearsInTheCatalogAfterVerificationAndSupportsReadingAndRestore() = runBlocking {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val bytes = assets.open("preview-baseline.mp4").use { it.readBytes() }
+        verifyOrdinaryMedia("fixture.mp4", mime, bytes)
+    }
+
+    private suspend fun verifyOrdinaryMedia(name: String, mimeType: String, bytes: ByteArray) {
+        val namespace = CloudBackupNamespace.PRODUCTION
+        val size = bytes.size.toLong()
+        assertTrue(size in 1..CLOUD_BACKUP_MAX_BYTES)
+        val sha256 = MediaHasher.sha256(bytes.inputStream())
+        val uploadId = "$sha256-$size"
+        val ownerHash = MediaHasher.sha256(uid.byteInputStream())
+        val objectUrl = "https://storage.googleapis.com/$storageBucket/${namespace.objectPrefix}/$ownerHash/$uploadId"
+        val uploadUrl = "$objectUrl?X-Goog-Signature=fixture"
+        val generation = "12345"
+        val downloadUrl = "$objectUrl?generation=$generation&X-Goog-Algorithm=GOOG4-RSA-SHA256" +
+            "&X-Goog-Credential=fixture&X-Goog-Date=20261208T000000Z&X-Goog-Expires=120" +
+            "&X-Goog-SignedHeaders=host&X-Goog-Signature=${"a".repeat(128)}"
+        val headers = mapOf(
+            "Content-Type" to mimeType,
+            "x-goog-content-length-range" to "$size,$size",
+            "x-goog-if-generation-match" to "0",
+        )
+        val verifiedAtMs = 1_700_000_000_000L
+        val original = CloudOriginal(uploadId, name, mimeType, size, sha256, verifiedAtMs)
+        val metadata = JSONObject()
+            .put("uploadId", uploadId).put("displayName", name).put("mimeType", mimeType)
+            .put("sizeBytes", size).put("sha256", sha256).put("verifiedAtMs", verifiedAtMs)
+        val calls = ArrayDeque<Request>()
+        calls.addLast(Request("$callableEndpoint/beginBackup", "POST", result(
+            "state" to "UPLOAD", "uploadId" to uploadId, "uploadUrl" to uploadUrl, "headers" to JSONObject(headers),
+        ), protocolVersion = 1) {
+            assertEquals(name, it.getString("displayName"))
+            assertEquals(mimeType, it.getString("mimeType"))
+            assertEquals(size, it.getLong("sizeBytes"))
+            assertEquals(sha256, it.getString("sha256"))
+        })
+        calls.addLast(Request(uploadUrl, "PUT", status = HttpURLConnection.HTTP_OK, size = size,
+            headers = headers, digest = MessageDigest.getInstance("SHA-256").digest(bytes)))
+        calls.addLast(Request("$callableEndpoint/listBackups", "POST", result("items" to JSONArray()),
+            protocolVersion = 1) { assertTrue(!it.has("cursor")) })
+        calls.addLast(Request("$callableEndpoint/finishBackup", "POST", result("state" to "VERIFIED"),
+            protocolVersion = 1) { assertEquals(uploadId, it.getString("uploadId")) })
+        calls.addLast(Request("$callableEndpoint/listBackups", "POST", result("items" to JSONArray().put(metadata)),
+            protocolVersion = 1) { assertTrue(!it.has("cursor")) })
+        calls.addLast(Request("$callableEndpoint/getBackupDownload", "POST",
+            JSONObject().put("result", JSONObject(metadata.toString())
+                .put("downloadUrl", downloadUrl).put("generation", generation)).toString(),
+            protocolVersion = 1) { assertEquals(uploadId, it.getString("uploadId")) })
+        if (mimeType == mime) {
+            calls.addLast(Request(downloadUrl, "GET", status = HttpURLConnection.HTTP_PARTIAL,
+                headers = mapOf("Range" to "bytes=0-0", "Accept-Encoding" to "identity"),
+                responseHeaders = mapOf("Content-Range" to "bytes 0-0/$size", "Content-Length" to "1",
+                    "x-goog-generation" to generation), responseBytes = bytes.copyOf(1)))
+        }
+        calls.addLast(Request(downloadUrl, "GET", headers = mapOf("Accept-Encoding" to "identity"),
+            responseHeaders = mapOf("Content-Length" to size.toString(), "x-goog-generation" to generation),
+            responseBytes = bytes))
+
+        val transport = scriptedTransport(calls)
+        val target = checkNotNull(transport.begin(uid, auth, sha256, size, mimeType, name, namespace = namespace))
+        assertEquals(uploadId, target.id)
+        bytes.inputStream().use { transport.put(target, it, size, wifiNetwork = null) {} }
+        assertTrue(transport.listOriginals(auth, namespace).isEmpty())
+        transport.finish(uploadId, auth, namespace)
+        val listed = transport.listOriginals(auth, namespace).single()
+        assertEquals(original, listed)
+        val download = transport.getDownload(uid, auth, listed, namespace)
+        if (mimeType == mime) transport.verifyVideoRange(download, listed) {}
+        val restored = ByteArrayOutputStream()
+        transport.download(download, listed, restored) {}
+        assertArrayEquals(bytes, restored.toByteArray())
+        assertTrue("Every scripted request must be used", calls.isEmpty())
+    }
+
     private fun scriptedTransport(calls: ArrayDeque<Request>) = CloudBackupTransport(
         endpoint = callableEndpoint,
         buckets = setOf(storageBucket),
@@ -214,6 +305,9 @@ class CloudResumableTransportDeviceTest {
         val size: Long? = null,
         val headers: Map<String, String> = emptyMap(),
         val digest: ByteArray? = null,
+        val responseHeaders: Map<String, String> = emptyMap(),
+        val responseBytes: ByteArray? = null,
+        val protocolVersion: Int = CLOUD_RESUMABLE_PROTOCOL_VERSION,
         val inspectCallableInput: ((JSONObject) -> Unit)? = null,
     )
 
@@ -236,21 +330,25 @@ class CloudResumableTransportDeviceTest {
         }
 
         override fun getOutputStream(): OutputStream = sink
-        override fun getInputStream(): InputStream = request.response.byteInputStream()
+        override fun getInputStream(): InputStream = request.responseBytes?.inputStream() ?: request.response.byteInputStream()
+
+        override fun getHeaderField(name: String?): String? = name?.let(request.responseHeaders::get)
 
         override fun getResponseCode(): Int {
             assertEquals(request.method, requestMethod)
-            assertTrue(doOutput)
-            if (request.method == "PUT") assertNull(getRequestProperty("Authorization"))
-            val fixedLength = if (fixedContentLengthLong >= 0L) fixedContentLengthLong else fixedContentLength.toLong()
-            assertEquals(request.size ?: written, fixedLength)
-            assertEquals(fixedLength, written)
+            assertEquals(request.method != "GET", doOutput)
+            if (request.method != "POST") assertNull(getRequestProperty("Authorization"))
+            if (doOutput) {
+                val fixedLength = if (fixedContentLengthLong >= 0L) fixedContentLengthLong else fixedContentLength.toLong()
+                assertEquals(request.size ?: written, fixedLength)
+                assertEquals(fixedLength, written)
+            }
             request.headers.forEach { (name, value) -> assertEquals(value, getRequestProperty(name)) }
             request.digest?.let { assertArrayEquals(it, checkNotNull(bodyDigest).digest()) }
             request.inspectCallableInput?.let { inspect ->
                 assertEquals("Bearer $auth", getRequestProperty("Authorization"))
                 val data = JSONObject(checkNotNull(body).toString(Charsets.UTF_8.name())).getJSONObject("data")
-                assertEquals(CLOUD_RESUMABLE_PROTOCOL_VERSION, data.getInt("cloudProtocolVersion"))
+                assertEquals(request.protocolVersion, data.getInt("cloudProtocolVersion"))
                 inspect(data)
             }
             return request.status
