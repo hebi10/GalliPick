@@ -130,7 +130,8 @@ internal fun CloudOverviewStorageCard(
             if (status !is CloudOverviewUsageStatus.Loaded) status = CloudOverviewUsageStatus.Loading
             repeat(if (pendingVerification) 6 else 1) { attempt ->
                 if (connection.session.account.value?.uid != uid) return@repeatOnLifecycle
-                if (attempt > 0) delay(15_000L)
+                // The resumable worker runs every two minutes.
+                if (attempt > 0) delay(30_000L)
                 val result = try {
                     val plan = billing.open(uid).use { it.loadOverviewPlan() }
                     CloudOverviewUsageStatus.Loaded(
@@ -174,6 +175,9 @@ internal fun CloudOverviewStorageCard(
                 if (current.checkoutPreparing) CloudStatusMessage("클라우드 요금제는 준비 중입니다.")
                 if (current.usage != null) {
                     CloudOverviewStorageDetails(current.usage)
+                    if (current.usage.reportBreakdownStatus && current.usage.breakdown == null) {
+                        ActionButton("상세 용량 다시 확인", { retry++ })
+                    }
                     if (showLibraryStatus) CloudStatusMessage("현재 계정에서 보관함을 열 수 없습니다.")
                 } else if (!current.checkoutPreparing) {
                     CloudStatusMessage(
@@ -223,7 +227,7 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage) {
         } else {
             CloudUsageRow("사용 합계", used)
             if (usage.reportBreakdownStatus) {
-                Text("저장 완료 용량과 예약 용량을 확인 중입니다.", color = Muted,
+                Text("저장 완료 용량과 예약 용량을 아직 확인하지 못했습니다.", color = Muted,
                     style = MaterialTheme.typography.bodySmall)
             } else if (usage.usedBytes > 0L) {
                 Text("백업을 위해 예약한 공간이 포함됩니다.", color = Muted,
@@ -234,7 +238,7 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage) {
             CloudUsageRow("남은 용량", Formatter.formatShortFileSize(context, remaining))
         }
         usage.verifiedMediaCount?.let { count ->
-            Text("검증된 보관 항목 ${NumberFormat.getIntegerInstance().format(count)}개",
+            Text("일반 보관함의 검증 항목 ${NumberFormat.getIntegerInstance().format(count)}개",
                 color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
