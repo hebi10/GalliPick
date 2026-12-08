@@ -1,0 +1,135 @@
+name: GalliPick cloud storage device QA
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gp-cloud-storage-device-qa.yml'
+      - 'app/src/main/java/com/hebi/gallipick/data/cloud/CloudBackup*.kt'
+      - 'app/src/main/java/com/hebi/gallipick/data/cloud/CloudResumableUpload.kt'
+      - 'app/src/main/java/com/hebi/gallipick/TrashReviewCoordinator.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/CloudBackupSection.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/MediaComponents.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/data/cloud/CloudResumableTransportDeviceTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/TrashReviewFlowTest.kt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gp-cloud-storage-device-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cloud-storage-device:
+    name: Upload, storage choice and Android trash approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      UPLOAD_TESTS: com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest
+      STORAGE_TESTS: >-
+        com.hebi.gallipick.MediaPreviewTest#cloudStorageDefaultsToKeepingBothCopiesAndCanChooseCloudOnly,
+        com.hebi.gallipick.MediaPreviewTest#protectedFileCanOnlyKeepBothCopies,
+        com.hebi.gallipick.TrashReviewFlowTest#cloudCopyMustStillBeAvailableBeforeLaunchingAndroidApproval,
+        com.hebi.gallipick.TrashReviewFlowTest#verifiedCloudCopyMovesSyntheticFileAfterAndroidApproval,
+        com.hebi.gallipick.TrashReviewFlowTest#verifiedCloudCopyKeepsSyntheticFileWhenAndroidApprovalIsCancelled
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: firebase/functions/package-lock.json
+      - name: Verify server upload, integrity and resume with synthetic data
+        working-directory: firebase/functions
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test production-cloud.test.js resumable-backup.test.js
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '13114758'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Enable KVM on the hosted runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build app and test APKs
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          gradle --no-daemon -PgallipickTestSigning=true assembleDebug assembleDebugAndroidTest --stacktrace --max-workers=2
+      - name: Prepare ordered device checks
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/gallipick-cloud-device-tests.sh" <<'BASH'
+          set -euo pipefail
+          reports=app/build/outputs/androidTest-results/connected/debug
+          captures=app/build/outputs/connected_android_test_additional_output
+          evidence=cloud-device-evidence
+          run_group() {
+            local group="$1" tests="$2" status=0
+            local dest="$evidence/$group"
+            mkdir -p "$dest"
+            gradle --no-daemon -PgallipickTestSigning=true \
+              "-Pandroid.testInstrumentationRunnerArguments.class=$(printf '%s' "$tests" | tr -d '[:space:]')" \
+              connectedDebugAndroidTest --stacktrace --max-workers=2 || status=$?
+            if [[ -d "$reports" ]]; then cp -a "$reports" "$dest/reports"; fi
+            if [[ -d "$captures" ]]; then cp -a "$captures" "$dest/captures"; fi
+            if (( status != 0 )); then return "$status"; fi
+            python3 - "$dest" "$tests" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          dest, raw_selectors = sys.argv[1:]
+          selectors = [selector.strip() for selector in raw_selectors.split(',')]
+          classes = {selector for selector in selectors if '#' not in selector}
+          methods = {tuple(selector.split('#', 1)) for selector in selectors if '#' in selector}
+
+          reports = sorted((Path(dest) / 'reports').rglob('TEST-*.xml'))
+          assert reports, f'{dest}: no device XML'
+          cases = [case for report in reports for case in ET.parse(report).getroot().iter('testcase')]
+          actual = {(case.attrib['classname'], case.attrib['name']) for case in cases}
+          assert methods <= actual, f'{dest}: missing requested methods {methods - actual}'
+          assert classes <= {name for name, _ in actual}, f'{dest}: missing requested class'
+          assert all(name in classes or (name, method) in methods for name, method in actual), f'{dest}: unexpected tests'
+          assert len(actual) == len(cases), f'{dest}: duplicate cases'
+          for case in cases:
+              assert not any(case.find(tag) is not None for tag in ('error', 'failure', 'skipped')), case.attrib
+          print(f'{dest}: {len(cases)} actual passing device cases')
+          PY
+          }
+          adb shell am force-stop com.android.launcher3
+          run_group upload "$UPLOAD_TESTS"
+          run_group storage "$STORAGE_TESTS"
+          BASH
+          bash -n "$RUNNER_TEMP/gallipick-cloud-device-tests.sh"
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/gallipick-cloud-device-tests.sh"
+      - name: Verify refund and entitlement transitions with synthetic orders
+        working-directory: firebase/functions
+        run: node --test cloud-billing.test.js play-subscriptions.test.js monetization-entitlements.test.js cloud-retention-policy.test.js
+      - name: Upload device results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gallipick-cloud-storage-device-qa
+          path: cloud-device-evidence/
+          retention-days: 14
+          if-no-files-found: warn

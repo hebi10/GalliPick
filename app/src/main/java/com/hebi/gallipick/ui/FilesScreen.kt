@@ -27,6 +27,7 @@ import com.hebi.gallipick.AppSettings
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.*
+import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.CloudGalleryPerformancePolicy
 import com.hebi.gallipick.data.cloud.GalleryFileQuery
@@ -59,6 +60,7 @@ internal fun FilesScreen(
     resumeDetailVersion: Triple<String, String, String>? = null,
     onDetailResumed: () -> Unit = {},
     onCloudAccessFromDetail: (MediaItem) -> Unit = {},
+    onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
 ) {
@@ -70,7 +72,7 @@ internal fun FilesScreen(
         addSelected = vm::addFileSelection,
     ), cloudFiles = cloudFiles, openCloud = openCloud, openCloudPlans = openCloudPlans,
         resumeDetailVersion = resumeDetailVersion, onDetailResumed = onDetailResumed,
-        onCloudAccessFromDetail = onCloudAccessFromDetail, showSearch = showSearch,
+        onCloudAccessFromDetail = onCloudAccessFromDetail, onKeepOnlyCloud = onKeepOnlyCloud, showSearch = showSearch,
         onOpenPermissionSettings = onOpenPermissionSettings)
 }
 
@@ -88,6 +90,7 @@ internal fun FilesScreenContent(
     resumeDetailVersion: Triple<String, String, String>? = null,
     onDetailResumed: () -> Unit = {},
     onCloudAccessFromDetail: (MediaItem) -> Unit = {},
+    onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
 ) {
@@ -210,6 +213,16 @@ internal fun FilesScreenContent(
         galleryItems.mapNotNull { entry -> entry.device?.uri?.takeIf { entry.cloud != null } }.toSet()
     }
     val detailVerified = detail?.uri in backedUpDeviceUris
+    val cloudOwner = cloudFiles.accountUid
+    val cloudNamespace = cloudOwner?.let { cloudFiles.backup?.accessFor(it)?.namespace }
+    val keepOnlyCloud: (() -> Unit)? =
+        if (onKeepOnlyCloud == null || detail == null || cloudOwner == null || cloudNamespace == null) null
+        else {
+            {
+                detailVersion = null
+                onKeepOnlyCloud(detail, cloudOwner, cloudNamespace)
+            }
+        }
     val galleryFiltered = remember(galleryItems, state.filter, sourceFilter) {
         GalleryFileQuery.apply(galleryItems, state.filter, sourceFilter)
     }
@@ -590,6 +603,7 @@ internal fun FilesScreenContent(
                                     cloudDetailAccess = cloudFiles.detailAccess,
                                     cloudAccountEmail = cloudFiles.accountEmail,
                                     cloudNotice = cloudFiles.detailNotice,
+                                    onKeepOnlyCloud = keepOnlyCloud,
                                     onRequestCloud = {
                                         onCloudAccessFromDetail(detail)
                                     })
@@ -608,6 +622,7 @@ internal fun FilesScreenContent(
                         cloudDetailAccess = cloudFiles.detailAccess,
                         cloudAccountEmail = cloudFiles.accountEmail,
                         cloudNotice = cloudFiles.detailNotice,
+                        onKeepOnlyCloud = keepOnlyCloud,
                         onRequestCloud = {
                             onCloudAccessFromDetail(detail)
                         },

@@ -16,6 +16,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+internal class CloudDeviceCopyCheck(
+    val verify: suspend () -> Boolean,
+    val isCurrent: () -> Boolean,
+)
+
 internal data class TrashReview(
     val items: List<MediaItem>,
     val restore: Boolean,
@@ -24,6 +29,7 @@ internal data class TrashReview(
     val similarSafetyGroups: List<SimilarPhotoGroup>,
     val kept: List<MediaItem>,
     val selectionSnapshot: Set<String>,
+    val cloudCopy: CloudDeviceCopyCheck?,
 )
 
 internal class TrashReviewCoordinator(
@@ -50,7 +56,7 @@ internal class TrashReviewCoordinator(
 
     fun onSelectionChanged(selected: Set<String>) {
         val request = _pending.value ?: return
-        if (!request.restore && request.selectionSnapshot != selected) {
+        if (!request.restore && request.cloudCopy == null && request.selectionSnapshot != selected) {
             invalidateReview()
             vm.showMessage("선택이 변경되어 확인창을 닫았습니다. 이동할 파일을 다시 확인해 주세요.")
         }
@@ -64,8 +70,13 @@ internal class TrashReviewCoordinator(
         setResult(null)
     }
 
-    fun review(items: List<MediaItem>, restore: Boolean, isResumed: () -> Boolean) {
-        if (items.isEmpty()) return
+    fun review(
+        items: List<MediaItem>,
+        restore: Boolean,
+        isResumed: () -> Boolean,
+        cloudCopy: CloudDeviceCopyCheck? = null,
+    ) {
+        if (items.isEmpty() || (cloudCopy != null && (restore || items.size != 1))) return
         if (checking || _pending.value != null || approval != null) {
             vm.showMessage("앞선 파일 확인 또는 Android 확인을 먼저 완료해 주세요.")
             return
@@ -75,7 +86,8 @@ internal class TrashReviewCoordinator(
             return
         }
         setResult(null)
-        val requested = if (restore) items else vm.selectedItemsForReview(items)
+        val requiresSelection = !restore && cloudCopy == null
+        val requested = if (requiresSelection) vm.selectedItemsForReview(items) else items
         val safetyGroups = if (restore) emptyList() else vm.selectionSafetyGroups(requested)
         val similarSafetyGroups = if (restore) emptyList() else vm.selectionSafetySimilarGroups(requested)
         val generation = reviewGeneration
@@ -98,7 +110,7 @@ internal class TrashReviewCoordinator(
                 when {
                     !reviewIsCurrent(generation, isResumed) ->
                         vm.showMessage("접근 범위 확인 후 파일을 다시 선택해 주세요.")
-                    !restore && vm.ui.value.selected != selectionSnapshot ->
+                    requiresSelection && vm.ui.value.selected != selectionSnapshot ->
                         vm.showMessage("선택이 변경되었습니다. 이동할 파일을 다시 확인해 주세요.")
                     kept.any { it == null } -> {
                         vm.showMessage("중복 묶음에는 변경되지 않은 사본이 한 개 이상 남아 있어야 합니다. 다시 검사하고 선택해 주세요.")
@@ -106,7 +118,7 @@ internal class TrashReviewCoordinator(
                     }
                     else -> _pending.value = TrashReview(
                         verified, restore, items.size - verified.size, safetyGroups, similarSafetyGroups,
-                        kept.filterNotNull().distinctBy { it.uri }, selectionSnapshot,
+                        kept.filterNotNull().distinctBy { it.uri }, selectionSnapshot, cloudCopy,
                     )
                 }
             } catch (e: CancellationException) {
@@ -126,6 +138,22 @@ internal class TrashReviewCoordinator(
         checking = true
         scope.launch {
             try {
+                val cloudCopy = request.cloudCopy
+                if (cloudCopy != null) {
+                    vm.showMessage("클라우드에 보관된 원본을 확인하고 있습니다.")
+                    val verified = try {
+                        cloudCopy.verify()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!verified) {
+                        vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
+                        return@launch
+                    }
+                    vm.dismissMessage()
+                }
                 val current = revalidate(request.items, request.restore)
                 val selectedUris = current.mapTo(hashSetOf()) { it.uri }
                 val survivorsValid = request.safetyGroups.all { repository.hasSurvivingCopy(it, selectedUris) } &&
@@ -133,17 +161,19 @@ internal class TrashReviewCoordinator(
                 when {
                     !reviewIsCurrent(generation, isResumed) ->
                         vm.showMessage("파일 접근 상태가 변경되었습니다. 새로고침 후 다시 선택해 주세요.")
-                    !request.restore && vm.ui.value.selected != request.selectionSnapshot ->
+                    !request.restore && cloudCopy == null && vm.ui.value.selected != request.selectionSnapshot ->
                         vm.showMessage("선택이 변경되었습니다. 이동할 파일을 다시 확인해 주세요.")
                     !survivorsValid -> {
                         vm.showMessage("남겨 둘 중복 사본이 변경되거나 사라졌습니다. 다시 검사한 뒤 선택해 주세요.")
                         vm.refresh()
                     }
                     current.size != request.items.size -> {
-                        if (!request.restore) vm.clearSelection()
+                        if (!request.restore && cloudCopy == null) vm.clearSelection()
                         vm.showMessage("확인 중 파일 상태가 변경되었습니다. 새로고침 후 다시 선택해 주세요.")
                         vm.refresh()
                     }
+                    cloudCopy?.isCurrent?.invoke() == false ->
+                        vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
                     else -> {
                         val approvalRequest = TrashApprovalRequest(
                             UUID.randomUUID().toString(), request.restore,

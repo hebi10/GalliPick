@@ -51,7 +51,6 @@ import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.CloudVideoRangeSource
 import com.hebi.gallipick.data.cloud.CloudVideoStreamCapability
-import com.hebi.gallipick.data.cloud.isCloudVideoStreamable
 import com.hebi.gallipick.data.cloud.safeCloudVideoPosition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -135,7 +134,7 @@ internal fun CloudVideoViewer(
             return@LaunchedEffect
         }
         if (pausedByLifecycle) return@LaunchedEffect
-        if (!isCloudVideoStreamable(original)) {
+        if (!backup.canStreamVideo(original, uid)) {
             loading = false
             message = "지원하지 않는 동영상 원본입니다."
             return@LaunchedEffect

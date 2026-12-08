@@ -43,6 +43,7 @@ import com.hebi.gallipick.data.cloud.CloudBackupProgress
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -199,6 +200,7 @@ internal fun MediaDetailDialog(item: MediaItem, onDismiss: () -> Unit,
     cloudDetailAccess: DetailCloudAccess = defaultDetailCloudAccess(cloudBackup, accountUid),
     cloudAccountEmail: String? = null,
     cloudNotice: String? = null,
+    onKeepOnlyCloud: (() -> Unit)? = null,
 ) {
     MediaViewerDialog(onDismiss) { contentModifier ->
         Column(contentModifier) {
@@ -211,7 +213,8 @@ internal fun MediaDetailDialog(item: MediaItem, onDismiss: () -> Unit,
                 folderProtected, ocrText = ocrText, ocrQuery = ocrQuery,
                 cloudBackup = cloudBackup, accountUid = accountUid,
                 cloudVerified = cloudVerified, onRequestCloud = onRequestCloud,
-                cloudDetailAccess = cloudDetailAccess, cloudAccountEmail = cloudAccountEmail, cloudNotice = cloudNotice)
+                cloudDetailAccess = cloudDetailAccess, cloudAccountEmail = cloudAccountEmail, cloudNotice = cloudNotice,
+                onKeepOnlyCloud = onKeepOnlyCloud)
         }
     }
 }
@@ -225,11 +228,13 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
     cloudDetailAccess: DetailCloudAccess = defaultDetailCloudAccess(cloudBackup, accountUid),
     cloudAccountEmail: String? = null,
     cloudNotice: String? = null,
+    onKeepOnlyCloud: (() -> Unit)? = null,
 ) {
     var previewOpen by remember(item.uri, item.fingerprint, item.volumeVersion) { mutableStateOf(false) }
     if (previewOpen) MediaPreviewDialog(item, onDismiss = { previewOpen = false }, onOpen = onOpen)
     val scope = rememberCoroutineScope()
-    val uploadKey = listOf(item.uri, item.fingerprint, item.volumeVersion, accountUid)
+    val backupNamespace = accountUid?.let { cloudBackup?.accessFor(it)?.namespace }
+    val uploadKey = listOf(item.uri, item.fingerprint, item.volumeVersion, accountUid, cloudBackup, backupNamespace)
     var uploadPhase by remember(uploadKey) { mutableStateOf<CloudBackupPhase?>(null) }
     var uploadProgress by remember(uploadKey) { mutableStateOf<CloudBackupProgress?>(null) }
     var uploadBusy by remember(uploadKey) { mutableStateOf(false) }
@@ -242,6 +247,10 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
         onDispose { uploadJob?.cancel() }
     }
     val backedUp = cloudVerified || uploaded
+    val keepOnlyCloud = onKeepOnlyCloud.takeIf {
+        !folderProtected && !item.isProtected && !item.isFavorite &&
+            accountUid != null && cloudBackup?.canKeepCloudOnly(item, accountUid) == true
+    }
     val resumeAvailable = accountUid?.let { uid ->
         cloudBackup?.accessFor(uid)?.let { access ->
             item.sizeBytes > access.maximumOriginalBytes && access.allowsResumableUpload(System.currentTimeMillis())
@@ -255,52 +264,43 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                 icon = if (item.kind == MediaKind.VIDEO) Icons.Outlined.PlayArrow else Icons.Outlined.ZoomIn)
         }
         if (confirmUpload && cloudDetailAccess == DetailCloudAccess.READY && cloudBackup != null && accountUid != null) {
-            AlertDialog(
-                onDismissRequest = { confirmUpload = false },
-                title = { Text("클라우드에 보관") },
-                text = {
-                    val limit = if (resumeAvailable) "요금제의 남은 용량을 사용합니다. 중단 후 같은 파일을 선택하면 이어서 올릴 수 있습니다."
-                        else "현재 이용 환경의 파일 크기와 저장 용량 기준이 적용됩니다."
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(item.displayName, style = MaterialTheme.typography.titleSmall)
-                        CloudOriginalTransferNotice(
-                            accountLabel = cloudAccountEmail ?: "현재 로그인한 Google 계정",
-                            originalSize = bytesLabel(item.sizeBytes),
-                        )
-                        Text("모바일 데이터가 사용될 수 있습니다. $limit")
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmUpload = false
-                        if (!uploadBusy && !backedUp) {
-                            val backup = cloudBackup
-                            val uid = accountUid
-                            uploadBusy = true
-                            uploadCancelled = false
-                            uploadResult = null
-                            uploadProgress = null
-                            uploadJob = scope.launch {
-                                try {
-                                    val result = backup.upload(item, uid, onProgress = { uploadProgress = it }) { uploadPhase = it }
-                                    uploadResult = result
-                                    if (result == CloudBackupResult.VERIFIED) uploaded = true
-                                } catch (_: CancellationException) {
-                                    uploadCancelled = true
-                                } catch (_: Exception) {
-                                    uploadResult = CloudBackupResult.FAILED
-                                } finally {
-                                    uploadBusy = false
-                                    uploadPhase = null
-                                    uploadProgress = null
-                                    uploadJob = null
+            CloudStorageChoiceDialog(
+                item = item,
+                accountLabel = cloudAccountEmail ?: "현재 로그인한 Google 계정",
+                resumeAvailable = resumeAvailable,
+                canKeepOnlyCloud = keepOnlyCloud != null,
+                onDismiss = { confirmUpload = false },
+                onConfirm = { cloudOnly ->
+                    confirmUpload = false
+                    if (backedUp) {
+                        if (cloudOnly) keepOnlyCloud?.invoke()
+                    } else if (!uploadBusy) {
+                        uploadBusy = true
+                        uploadCancelled = false
+                        uploadResult = null
+                        uploadProgress = null
+                        uploadJob = scope.launch {
+                            try {
+                                val result = cloudBackup.upload(item, accountUid,
+                                    onProgress = { uploadProgress = it }) { uploadPhase = it }
+                                ensureActive()
+                                uploadResult = result
+                                if (result == CloudBackupResult.VERIFIED) {
+                                    uploaded = true
+                                    if (cloudOnly) keepOnlyCloud?.invoke()
                                 }
+                            } catch (_: CancellationException) {
+                                uploadCancelled = true
+                            } catch (_: Exception) {
+                                uploadResult = CloudBackupResult.FAILED
+                            } finally {
+                                uploadBusy = false
+                                uploadPhase = null
+                                uploadProgress = null
+                                uploadJob = null
                             }
                         }
-                    }) { Text("보관 시작") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmUpload = false }) { Text("취소") }
+                    }
                 },
             )
         }
@@ -367,6 +367,9 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     }
                 }
                 if (!beside) actions(Modifier.fillMaxWidth())
+                if (backedUp && !uploadBusy && keepOnlyCloud != null && cloudDetailAccess == DetailCloudAccess.READY) {
+                    TextAction("클라우드에만 보관", onClick = keepOnlyCloud)
+                }
                 if (uploadBusy) {
                     TextAction("보관 중지", {
                         uploadCancelled = true
@@ -390,7 +393,8 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                 } else if (uploadResult != null && !backedUp) {
                     val message = when (uploadResult) {
                         CloudBackupResult.QUOTA_REACHED -> "클라우드 저장 용량이 부족합니다."
-                        CloudBackupResult.VERIFICATION_PENDING -> "전송을 마쳤습니다. 서버에서 원본을 검증하고 있습니다."
+                        CloudBackupResult.VERIFICATION_PENDING ->
+                            "서버가 원본을 검증하는 동안 기기 사본을 유지합니다. 보관을 다시 눌러 검증 상태를 확인해 주세요."
                         CloudBackupResult.UNSUPPORTED_MEDIA -> "이 크기 또는 형식의 파일은 현재 보관할 수 없습니다."
                         CloudBackupResult.ACCOUNT_CHANGED -> "계정이 변경되어 보관을 중단했습니다."
                         CloudBackupResult.NETWORK_ERROR -> "네트워크 연결을 확인해 주세요."

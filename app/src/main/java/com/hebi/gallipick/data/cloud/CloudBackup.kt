@@ -96,6 +96,24 @@ internal class CloudBackup(
     fun canPreviewPhoto(original: CloudOriginal): Boolean =
         cloudPhotoSupportsViewer(original, if (isPrivateVault) CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES else CLOUD_BACKUP_MAX_BYTES)
 
+    fun canStreamVideo(original: CloudOriginal, uid: String): Boolean {
+        val access = accessFor(uid) ?: return false
+        return if (original.transferProtocolVersion == CLOUD_RESUMABLE_PROTOCOL_VERSION) {
+            access.supportsResumableTransfers && isCloudVideoStreamable(original)
+        } else {
+            isCloudVideoStreamable(original, access.maximumOriginalBytes)
+        }
+    }
+
+    fun canKeepCloudOnly(item: MediaItem, uid: String): Boolean {
+        val access = accessFor(uid) ?: return false
+        val mimeType = item.mimeType.lowercase(Locale.ROOT)
+        if (isPrivateVault || !CLOUD_MEDIA_MIME_TYPE.matches(mimeType)) return false
+        val limit = if (mimeType.startsWith("image/")) CLOUD_BACKUP_MAX_BYTES
+            else access.maximumManualOriginalBytes(System.currentTimeMillis())
+        return item.sizeBytes in 1..limit
+    }
+
     fun canPlayPrivateVideo(original: CloudOriginal): Boolean =
         isPrivateVault && isCloudVideoStreamable(original, CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES)
 
@@ -170,6 +188,38 @@ internal class CloudBackup(
         }
     }
 
+    /** Proves the current device bytes still have a readable, account-owned cloud copy. */
+    suspend fun verifyCloudCopyForDeviceRemoval(
+        item: MediaItem,
+        expectedUid: String,
+        namespace: CloudBackupNamespace,
+        analysis: CloudSpaceAnalysis,
+    ): Boolean {
+        if (!canKeepCloudOnly(item, expectedUid)) return false
+        return forAccount(expectedUid, null, namespace) { check ->
+            val access = requireAccess(expectedUid)
+            val maximumBytes = maxOf(access.maximumOriginalBytes,
+                access.maximumResumableOriginalBytes.takeIf { access.supportsResumableTransfers } ?: 0L)
+            val originals = listOriginals(expectedUid)
+            val match = analysis.matchGalleryBatch(listOf(item), originals, expectedUid, maximumBytes) {
+                check()
+                true
+            }.singleOrNull()
+            val original = originals.firstOrNull { it.uploadId == match?.cloudUploadId }
+                ?: return@forAccount false
+            val video = original.mimeType.startsWith("video/")
+            val canOpen = if (video) canStreamVideo(original, expectedUid) else canPreviewPhoto(original)
+            if (!canOpen) return@forAccount false
+            forAccount(expectedUid, 40_000L, namespace) { checkDownload ->
+                val token = tokenFor(expectedUid)
+                checkDownload()
+                val target = transport.getDownload(expectedUid, token, original, namespace)
+                if (video) transport.verifyVideoRange(target, original, checkDownload)
+                true
+            }
+        }
+    }
+
     /**
      * Authorizes direct HTTP byte-range playback for a verified video without
      * creating a gallery file. The URL is a short-lived private bearer token.
@@ -179,8 +229,8 @@ internal class CloudBackup(
      */
     suspend fun openVideoStream(original: CloudOriginal, expectedUid: String): CloudVideoStreamCapability {
         if (transport.isPrivateVault) failBackup(CloudBackupResult.UNSUPPORTED_MEDIA)
-        if (!isCloudVideoStreamable(original)) failBackup(CloudBackupResult.UNSUPPORTED_MEDIA)
         val namespace = requireAccess(expectedUid).namespace
+        if (!canStreamVideo(original, expectedUid)) failBackup(CloudBackupResult.UNSUPPORTED_MEDIA)
         return forAccount(expectedUid, 40_000L, namespace) { check ->
             val token = tokenFor(expectedUid)
             check()

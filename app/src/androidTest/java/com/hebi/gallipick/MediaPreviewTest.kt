@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -32,6 +33,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.ui.CloudStorageChoiceDialog
 import com.hebi.gallipick.ui.GalliPickTheme
 import com.hebi.gallipick.ui.MediaDetail
 import com.hebi.gallipick.ui.MediaPreviewDialog
@@ -116,6 +118,35 @@ class MediaPreviewTest {
         compose.onNodeWithText("촬영 정보 없음").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("추가일").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("저장일").assertDoesNotExist()
+    }
+
+    @Test fun cloudStorageDefaultsToKeepingBothCopiesAndCanChooseCloudOnly() {
+        val item = media(imageFile(120, 80))
+        var cloudOnly: Boolean? = null
+        compose.setContent {
+            GalliPickTheme {
+                CloudStorageChoiceDialog(item, "Google 계정", false, true, {}, { cloudOnly = it })
+            }
+        }
+
+        compose.onNodeWithText("기기와 클라우드에 보관").assertIsSelected()
+        compose.onNodeWithText("보관 시작").performClick()
+        compose.runOnIdle { assertEquals(false, cloudOnly) }
+        compose.onNodeWithText("클라우드에만 보관").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("보관 시작").performClick()
+        compose.runOnIdle { assertEquals(true, cloudOnly) }
+    }
+
+    @Test fun protectedFileCanOnlyKeepBothCopies() {
+        val item = media(imageFile(120, 80))
+        compose.setContent {
+            GalliPickTheme {
+                CloudStorageChoiceDialog(item, "Google 계정", false, false, {}, {})
+            }
+        }
+
+        compose.onNodeWithText("기기와 클라우드에 보관").assertIsSelected()
+        compose.onNodeWithText("클라우드에만 보관").assertIsNotEnabled()
     }
 
     @Test fun fileDetailIncludesCloudLocationOnlyForAVerifiedBackup() {

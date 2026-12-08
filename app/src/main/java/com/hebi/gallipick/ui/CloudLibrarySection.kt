@@ -39,7 +39,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.hebi.gallipick.data.cloud.cloudPhotoSupportsViewer
-import com.hebi.gallipick.data.cloud.isCloudVideoStreamable
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupException
@@ -233,7 +232,7 @@ private fun CloudLibraryControls(
                                 ActionButton("미리보기", { action = LibraryAction(item, preview = true) },
                                     enabled = canOpenOriginals)
                             }
-                            if (isCloudVideoStreamable(item)) {
+                            if (backup.canStreamVideo(item, uid)) {
                                 ActionButton("앱에서 바로 재생", { playingVideo = item }, enabled = canOpenOriginals)
                             }
                             ActionButton("기기에 복원", { selected = item }, enabled = canOpenOriginals)

@@ -1,10 +1,12 @@
 package com.hebi.gallipick
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -13,10 +15,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.domain.MediaFilter
+import com.hebi.gallipick.ui.CleanupResultStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,6 +89,152 @@ class TrashReviewFlowTest {
         }
     }
 
+    @Test fun cloudCopyMustStillBeAvailableBeforeLaunchingAndroidApproval() = runBlocking {
+        val checks = AtomicInteger()
+        withReviewedFile(verifyCloudCopy = {
+            checks.incrementAndGet()
+            false
+        }) { vm, uri ->
+            val launchCount = AtomicInteger()
+            compose.runOnIdle {
+                vm.trashReview.proceed(isResumed = { true }) { _, _ -> launchCount.incrementAndGet() }
+            }
+            withTimeout(15_000) {
+                vm.ui.first { it.message == "클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다." }
+            }
+            assertEquals(1, checks.get())
+            assertEquals(0, launchCount.get())
+            assertFalse(vm.repository.reader.current(uri.toString())!!.isTrashed)
+        }
+    }
+
+    @Test fun verifiedCloudCopyAllowsASeparateAndroidApprovalRequestForThatFile() = runBlocking {
+        withReviewedFile(verifyCloudCopy = { true }) { vm, uri ->
+            val launched = CopyOnWriteArrayList<String>()
+            compose.runOnIdle {
+                assertTrue(vm.ui.value.selected.isEmpty())
+                vm.trashReview.proceed(isResumed = { true }) { items, restore ->
+                    assertFalse(restore)
+                    launched.addAll(items.map { it.uri })
+                }
+            }
+            compose.waitUntil(15_000) { launched.isNotEmpty() }
+            assertEquals(listOf(uri.toString()), launched.toList())
+            assertFalse(vm.repository.reader.current(uri.toString())!!.isTrashed)
+            compose.runOnIdle { vm.trashReview.onApprovalResult(approved = false) }
+        }
+    }
+
+    @Test fun verifiedCloudCopyMovesSyntheticFileAfterAndroidApproval() = runBlocking {
+        assertMediaStoreTrashApproval(approved = true)
+    }
+
+    @Test fun verifiedCloudCopyKeepsSyntheticFileWhenAndroidApprovalIsCancelled() = runBlocking {
+        assertMediaStoreTrashApproval(approved = false)
+    }
+
+    private suspend fun assertMediaStoreTrashApproval(approved: Boolean) {
+        withReviewedFile(verifyCloudCopy = { true }) { vm, uri ->
+            compose.onNodeWithText("휴지통 이동 요청").performClick()
+            respondToAndroidTrashDialog(approved)
+
+            val result = checkNotNull(withTimeout(15_000) { vm.trashReview.result.first { it != null } })
+            assertEquals(if (approved) CleanupResultStatus.SUCCESS else CleanupResultStatus.CANCELED, result.status)
+            assertEquals(1, result.requestedCount)
+            assertEquals(if (approved) 1 else 0, result.completedCount)
+            assertEquals(approved, checkNotNull(vm.repository.reader.current(uri.toString())).isTrashed)
+        }
+    }
+
+    private suspend fun respondToAndroidTrashDialog(approved: Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val serviceInfo = automation.serviceInfo
+        val previousFlags = serviceInfo.flags
+        serviceInfo.flags = previousFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+            AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = serviceInfo
+        val providerPackages = setOf("com.android.providers.media", "com.android.providers.media.module",
+            "com.google.android.providers.media.module")
+        val response = if (approved) "approve" else "cancel"
+        val observedPackages = mutableSetOf<String>()
+        fun windowRoots(): List<AccessibilityNodeInfo> =
+            (listOfNotNull(automation.rootInActiveWindow) + automation.windows.mapNotNull { it.root })
+                .distinctBy { it.windowId }
+        try {
+            val clicked = withTimeoutOrNull(15_000) {
+                var responded = false
+                while (!responded) {
+                    for (root in windowRoots()) {
+                        val owner = root.packageName?.toString() ?: continue
+                        observedPackages.add(owner)
+                        if (owner !in providerPackages) continue
+                        val positive = findAndroidTrashButton(root, "android:id/button1", listOf("Allow", "허용"))
+                        val negative = findAndroidTrashButton(root, "android:id/button2",
+                            listOf("Deny", "Don't allow", "거부", "허용 안 함"))
+                        if (positive != null && negative != null && positive != negative) {
+                            saveAndroidTrashDialogScreenshot(response)
+                            val button = if (approved) positive else negative
+                            responded = button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            if (responded) break
+                        }
+                    }
+                    if (!responded) delay(100)
+                }
+                responded
+            }
+            if (clicked != true) {
+                saveAndroidTrashDialogScreenshot("timeout-$response")
+                val providerTree = windowRoots().filter { it.packageName?.toString() in providerPackages }
+                    .flatMap { root ->
+                        val nodes = ArrayDeque(listOf(root))
+                        buildList {
+                            while (nodes.isNotEmpty() && size < 80) {
+                                val node = nodes.removeFirst()
+                                add("${node.viewIdResourceName} ${node.className} text=${node.text} " +
+                                    "visible=${node.isVisibleToUser} enabled=${node.isEnabled} clickable=${node.isClickable}")
+                                (0 until node.childCount).mapNotNull(node::getChild).forEach(nodes::addLast)
+                            }
+                        }
+                    }
+                val diagnostics = "Observed window owners: $observedPackages\n${providerTree.joinToString("\n")}"
+                val output = androidTrashTestOutput().apply { mkdirs() }
+                File(output, "cloud-device-copy-android-timeout-$response.txt").writeText(diagnostics)
+                fail("Could not click Android MediaProvider action for $response. $diagnostics")
+            }
+        } finally {
+            serviceInfo.flags = previousFlags
+            automation.serviceInfo = serviceInfo
+        }
+    }
+
+    private fun findAndroidTrashButton(root: AccessibilityNodeInfo, id: String, labels: List<String>): AccessibilityNodeInfo? {
+        val candidates = root.findAccessibilityNodeInfosByViewId(id) + labels.flatMap { label ->
+            root.findAccessibilityNodeInfosByText(label).filter { it.text?.toString() == label }
+        }
+        return candidates.firstNotNullOfOrNull { node ->
+            generateSequence(node) { it.parent }.take(4).firstOrNull { candidate ->
+                candidate.packageName == root.packageName && candidate.isVisibleToUser && candidate.isEnabled && candidate.isClickable
+            }
+        }
+    }
+
+    private fun androidTrashTestOutput(): File =
+        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
+            ?: File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "test-screenshots")
+
+    private fun saveAndroidTrashDialogScreenshot(response: String) {
+        val screenshot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        try {
+            val directory = androidTrashTestOutput().apply { mkdirs() }
+            File(directory, "cloud-device-copy-android-$response.png").outputStream().use {
+                screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        } finally {
+            screenshot.recycle()
+        }
+    }
+
     private fun saveReviewDiagnostics(pauses: Int) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
@@ -104,7 +255,10 @@ class TrashReviewFlowTest {
         }
     }
 
-    private suspend fun withReviewedFile(check: suspend (AppViewModel, Uri) -> Unit) {
+    private suspend fun withReviewedFile(
+        verifyCloudCopy: (suspend () -> Boolean)? = null,
+        check: suspend (AppViewModel, Uri) -> Unit,
+    ) {
         val app = compose.activity.application as GalliPickApplication
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "review-selection-${System.nanoTime()}.png")
@@ -127,8 +281,16 @@ class TrashReviewFlowTest {
             }
             withTimeout(15_000) { vm.ui.first { !it.loading && it.filtered.any { item -> item.uri == uri.toString() } } }
             compose.onAllNodesWithText("파일").onFirst().performClick()
-            compose.runOnIdle { vm.toggleSelection(uri.toString()) }
-            compose.onNodeWithText("휴지통으로").performClick()
+            if (verifyCloudCopy == null) {
+                compose.runOnIdle { vm.toggleSelection(uri.toString()) }
+                compose.onNodeWithText("휴지통으로").performClick()
+            } else {
+                compose.runOnIdle {
+                    val item = vm.ui.value.items.single { it.uri == uri.toString() }
+                    vm.trashReview.review(listOf(item), restore = false, isResumed = { true },
+                        cloudCopy = CloudDeviceCopyCheck(verifyCloudCopy) { true })
+                }
+            }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("휴지통 이동 요청").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
             check(vm, uri)

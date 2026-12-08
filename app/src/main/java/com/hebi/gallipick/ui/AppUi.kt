@@ -44,6 +44,7 @@ import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
+import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,6 +89,7 @@ internal fun GalliPickApp(
     mediaPermissionSettingsRequired: Boolean = false,
     rewardedAds: GalliAdsSession = GalliAdsSession(),
     cleanupApprovalPending: Boolean = false,
+    onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
 ) {
     val state by vm.ui.collectAsState()
     val activity = LocalActivity.current
@@ -454,6 +456,7 @@ internal fun GalliPickApp(
                                              resumeDetailVersion = resumeFileDetailVersion,
                                              onDetailResumed = { resumeFileDetailVersion = null },
                                              onCloudAccessFromDetail = ::requestFileCloudAccess,
+                                             onKeepOnlyCloud = onKeepOnlyCloud,
                                              onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired })
                                         Destination.CLEANUP -> CleanupScreen(
                                             state, onOpenDuplicates = ::openDuplicates,
