@@ -80,6 +80,9 @@ internal class CloudBackupTransport(
     private val productionProtocol: Boolean = false,
     private val vaultSessionToken: (() -> String)? = null,
     private val appCheckToken: (suspend () -> String?)? = null,
+    private val openConnection: (URL, Network?) -> HttpsURLConnection = { url, network ->
+        openCloudBackupConnection(url, network?.let { it::openConnection })
+    },
 ) {
     val isPrivateVault = vaultSessionToken != null
 
@@ -395,7 +398,7 @@ internal class CloudBackupTransport(
     ): T = withContext(Dispatchers.IO) {
         suspendCancellableCoroutine { continuation ->
             val connection = try {
-                openCloudBackupConnection(url, wifiNetwork?.let { it::openConnection })
+                openConnection(url, wifiNetwork)
             } catch (error: IOException) {
                 continuation.resumeWith(Result.failure(error.asCloudBackupNetworkError()))
                 return@suspendCancellableCoroutine

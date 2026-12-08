@@ -1,10 +1,12 @@
 package com.hebi.gallipick
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -13,6 +15,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.domain.MediaFilter
+import com.hebi.gallipick.ui.CleanupResultStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
@@ -117,6 +121,77 @@ class TrashReviewFlowTest {
             assertEquals(listOf(uri.toString()), launched.toList())
             assertFalse(vm.repository.reader.current(uri.toString())!!.isTrashed)
             compose.runOnIdle { vm.trashReview.onApprovalResult(approved = false) }
+        }
+    }
+
+    @Test fun verifiedCloudCopyMovesSyntheticFileAfterAndroidApproval() = runBlocking {
+        assertMediaStoreTrashApproval(approved = true)
+    }
+
+    @Test fun verifiedCloudCopyKeepsSyntheticFileWhenAndroidApprovalIsCancelled() = runBlocking {
+        assertMediaStoreTrashApproval(approved = false)
+    }
+
+    private suspend fun assertMediaStoreTrashApproval(approved: Boolean) {
+        withReviewedFile(verifyCloudCopy = { true }) { vm, uri ->
+            compose.onNodeWithText("휴지통 이동 요청").performClick()
+            respondToAndroidTrashDialog(approved)
+
+            val result = checkNotNull(withTimeout(15_000) { vm.trashReview.result.first { it != null } })
+            assertEquals(if (approved) CleanupResultStatus.SUCCESS else CleanupResultStatus.CANCELED, result.status)
+            assertEquals(1, result.requestedCount)
+            assertEquals(if (approved) 1 else 0, result.completedCount)
+            assertEquals(approved, checkNotNull(vm.repository.reader.current(uri.toString())).isTrashed)
+        }
+    }
+
+    private suspend fun respondToAndroidTrashDialog(approved: Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val serviceInfo = automation.serviceInfo
+        val previousFlags = serviceInfo.flags
+        serviceInfo.flags = previousFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        automation.serviceInfo = serviceInfo
+        try {
+            val providerPackages = setOf("com.android.providers.media", "com.android.providers.media.module",
+                "com.google.android.providers.media.module")
+            val confirm = "android:id/button1"
+            val cancel = "android:id/button2"
+            withTimeout(15_000) {
+                while (true) {
+                    val root = automation.rootInActiveWindow
+                    if (root != null && root.packageName?.toString() in providerPackages) {
+                        val positive = root.findAccessibilityNodeInfosByViewId(confirm).singleOrNull()
+                        val negative = root.findAccessibilityNodeInfosByViewId(cancel).singleOrNull()
+                        if (positive?.isEnabled == true && negative?.isEnabled == true) {
+                            saveAndroidTrashDialogScreenshot(if (approved) "approve" else "cancel")
+                            val button = if (approved) positive else negative
+                            assertTrue("Android MediaProvider button was not actionable",
+                                button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                            return@withTimeout
+                        }
+                    }
+                    delay(100)
+                }
+            }
+        } finally {
+            serviceInfo.flags = previousFlags
+            automation.serviceInfo = serviceInfo
+        }
+    }
+
+    private fun saveAndroidTrashDialogScreenshot(response: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screenshot = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
+            ?: File(instrumentation.targetContext.filesDir, "test-screenshots")
+        try {
+            directory.mkdirs()
+            File(directory, "cloud-device-copy-android-$response.png").outputStream().use {
+                screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        } finally {
+            screenshot.recycle()
         }
     }
 
