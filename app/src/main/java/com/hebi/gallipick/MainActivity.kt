@@ -42,6 +42,8 @@ import com.hebi.gallipick.ui.GalliHomeBanner
 import com.hebi.gallipick.ui.rememberGalliAdsSession
 import com.hebi.gallipick.ui.GalliPickApp
 import com.hebi.gallipick.ui.GalliPickTheme
+import com.hebi.gallipick.ui.LocalCloudManualUpload
+import com.hebi.gallipick.ui.rememberCloudManualUpload
 import com.hebi.gallipick.ui.TrashReviewDialog
 
 class MainActivity : ComponentActivity() {
@@ -111,82 +113,87 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-            GalliPickApp(
-                vm = vm,
-                onRequestPermission = { permissionLauncher.launch(requiredPermissions()) },
-                onOpenSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) },
-                mediaPermissionSettingsRequired = mediaPermissionSettingsRequired,
-                onTrash = { trashReview.review(it, restore = false, isResumed = isResumed) },
-                onKeepOnlyCloud = keepOnlyCloud,
-                onOpenMedia = { item ->
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(Uri.parse(item.uri), item.mimeType)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        })
-                    } catch (_: Exception) { vm.showMessage("이 파일을 열 수 있는 앱이 없거나 파일 접근 권한이 없습니다.") }
-                },
-                onRestore = { trashReview.review(it, restore = true, isResumed = isResumed) },
-                result = operationResult,
-                onDismissResult = trashReview::dismissResult,
-                cloudConnection = cloudAccount,
-                cloudContent = if (cloudAccount != null) {
-                    { route, goHome ->
-                        when (route) {
-                            CloudRoute.OVERVIEW ->
-                                CloudAccountCard { CloudAccountSettings(cloudAccount, this@MainActivity) }
-                            CloudRoute.ACCOUNT_MANAGEMENT -> Unit
-                            CloudRoute.BILLING_SIGN_IN ->
-                                CloudAccountCard { CloudAccountSettings(cloudAccount, this@MainActivity, forAdRemoval = true) }
-                            CloudRoute.LIBRARY ->
-                                CloudLibrarySection(cloudAccount, onRestored = { vm.refresh() }) { uri, mimeType ->
-                                    try {
-                                        startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(uri, mimeType)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        })
-                                    } catch (_: Exception) { vm.showMessage("복원한 파일을 열 수 있는 앱이 없습니다.") }
-                                }
-                            CloudRoute.BACKUP ->
-                                CloudBackupSection(cloudAccount, uiState, onKeepOnlyCloud = keepOnlyCloud) {
-                                    permissionLauncher.launch(requiredPermissions())
-                                }
-                            CloudRoute.SECRET -> SecretCloudSection(cloudAccount, uiState) {
-                                permissionLauncher.launch(requiredPermissions())
-                            }
-                            CloudRoute.AUTO_BACKUP ->
-                                CloudAutoBackupSection(cloudAccount, uiState) {
-                                    permissionLauncher.launch(requiredPermissions())
-                                }
-                            CloudRoute.SPACE ->
-                                cloudAccount.backup?.let { backup ->
-                                    CloudSpaceSection(cloudAccount, uiState, vm.repository) { uid ->
-                                        backup.listOriginals(uid).map {
-                                            CloudSpaceBackupProof(it.sizeBytes, it.sha256)
-                                        }.toSet()
+            val manualUpload = rememberCloudManualUpload()
+            val cloudUid = cloudAccount?.session?.account?.collectAsState()?.value?.uid
+            LaunchedEffect(cloudUid) { manualUpload.clearForOtherAccount(cloudUid) }
+            CompositionLocalProvider(LocalCloudManualUpload provides manualUpload) {
+                GalliPickApp(
+                    vm = vm,
+                    onRequestPermission = { permissionLauncher.launch(requiredPermissions()) },
+                    onOpenSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) },
+                    mediaPermissionSettingsRequired = mediaPermissionSettingsRequired,
+                    onTrash = { trashReview.review(it, restore = false, isResumed = isResumed) },
+                    onKeepOnlyCloud = keepOnlyCloud,
+                    onOpenMedia = { item ->
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(item.uri), item.mimeType)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                        } catch (_: Exception) { vm.showMessage("이 파일을 열 수 있는 앱이 없거나 파일 접근 권한이 없습니다.") }
+                    },
+                    onRestore = { trashReview.review(it, restore = true, isResumed = isResumed) },
+                    result = operationResult,
+                    onDismissResult = trashReview::dismissResult,
+                    cloudConnection = cloudAccount,
+                    cloudContent = if (cloudAccount != null) {
+                        { route, goHome ->
+                            when (route) {
+                                CloudRoute.OVERVIEW ->
+                                    CloudAccountCard { CloudAccountSettings(cloudAccount, this@MainActivity) }
+                                CloudRoute.ACCOUNT_MANAGEMENT -> Unit
+                                CloudRoute.BILLING_SIGN_IN ->
+                                    CloudAccountCard { CloudAccountSettings(cloudAccount, this@MainActivity, forAdRemoval = true) }
+                                CloudRoute.LIBRARY ->
+                                    CloudLibrarySection(cloudAccount, onRestored = { vm.refresh() }) { uri, mimeType ->
+                                        try {
+                                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(uri, mimeType)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            })
+                                        } catch (_: Exception) { vm.showMessage("복원한 파일을 열 수 있는 앱이 없습니다.") }
                                     }
+                                CloudRoute.BACKUP ->
+                                    CloudBackupSection(cloudAccount, uiState, onKeepOnlyCloud = keepOnlyCloud) {
+                                        permissionLauncher.launch(requiredPermissions())
+                                    }
+                                CloudRoute.SECRET -> SecretCloudSection(cloudAccount, uiState) {
+                                    permissionLauncher.launch(requiredPermissions())
                                 }
-                            CloudRoute.BILLING -> CloudBillingSection(
-                                cloudAccount, this@MainActivity, onGoHome = goHome,
-                                adRemovalSalesEnabled = adRemovalSalesEnabled,
-                            ) { uid, plan ->
-                                cloudAdPlan = CloudAdPlanObservation(uid, plan)
+                                CloudRoute.AUTO_BACKUP ->
+                                    CloudAutoBackupSection(cloudAccount, uiState) {
+                                        permissionLauncher.launch(requiredPermissions())
+                                    }
+                                CloudRoute.SPACE ->
+                                    cloudAccount.backup?.let { backup ->
+                                        CloudSpaceSection(cloudAccount, uiState, vm.repository) { uid ->
+                                            backup.listOriginals(uid).map {
+                                                CloudSpaceBackupProof(it.sizeBytes, it.sha256)
+                                            }.toSet()
+                                        }
+                                    }
+                                CloudRoute.BILLING -> CloudBillingSection(
+                                    cloudAccount, this@MainActivity, onGoHome = goHome,
+                                    adRemovalSalesEnabled = adRemovalSalesEnabled,
+                                ) { uid, plan ->
+                                    cloudAdPlan = CloudAdPlanObservation(uid, plan)
+                                }
                             }
                         }
-                    }
-                } else null,
-                homeBanner = { GalliHomeBanner(this@MainActivity, adsSession) },
-                refreshCloudAccessInAppUi = false,
-                adRemovalSalesEnabled = adRemovalSalesEnabled,
-                adRemoval = adsSession.removal,
-                adPreviewEnabled = isDebuggable && adsSession.previewOnly,
-                onConfirmExit = { finish() },
-                onBillingScreenVisible = { billingScreenVisible = it },
-                adsPrivacyOptionsRequired = adsSession.privacyOptionsRequired,
-                onAdsPrivacyOptions = adsSession.openPrivacyOptions,
-                rewardedAds = adsSession,
-                cleanupApprovalPending = pending != null,
-            )
+                    } else null,
+                    homeBanner = { GalliHomeBanner(this@MainActivity, adsSession) },
+                    refreshCloudAccessInAppUi = false,
+                    adRemovalSalesEnabled = adRemovalSalesEnabled,
+                    adRemoval = adsSession.removal,
+                    adPreviewEnabled = isDebuggable && adsSession.previewOnly,
+                    onConfirmExit = { finish() },
+                    onBillingScreenVisible = { billingScreenVisible = it },
+                    adsPrivacyOptionsRequired = adsSession.privacyOptionsRequired,
+                    onAdsPrivacyOptions = adsSession.openPrivacyOptions,
+                    rewardedAds = adsSession,
+                    cleanupApprovalPending = pending != null,
+                )
+            }
 
             pending?.let { request ->
                 TrashReviewDialog(

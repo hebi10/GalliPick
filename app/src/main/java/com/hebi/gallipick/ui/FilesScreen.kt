@@ -35,6 +35,11 @@ import com.hebi.gallipick.data.cloud.GallerySourceFilter
 import com.hebi.gallipick.data.cloud.combineGalleryCatalog
 import com.hebi.gallipick.data.cloud.cloudGalleryPhotos
 
+private val fileFilterSaver = Saver<MediaFilter, String>(
+    save = { AppSettings.encodeFilter(it).toString() },
+    restore = { AppSettings.decodeFilter(org.json.JSONObject(it)) },
+)
+
 internal data class FilesScreenActions(
     val setFilter: (MediaFilter) -> Unit,
     val selectAll: (List<MediaItem>) -> Unit,
@@ -49,6 +54,7 @@ internal data class FilesScreenActions(
     val resumeOcr: () -> Unit = {},
     val setFileListView: (Boolean) -> Unit = {},
     val addSelected: (List<MediaItem>) -> Unit = { items -> items.forEach { toggleSelection(it.uri) } },
+    val savePresetForFilter: (String, MediaFilter) -> Unit = { name, _ -> savePreset(name) },
 )
 
 @Composable
@@ -63,17 +69,19 @@ internal fun FilesScreen(
     onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
+    openedFromCloudLibrary: Boolean = false,
 ) {
     FilesScreenContent(state, wide, trash, open, requestAccess, FilesScreenActions(
         vm::setFilter, vm::selectVisibleFiles, vm::toggleSelection, vm::clearSelection,
-        vm::savePreset, vm::deletePreset, { item, protected -> vm.setProtected(item, protected) },
+        { vm.savePreset(it) }, vm::deletePreset, { item, protected -> vm.setProtected(item, protected) },
         vm::refresh, vm::startOcrIndex, vm::pauseOcrIndex, vm::resumeOcrIndex,
         setFileListView = vm::setFileListView,
         addSelected = vm::addFileSelection,
+        savePresetForFilter = vm::savePreset,
     ), cloudFiles = cloudFiles, openCloud = openCloud, openCloudPlans = openCloudPlans,
         resumeDetailVersion = resumeDetailVersion, onDetailResumed = onDetailResumed,
         onCloudAccessFromDetail = onCloudAccessFromDetail, onKeepOnlyCloud = onKeepOnlyCloud, showSearch = showSearch,
-        onOpenPermissionSettings = onOpenPermissionSettings)
+        onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary)
 }
 
 @Composable
@@ -93,17 +101,23 @@ internal fun FilesScreenContent(
     onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
+    openedFromCloudLibrary: Boolean = false,
 ) {
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     val gridView = !state.fileListView
     var searchMode by rememberSaveable { mutableStateOf(FileSearchMode.FILES) }
     var ocrQuery by rememberSaveable { mutableStateOf("") }
-    var ocrFilter by rememberSaveable(stateSaver = Saver<MediaFilter, String>(
-        save = { AppSettings.encodeFilter(it).toString() },
-        restore = { AppSettings.decodeFilter(org.json.JSONObject(it)) },
-    )) { mutableStateOf(MediaFilter()) }
-    val activeFilter = if (searchMode == FileSearchMode.OCR) ocrFilter else state.filter
+    var ocrFilter by rememberSaveable(stateSaver = fileFilterSaver) { mutableStateOf(MediaFilter()) }
+    var sourceFilter by rememberSaveable(openedFromCloudLibrary) {
+        mutableStateOf(if (openedFromCloudLibrary) GallerySourceFilter.CLOUD else GallerySourceFilter.ALL)
+    }
+    var libraryFilter by rememberSaveable(openedFromCloudLibrary, cloudFiles.accountUid, stateSaver = fileFilterSaver) {
+        mutableStateOf(MediaFilter())
+    }
+    val useLibraryFilter = openedFromCloudLibrary && sourceFilter == GallerySourceFilter.CLOUD
+    val filesFilter = if (useLibraryFilter) libraryFilter else state.filter
+    val activeFilter = if (searchMode == FileSearchMode.OCR) ocrFilter else filesFilter
     var startSelection by remember { mutableStateOf(false) }
     val clearSelection = {
         startSelection = false
@@ -112,7 +126,11 @@ internal fun FilesScreenContent(
     val updateFilter: (MediaFilter) -> Unit = { filter ->
         if (activeFilter != filter) {
             clearSelection()
-            if (searchMode == FileSearchMode.OCR) ocrFilter = filter else actions.setFilter(filter)
+            when {
+                searchMode == FileSearchMode.OCR -> ocrFilter = filter
+                useLibraryFilter -> libraryFilter = filter
+                else -> actions.setFilter(filter)
+            }
         }
     }
     var detailVersion by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
@@ -121,8 +139,7 @@ internal fun FilesScreenContent(
     var detailCloudId by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
         mutableStateOf<String?>(null)
     }
-    var sourceFilter by rememberSaveable { mutableStateOf(GallerySourceFilter.ALL) }
-    var visiblePages by rememberSaveable(state.filter, sourceFilter, cloudFiles.accountUid) {
+    var visiblePages by rememberSaveable(filesFilter, sourceFilter, cloudFiles.accountUid) {
         mutableIntStateOf(1)
     }
     var allowMeteredThumbnails by rememberSaveable { mutableStateOf(false) }
@@ -219,15 +236,15 @@ internal fun FilesScreenContent(
         if (onKeepOnlyCloud == null || detail == null || cloudOwner == null || cloudNamespace == null) null
         else {
             {
-                detailVersion = null
+                if (detailVersion == detail.detailVersion()) detailVersion = null
                 onKeepOnlyCloud(detail, cloudOwner, cloudNamespace)
             }
         }
-    val galleryFiltered = remember(galleryItems, state.filter, sourceFilter) {
-        GalleryFileQuery.apply(galleryItems, state.filter, sourceFilter)
+    val galleryFiltered = remember(galleryItems, filesFilter, sourceFilter) {
+        GalleryFileQuery.apply(galleryItems, filesFilter, sourceFilter)
     }
-    val orderedGallery = remember(galleryFiltered, state.filter) {
-        val sections = FileSections.unified(galleryFiltered, state.filter)
+    val orderedGallery = remember(galleryFiltered, filesFilter) {
+        val sections = FileSections.unified(galleryFiltered, filesFilter)
         if (sections.isEmpty()) galleryFiltered else sections.flatMap { it.items }
     }
     val visibleGallery = remember(orderedGallery, visiblePages) {
@@ -307,6 +324,14 @@ internal fun FilesScreenContent(
                                 { startSelection = true }
                             } else null,
                         )
+                        if (searchMode == FileSearchMode.FILES && sourceFilter == GallerySourceFilter.CLOUD &&
+                            cloudFiles.mayReadCatalog && cloudOwner != null && cloudNamespace != null
+                        ) {
+                            val upload = LocalCloudManualUpload.current?.stateFor(
+                                CloudManualUploadOwner(cloudOwner, cloudNamespace),
+                            )
+                            CloudManualUploadNotice(upload)
+                        }
                         if (state.access == MediaAccess.PARTIAL &&
                             (searchMode == FileSearchMode.OCR || sourceFilter != GallerySourceFilter.CLOUD)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -496,7 +521,7 @@ internal fun FilesScreenContent(
                                                         color = Muted, style = MaterialTheme.typography.bodySmall)
                                                 }
                                                 UnifiedFilesList(
-                                                    entries = visibleGallery, filter = state.filter, source = sourceFilter,
+                                                    entries = visibleGallery, filter = filesFilter, source = sourceFilter,
                                                     gridView = gridView, wide = wide, availableWidth = availableGridWidth,
                                                     gridState = gridState, selected = state.selected,
                                                     selectionMode = selectionMode,
@@ -673,7 +698,10 @@ internal fun FilesScreenContent(
                     changeSource(GallerySourceFilter.CLOUD)
                 }
             })
-        if (showSave) SavePresetDialog({ actions.savePreset(it); showSave = false }, { showSave = false })
+        if (showSave) SavePresetDialog({ name ->
+            if (useLibraryFilter) actions.savePresetForFilter(name, filesFilter) else actions.savePreset(name)
+            showSave = false
+        }, { showSave = false })
         detailCloud?.let { original ->
             CloudFileDetailDialog(
                 original = original, uid = cloudFiles.accountUid, backup = cloudFiles.backup,

@@ -314,7 +314,10 @@ internal class PlayCloudBilling(
             ensureCurrentAccount()
             val input = JSONObject().put("acceptsResumableTransfers", true)
             val response = if (purchaseToken == null) {
-                if (includeVerifiedCount) input.put("includeVerifiedCount", true)
+                if (includeVerifiedCount) {
+                    input.put("includeVerifiedCount", true)
+                    input.put("includeUsageBreakdown", true)
+                }
                 transport.call("getCloudPlan", idToken, input)
             } else {
                 transport.call("verifyCloudSubscription", idToken, input.put("purchaseToken", purchaseToken))
@@ -434,6 +437,8 @@ internal class PlayCloudBilling(
                 replacementSourceAllowed = replacementSourceAllowed,
                 replacementSourcePrice = sourcePrice,
                 verifiedMediaCount = verifiedMediaCount,
+                verifiedBytes = response.safeLong("verifiedBytes"),
+                reservedBytes = response.safeLong("reservedBytes"),
                 supportsResumableTransfers = response.opt("supportsResumableTransfers") == true,
                 resumableUploadAllowed = response.opt("resumableUploadAllowed") == true,
                 legacyRecoveryProducts = legacyRecoveryProducts,
@@ -636,10 +641,12 @@ internal class PlayCloudBilling(
         const val CLOUD_PLAN_TIMEOUT_MS = 45_000L
         val CURRENCY_CODE = Regex("[A-Z]{3}")
 
-        fun JSONObject.positiveSafeLong(key: String): Long? {
+        fun JSONObject.positiveSafeLong(key: String): Long? = safeLong(key)?.takeIf { it > 0L }
+
+        fun JSONObject.safeLong(key: String): Long? {
             val number = opt(key) as? Number ?: return null
             val value = number.toLong()
-            return value.takeIf { it in 1..9_007_199_254_740_991L && it.toDouble() == number.toDouble() }
+            return value.takeIf { it in 0..9_007_199_254_740_991L && it.toDouble() == number.toDouble() }
         }
 
         suspend fun <T> awaitPlay(start: ((T) -> Unit) -> Unit): T = withTimeoutOrNull(PLAY_API_TIMEOUT_MS) {

@@ -263,9 +263,9 @@ class AppViewModel(
         }
     }
 
-    fun savePreset(name: String) {
+    fun savePreset(name: String, filter: MediaFilter = _ui.value.filter) {
         if (name.isBlank()) return
-        val presets = _ui.value.presets + settings.newPreset(name.take(50), _ui.value.filter)
+        val presets = _ui.value.presets + settings.newPreset(name.take(50), filter)
         settings.savePresets(presets)
         _ui.update { it.copy(presets = presets) }
     }

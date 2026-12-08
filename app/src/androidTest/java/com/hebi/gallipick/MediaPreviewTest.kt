@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.ExifInterface
 import android.net.Uri
+import android.view.KeyEvent
 import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -121,20 +122,62 @@ class MediaPreviewTest {
     }
 
     @Test fun cloudStorageDefaultsToKeepingBothCopiesAndCanChooseCloudOnly() {
-        val item = media(imageFile(120, 80))
-        var cloudOnly: Boolean? = null
+        val photo = media(imageFile(120, 80))
+        val videoFile = File(compose.activity.cacheDir, "cloud-choice-preview.mp4").also { files += it }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.context.assets.open("preview-baseline.mp4").use { input ->
+            videoFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val video = media(videoFile, MediaKind.VIDEO)
+        var shownItem by mutableStateOf<MediaItem?>(photo)
+        val choices = mutableListOf<Boolean>()
         compose.setContent {
             GalliPickTheme {
-                CloudStorageChoiceDialog(item, "Google 계정", false, true, {}, { cloudOnly = it })
+                shownItem?.let { item ->
+                    CloudStorageChoiceDialog(
+                        item, "Google 계정", false, true,
+                        onDismiss = { shownItem = null },
+                        onConfirm = { cloudOnly ->
+                            choices += cloudOnly
+                            shownItem = null
+                        },
+                    )
+                }
             }
         }
 
         compose.onNodeWithText("기기와 클라우드에 보관").assertIsSelected()
         compose.onNodeWithText("보관 시작").performClick()
-        compose.runOnIdle { assertEquals(false, cloudOnly) }
+        compose.onNodeWithText("클라우드에만 보관할까요?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(false), choices) }
+
+        compose.runOnIdle { shownItem = photo }
         compose.onNodeWithText("클라우드에만 보관").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText("보관 시작").performClick()
-        compose.runOnIdle { assertEquals(true, cloudOnly) }
+        compose.runOnIdle { assertEquals(listOf(false), choices) }
+        compose.onNodeWithText("클라우드에만 보관할까요?").assertIsDisplayed()
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("클라우드에만 보관할까요?").assertDoesNotExist()
+        compose.onNodeWithText("클라우드에만 보관").assertIsSelected()
+        compose.runOnIdle { assertEquals(listOf(false), choices) }
+        compose.onNodeWithText("보관 시작").performClick()
+        compose.onNodeWithText("확인하고 보관").performClick()
+        compose.onNodeWithText("클라우드에만 보관할까요?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(false, true), choices) }
+
+        compose.runOnIdle { shownItem = video }
+        compose.onNodeWithText(video.displayName).assertIsDisplayed()
+        compose.onNodeWithText("클라우드에만 보관").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("보관 시작").performClick()
+        compose.onNodeWithText("클라우드에만 보관할까요?").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(false, true), choices) }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("클라우드에만 보관할까요?").assertDoesNotExist()
+        compose.onNodeWithText("클라우드에만 보관").assertIsSelected()
+        compose.runOnIdle { assertEquals(listOf(false, true), choices) }
+        compose.onNodeWithText("보관 시작").performClick()
+        compose.onNodeWithText("확인하고 보관").performClick()
+        compose.runOnIdle { assertEquals(listOf(false, true, true), choices) }
     }
 
     @Test fun protectedFileCanOnlyKeepBothCopies() {
@@ -147,6 +190,7 @@ class MediaPreviewTest {
 
         compose.onNodeWithText("기기와 클라우드에 보관").assertIsSelected()
         compose.onNodeWithText("클라우드에만 보관").assertIsNotEnabled()
+        compose.onNodeWithText("확인하고 보관").assertDoesNotExist()
     }
 
     @Test fun fileDetailIncludesCloudLocationOnlyForAVerifiedBackup() {

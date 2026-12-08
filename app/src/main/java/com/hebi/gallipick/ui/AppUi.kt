@@ -98,6 +98,8 @@ internal fun GalliPickApp(
     val destinations = remember(cloudEnabled) { visibleDestinations(cloudEnabled) }
     var selectedDestination by rememberSaveable { mutableStateOf(Destination.HOME) }
     var filesSearchVisible by rememberSaveable { mutableStateOf(false) }
+    var openedFromCloudLibrary by rememberSaveable { mutableStateOf(false) }
+    var cloudLibraryVisit by rememberSaveable { mutableIntStateOf(0) }
     var resumeFileDetailVersion by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
     var billingOrigin by rememberSaveable { mutableStateOf<Destination?>(null) }
     val destination = if (selectedDestination in destinations) selectedDestination else Destination.HOME
@@ -119,6 +121,7 @@ internal fun GalliPickApp(
     val cloudFiles = rememberCloudFilesState(
         cloudConnection,
         active = destination == Destination.FILES,
+        libraryVisit = cloudLibraryVisit,
         repository = vm.repository,
         deviceItems = if (state.loading || state.catalogError != null || state.access == MediaAccess.NONE)
             emptyList() else state.items,
@@ -147,6 +150,7 @@ internal fun GalliPickApp(
         }
         subscreen = AppSubscreen.Main
         billingOrigin = null
+        openedFromCloudLibrary = false
         selectedDestination = destinationValue
     }
     fun openBilling(origin: Destination) {
@@ -453,6 +457,7 @@ internal fun GalliPickApp(
                                                  if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
                                              },
                                              showSearch = filesSearchVisible,
+                                             openedFromCloudLibrary = openedFromCloudLibrary,
                                              resumeDetailVersion = resumeFileDetailVersion,
                                              onDetailResumed = { resumeFileDetailVersion = null },
                                              onCloudAccessFromDetail = ::requestFileCloudAccess,
@@ -483,6 +488,11 @@ internal fun GalliPickApp(
                                                 },
                                                 onOverviewVisible = { cloudOverviewVisible = it },
                                                 showSecretCloud = state.secretCloudVisible,
+                                                onOpenLibrary = {
+                                                    navigate(Destination.FILES)
+                                                    openedFromCloudLibrary = true
+                                                    cloudLibraryVisit++
+                                                },
                                             ) { route ->
                                                 cloudContent(route) { navigate(Destination.HOME) }
                                             }
