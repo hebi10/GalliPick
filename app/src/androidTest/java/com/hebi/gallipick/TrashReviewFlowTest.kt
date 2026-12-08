@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -150,29 +151,56 @@ class TrashReviewFlowTest {
         val automation = instrumentation.uiAutomation
         val serviceInfo = automation.serviceInfo
         val previousFlags = serviceInfo.flags
-        serviceInfo.flags = previousFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        serviceInfo.flags = previousFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+            AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         automation.serviceInfo = serviceInfo
+        val providerPackages = setOf("com.android.providers.media", "com.android.providers.media.module",
+            "com.google.android.providers.media.module")
+        val response = if (approved) "approve" else "cancel"
+        val observedPackages = mutableSetOf<String>()
+        fun windowRoots(): List<AccessibilityNodeInfo> =
+            (listOfNotNull(automation.rootInActiveWindow) + automation.windows.mapNotNull { it.root })
+                .distinctBy { it.windowId }
         try {
-            val providerPackages = setOf("com.android.providers.media", "com.android.providers.media.module",
-                "com.google.android.providers.media.module")
-            val confirm = "android:id/button1"
-            val cancel = "android:id/button2"
-            withTimeout(15_000) {
-                while (true) {
-                    val root = automation.rootInActiveWindow
-                    if (root != null && root.packageName?.toString() in providerPackages) {
-                        val positive = root.findAccessibilityNodeInfosByViewId(confirm).singleOrNull()
-                        val negative = root.findAccessibilityNodeInfosByViewId(cancel).singleOrNull()
-                        if (positive?.isEnabled == true && negative?.isEnabled == true) {
-                            saveAndroidTrashDialogScreenshot(if (approved) "approve" else "cancel")
+            val clicked = withTimeoutOrNull(15_000) {
+                var responded = false
+                while (!responded) {
+                    for (root in windowRoots()) {
+                        val owner = root.packageName?.toString() ?: continue
+                        observedPackages.add(owner)
+                        if (owner !in providerPackages) continue
+                        val positive = findAndroidTrashButton(root, "android:id/button1", listOf("Allow", "허용"))
+                        val negative = findAndroidTrashButton(root, "android:id/button2",
+                            listOf("Deny", "Don't allow", "거부", "허용 안 함"))
+                        if (positive != null && negative != null && positive != negative) {
+                            saveAndroidTrashDialogScreenshot(response)
                             val button = if (approved) positive else negative
-                            assertTrue("Android MediaProvider button was not actionable",
-                                button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                            return@withTimeout
+                            responded = button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            if (responded) break
                         }
                     }
-                    delay(100)
+                    if (!responded) delay(100)
                 }
+                responded
+            }
+            if (clicked != true) {
+                saveAndroidTrashDialogScreenshot("timeout-$response")
+                val providerTree = windowRoots().filter { it.packageName?.toString() in providerPackages }
+                    .flatMap { root ->
+                        val nodes = ArrayDeque(listOf(root))
+                        buildList {
+                            while (nodes.isNotEmpty() && size < 80) {
+                                val node = nodes.removeFirst()
+                                add("${node.viewIdResourceName} ${node.className} text=${node.text} " +
+                                    "visible=${node.isVisibleToUser} enabled=${node.isEnabled} clickable=${node.isClickable}")
+                                (0 until node.childCount).mapNotNull(node::getChild).forEach(nodes::addLast)
+                            }
+                        }
+                    }
+                val diagnostics = "Observed window owners: $observedPackages\n${providerTree.joinToString("\n")}"
+                val output = androidTrashTestOutput().apply { mkdirs() }
+                File(output, "cloud-device-copy-android-timeout-$response.txt").writeText(diagnostics)
+                fail("Could not click Android MediaProvider action for $response. $diagnostics")
             }
         } finally {
             serviceInfo.flags = previousFlags
@@ -180,13 +208,25 @@ class TrashReviewFlowTest {
         }
     }
 
+    private fun findAndroidTrashButton(root: AccessibilityNodeInfo, id: String, labels: List<String>): AccessibilityNodeInfo? {
+        val candidates = root.findAccessibilityNodeInfosByViewId(id) + labels.flatMap { label ->
+            root.findAccessibilityNodeInfosByText(label).filter { it.text?.toString() == label }
+        }
+        return candidates.firstNotNullOfOrNull { node ->
+            generateSequence(node) { it.parent }.take(4).firstOrNull { candidate ->
+                candidate.packageName == root.packageName && candidate.isVisibleToUser && candidate.isEnabled && candidate.isClickable
+            }
+        }
+    }
+
+    private fun androidTrashTestOutput(): File =
+        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
+            ?: File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "test-screenshots")
+
     private fun saveAndroidTrashDialogScreenshot(response: String) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val screenshot = instrumentation.uiAutomation.takeScreenshot() ?: return
-        val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
-            ?: File(instrumentation.targetContext.filesDir, "test-screenshots")
+        val screenshot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
         try {
-            directory.mkdirs()
+            val directory = androidTrashTestOutput().apply { mkdirs() }
             File(directory, "cloud-device-copy-android-$response.png").outputStream().use {
                 screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
