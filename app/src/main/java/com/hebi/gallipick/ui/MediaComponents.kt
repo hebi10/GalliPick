@@ -242,6 +242,22 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
         !folderProtected && !item.isProtected && !item.isFavorite &&
             accountUid != null && cloudBackup?.canKeepCloudOnly(item, accountUid) == true
     }
+    val canReviewDeviceCopy = backedUp && uploadPhase == null && keepOnlyCloud != null &&
+        cloudDetailAccess == DetailCloudAccess.READY
+    var reviewDeviceCopy by remember(item.uri, item.fingerprint, item.volumeVersion, owner, canReviewDeviceCopy) {
+        mutableStateOf(false)
+    }
+    if (reviewDeviceCopy && canReviewDeviceCopy && keepOnlyCloud != null) {
+        CloudOnlyConfirmationDialog(
+            item = item,
+            alreadyVerified = true,
+            onDismiss = { reviewDeviceCopy = false },
+            onConfirm = {
+                reviewDeviceCopy = false
+                keepOnlyCloud()
+            },
+        )
+    }
     val resumeAvailable = accountUid?.let { uid ->
         cloudBackup?.accessFor(uid)?.let { access ->
             item.sizeBytes > access.maximumOriginalBytes && access.allowsResumableUpload(System.currentTimeMillis())
@@ -336,8 +352,8 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     }
                 }
                 if (!beside) actions(Modifier.fillMaxWidth())
-                if (backedUp && uploadPhase == null && keepOnlyCloud != null && cloudDetailAccess == DetailCloudAccess.READY) {
-                    TextAction("클라우드에만 보관", onClick = keepOnlyCloud)
+                if (canReviewDeviceCopy) {
+                    TextAction("클라우드에만 보관", onClick = { reviewDeviceCopy = true })
                 }
                 if (uploadPhase != null) {
                     TextAction("보관 중지", { owner?.let(upload::pause) })

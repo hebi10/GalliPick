@@ -96,7 +96,20 @@ internal fun CloudStorageChoiceDialog(
     onConfirm: (Boolean) -> Unit,
     lastKnownRemainingBytes: Long? = null,
 ) {
-    var cloudOnly by remember(canKeepOnlyCloud) { mutableStateOf(false) }
+    val itemKey = Triple(item.uri, item.fingerprint, item.volumeVersion)
+    var cloudOnly by remember(itemKey, accountLabel, canKeepOnlyCloud) { mutableStateOf(false) }
+    var confirmDeviceCopy by remember(itemKey, accountLabel, canKeepOnlyCloud) { mutableStateOf(false) }
+    if (confirmDeviceCopy && canKeepOnlyCloud) {
+        CloudOnlyConfirmationDialog(
+            item = item,
+            onDismiss = { confirmDeviceCopy = false },
+            onConfirm = {
+                confirmDeviceCopy = false
+                onConfirm(true)
+            },
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("클라우드에 보관") },
@@ -113,7 +126,7 @@ internal fun CloudStorageChoiceDialog(
                     CloudStorageOption("클라우드에만 보관", cloudOnly, canKeepOnlyCloud) { cloudOnly = true }
                 }
                 if (cloudOnly) {
-                    Text("보관을 확인한 뒤 Android 승인을 받으면 기기 사본을 휴지통으로 옮깁니다. 클라우드 파일을 열려면 인터넷과 클라우드 이용 권한이 필요합니다.")
+                    Text("클라우드 파일을 열려면 인터넷과 클라우드 이용 권한이 필요합니다.")
                 } else if (!canKeepOnlyCloud) {
                     Text("보호 설정이나 클라우드 미리보기 지원 범위에 따라 기기 사본을 함께 보관합니다.")
                 }
@@ -121,7 +134,40 @@ internal fun CloudStorageChoiceDialog(
                     else "모바일 데이터가 사용될 수 있으며 파일 크기와 저장 용량 제한이 적용됩니다.")
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(cloudOnly) }) { Text("보관 시작") } },
+        confirmButton = {
+            TextButton(onClick = {
+                if (cloudOnly) confirmDeviceCopy = true else onConfirm(false)
+            }) { Text("보관 시작") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+internal fun CloudOnlyConfirmationDialog(
+    item: MediaItem,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    alreadyVerified: Boolean = false,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("클라우드에만 보관할까요?") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(item.displayName, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (alreadyVerified) "클라우드 원본을 다시 확인한 뒤 이 기기의 사본을 휴지통으로 옮깁니다. Android의 이동 승인이 필요합니다."
+                    else "클라우드 보관을 확인한 뒤 이 기기의 사본을 휴지통으로 옮깁니다. Android의 이동 승인이 필요합니다."
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(if (alreadyVerified) "이동 검토" else "확인하고 보관") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
 }
