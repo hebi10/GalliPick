@@ -78,6 +78,7 @@ internal fun rememberCloudFilesState(
     active: Boolean,
     repository: MediaRepository? = null,
     deviceItems: List<MediaItem> = emptyList(),
+    libraryVisit: Int = 0,
     loadOriginals: suspend (CloudBackup, String) -> List<CloudOriginal> = CloudBackup::listOriginals,
 ): CloudFilesUiState {
     if (connection == null) return CloudFilesUiState()
@@ -156,13 +157,12 @@ internal fun rememberCloudFilesState(
     var snapshot by remember(uid, backup, namespace) { mutableStateOf<CloudGallerySnapshot?>(null) }
     var loading by remember(uid, backup, namespace) { mutableStateOf(false) }
     var catalogIssue by remember(uid, backup, namespace) { mutableStateOf<CloudCatalogIssue?>(null) }
-    var lastAttempt by remember(uid, backup, namespace) { mutableStateOf<Pair<Long, Int>?>(null) }
+    var lastAttempt by remember(uid, backup, namespace) { mutableStateOf<Triple<Long, Int, Int>?>(null) }
+    val catalogRequest = Triple(revision, retryKey, libraryVisit)
 
-    LaunchedEffect(uid, backup, namespace, active, revision, retryKey, network.online) {
+    LaunchedEffect(uid, backup, namespace, active, catalogRequest, network.online) {
         if (!active && catalogIssue != null) lastAttempt = null
-        if (!active || uid == null || !network.online ||
-            lastAttempt == (revision to retryKey)
-        ) return@LaunchedEffect
+        if (!active || uid == null || !network.online || lastAttempt == catalogRequest) return@LaunchedEffect
         loading = true
         try {
             val originals = loadOriginals(backup, uid)
@@ -170,7 +170,7 @@ internal fun rememberCloudFilesState(
             if (connection.session.account.value?.uid == uid) {
                 snapshot = CloudGallerySnapshot(uid, originals)
                 catalogIssue = null
-                lastAttempt = revision to retryKey
+                lastAttempt = catalogRequest
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -183,7 +183,7 @@ internal fun rememberCloudFilesState(
                     CloudPhotoThumbnailStore.activate(null)
                 }
                 catalogIssue = issue
-                lastAttempt = revision to retryKey
+                lastAttempt = catalogRequest
             }
         } finally {
             loading = false
@@ -257,7 +257,7 @@ internal fun rememberCloudFilesState(
         accountUid = uid,
         backup = backup,
         snapshot = snapshot?.takeIf { it.accountUid == uid && catalogIssue?.blocksCachedCatalog != true },
-        loading = uid != null && network.online && (loading || (active && lastAttempt != (revision to retryKey))),
+        loading = uid != null && network.online && (loading || (active && lastAttempt != catalogRequest)),
         catalogIssue = visibleCatalogIssue,
         online = network.online,
         unmetered = network.unmetered,

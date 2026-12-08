@@ -111,6 +111,72 @@ class CloudFilesUnifiedTest {
         compose.runOnIdle { assertFalse(opened.value) }
     }
 
+    @Test fun cloudLibraryShowsBothMediaKindsAndKeepsTheSavedDeviceFilter() {
+        val videoHash = "f".repeat(64)
+        val video = saved.copy(
+            uploadId = videoHash + "-1024", displayName = "cloud-video.mp4",
+            mimeType = "video/mp4", sha256 = videoHash,
+        )
+        val deviceFilter = MediaFilter(query = "local", kind = MediaKind.PHOTO)
+        val state = AppUiState(
+            access = MediaAccess.FULL, items = listOf(local), filtered = listOf(local), filter = deviceFilter,
+        )
+        val publishedFilters = mutableListOf<MediaFilter>()
+        val cloud = cloudState().copy(snapshot = CloudGallerySnapshot("owner", listOf(saved, video)))
+        compose.setContent {
+            GalliPickTheme {
+                Surface(Modifier.requiredSize(420.dp, 850.dp)) {
+                    FilesScreenContent(state, false, {}, {}, {},
+                        actions().copy(setFilter = { publishedFilters.add(it) }), cloudFiles = cloud,
+                        openedFromCloudLibrary = true,
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
+        compose.onNodeWithText("cloud-video.mp4").assertExists()
+        compose.onNodeWithText("local-photo.jpg").assertDoesNotExist()
+        compose.onNodeWithTag("files-kind-filter").performClick()
+        compose.onNodeWithTag("files-kind-video").performClick()
+        compose.onNodeWithText("cloud-video.mp4").assertExists()
+        compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(publishedFilters.isEmpty()) }
+
+        chooseSource("device")
+        compose.onNodeWithText("local-photo.jpg").assertExists()
+        compose.onNodeWithText("cloud-video.mp4").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(publishedFilters.isEmpty()) }
+    }
+
+    @Test fun visitingCloudLibraryRefreshesAPreviouslyEmptyCatalogOnce() {
+        val connection = fakeCatalogConnection(MutableStateFlow(CloudAccountIdentity("owner", null, null)))
+        val active = mutableStateOf(true)
+        val request = mutableStateOf(0)
+        val remoteOriginals = AtomicReference(emptyList<CloudOriginal>())
+        val latest = AtomicReference(CloudFilesUiState())
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        compose.setContent {
+            val state = rememberCloudFilesState(
+                connection, active = active.value, libraryVisit = request.value,
+                loadOriginals = { _, _ -> reads.incrementAndGet(); remoteOriginals.get() },
+            )
+            SideEffect { latest.set(state) }
+        }
+        compose.waitUntil { latest.get().snapshot?.originals?.isEmpty() == true }
+        assertEquals(1, reads.get())
+
+        compose.runOnIdle {
+            remoteOriginals.set(listOf(saved))
+            request.value++
+        }
+        compose.waitUntil { latest.get().snapshot?.originals == listOf(saved) }
+        compose.runOnIdle { assertEquals(2, reads.get()) }
+        compose.runOnIdle { active.value = false }
+        compose.runOnIdle { active.value = true }
+        compose.runOnIdle { assertEquals(2, reads.get()) }
+    }
+
     @Test fun deviceFilterDoesNotRenderCloudOriginals() {
         val state = AppUiState(access = MediaAccess.FULL, items = listOf(local), filtered = listOf(local))
         compose.setContent {

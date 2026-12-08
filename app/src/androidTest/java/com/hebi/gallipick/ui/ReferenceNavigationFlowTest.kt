@@ -14,11 +14,19 @@ import com.hebi.gallipick.data.cloud.CloudAccountBackend
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountIdentity
 import com.hebi.gallipick.data.cloud.CloudAccountSession
+import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupAccessState
+import com.hebi.gallipick.data.cloud.CloudBackupTransport
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.security.cert.Certificate
+import javax.net.ssl.HttpsURLConnection
 import com.hebi.gallipick.data.cloud.CloudBilling
 import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingSession
+import com.hebi.gallipick.domain.MediaFilter
+import com.hebi.gallipick.domain.MediaKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -134,6 +142,80 @@ class ReferenceNavigationFlowTest {
         val billingTop = compose.onNodeWithTag("cloud-route-BILLING").getUnclippedBoundsInRoot().top
         assertTrue("Account should be above storage", accountTop < storageTop)
         assertTrue("Account should be above billing", accountTop < billingTop)
+    }
+
+    @Test fun myCloudLibraryOpensFilesAtTheCloudLocation() {
+        val vm = AppViewModel(compose.activity.application)
+        val identity = CloudAccountIdentity("library-test", null, null)
+        val backend = object : CloudAccountBackend {
+            override val account = MutableStateFlow<CloudAccountIdentity?>(identity)
+            override suspend fun signIn(googleIdToken: String) = error("Fixture cannot sign in")
+            override fun signOut() = Unit
+            override suspend fun clearGoogleState() = Unit
+        }
+        val photoHash = "a".repeat(64)
+        val videoHash = "b".repeat(64)
+        val catalog = """
+            {"result":{"items":[
+                {"uploadId":"$photoHash-64","displayName":"library-photo.jpg","mimeType":"image/jpeg",
+                 "sizeBytes":64,"sha256":"$photoHash","verifiedAtMs":1730000000000},
+                {"uploadId":"$videoHash-128","displayName":"library-video.mp4","mimeType":"video/mp4",
+                 "sizeBytes":128,"sha256":"$videoHash","verifiedAtMs":1730000000000}
+            ]}}
+        """.trimIndent()
+        val transport = CloudBackupTransport("https://fixture.invalid", emptySet(), openConnection = { url, _ ->
+            object : HttpsURLConnection(url) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getCipherSuite() = "fixture"
+                override fun getLocalCertificates(): Array<Certificate>? = null
+                override fun getServerCertificates(): Array<Certificate>? = null
+                override fun getResponseCode() = HttpURLConnection.HTTP_OK
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getInputStream() = catalog.byteInputStream()
+            }
+        })
+        val connection = CloudAccountConnection(
+            session = CloudAccountSession(backend),
+            backupTransport = CloudBackup(compose.activity, backend.account, { identity.uid }, { "fixture" }, transport),
+            getGoogleIdToken = { error("Fixture cannot request Google credentials") },
+        )
+        compose.setContent {
+            GalliPickTheme {
+                GalliPickApp(
+                    vm, {}, {}, {}, {},
+                    cloudContent = { route, _ -> Text("cloud-screen-" + route.name) },
+                    cloudConnection = connection,
+                )
+            }
+        }
+
+        val location = compose.onNodeWithTag("files-source-filter")
+        val previousFilter = vm.ui.value.filter
+        val ordinaryFilter = MediaFilter(kind = MediaKind.PHOTO, query = "ordinary-file")
+        try {
+            compose.runOnIdle { vm.setFilter(ordinaryFilter) }
+            tab("클라우드").performClick()
+            compose.onNodeWithTag("cloud-route-LIBRARY").performScrollTo().performClick()
+            tab("파일").assertIsSelected()
+            location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "클라우드"))
+            compose.onNodeWithText("cloud-screen-LIBRARY").assertDoesNotExist()
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodesWithText("library-video.mp4").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("library-photo.jpg").assertExists()
+            compose.onNodeWithText("library-video.mp4").assertExists()
+            compose.runOnIdle { assertEquals(ordinaryFilter, vm.ui.value.filter) }
+
+            tab("홈").performClick()
+            tab("파일").performClick()
+            location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "전체"))
+            compose.onNodeWithText("library-video.mp4").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(ordinaryFilter, vm.ui.value.filter) }
+        } finally {
+            compose.runOnIdle { vm.setFilter(previousFilter) }
+        }
     }
 
     @Test fun fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect() {

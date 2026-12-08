@@ -89,6 +89,23 @@ internal fun RefreshProductionCloudBackupAccess(connection: CloudAccountConnecti
     }
 }
 
+@Composable
+internal fun CloudManualUploadNotice(upload: CloudManualUploadState?) {
+    val notice = when (upload?.phase) {
+        CloudBackupPhase.READING_ORIGINAL -> "클라우드에 올릴 원본을 확인하는 중입니다."
+        CloudBackupPhase.UPLOADING -> "클라우드에 원본을 올리는 중입니다."
+        CloudBackupPhase.VERIFYING -> "서버에서 원본을 확인하는 중입니다."
+        null -> when {
+            upload?.paused == true -> "업로드가 일시중지되었습니다. 원본 백업에서 이어서 올릴 수 있습니다."
+            upload?.result == CloudBackupResult.VERIFICATION_PENDING -> null
+            upload?.result != null && upload.result != CloudBackupResult.VERIFIED ->
+                "업로드가 완료되지 않았습니다. 원본 백업에서 다시 시도할 수 있습니다."
+            else -> null
+        }
+    }
+    notice?.let { CloudStatusMessage(it) }
+}
+
 internal val LocalCheckoutAccountChange = staticCompositionLocalOf<(suspend (Activity) -> Unit)?> { null }
 
 @Composable
@@ -99,6 +116,7 @@ internal fun CloudScreen(
     showSecretCloud: Boolean = false,
     onOverviewVisible: (Boolean) -> Unit = {},
     showCloudPlans: Boolean = false,
+    onOpenLibrary: (() -> Unit)? = null,
     content: @Composable (CloudRoute) -> Unit,
 ) {
     val account by connection.session.account.collectAsStateWithLifecycle()
@@ -198,19 +216,7 @@ internal fun CloudScreen(
                 }
             }
             if ((route == CloudRoute.OVERVIEW || route == CloudRoute.LIBRARY) && access == CloudAccessState.SIGNED_IN) {
-                val uploadNotice = when (manualUpload?.phase) {
-                    CloudBackupPhase.READING_ORIGINAL -> "클라우드에 올릴 원본을 확인하는 중입니다."
-                    CloudBackupPhase.UPLOADING -> "클라우드에 원본을 올리는 중입니다."
-                    CloudBackupPhase.VERIFYING -> "서버에서 원본을 확인하는 중입니다."
-                    null -> when {
-                        manualUpload?.paused == true -> "업로드가 일시중지되었습니다. 원본 백업에서 이어서 올릴 수 있습니다."
-                        manualUpload?.result == CloudBackupResult.VERIFICATION_PENDING -> null
-                        manualUpload?.result != null && manualUpload.result != CloudBackupResult.VERIFIED ->
-                            "업로드가 완료되지 않았습니다. 원본 백업에서 다시 시도할 수 있습니다."
-                        else -> null
-                    }
-                }
-                uploadNotice?.let { CloudStatusMessage(it) }
+                CloudManualUploadNotice(manualUpload)
             }
             when {
                 access == CloudAccessState.CHOOSING_ACCOUNT || access == CloudAccessState.SIGNING_OUT ->
@@ -237,7 +243,11 @@ internal fun CloudScreen(
                         account?.uid?.let { uid ->
                             CloudOverviewStorageCard(connection, uid, showLibraryStatus = configuredBackup != null && !canReadBackupCatalog)
                         }
-                        if (canReadBackupCatalog) CloudActionGroup(CloudRoute.LIBRARY, onNavigate = onNavigate)
+                        if (canReadBackupCatalog) {
+                            CloudActionGroup(CloudRoute.LIBRARY) { library ->
+                                if (onOpenLibrary == null) onNavigate(library) else onOpenLibrary()
+                            }
+                        }
                         if (billingAvailable) {
                             CloudActionGroup(CloudRoute.BILLING, onNavigate = onNavigate)
                         } else {
