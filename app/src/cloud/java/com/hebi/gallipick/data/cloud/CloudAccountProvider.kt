@@ -72,6 +72,7 @@ internal fun createCloudAccountConnection(context: Context): CloudAccountConnect
             auth.addAuthStateListener { state.clearForAccountChange() }
         }
     } else null
+    val usageChanges = MutableStateFlow(0L)
     val backup = if (runtime.backupEnabled || backupAccess != null) {
         CloudBackup(
             context = context,
@@ -80,6 +81,7 @@ internal fun createCloudAccountConnection(context: Context): CloudAccountConnect
             tokenFor = { uid -> backupIdToken(auth, uid) },
             transport = transport,
             productionAccess = backupAccess,
+            usageChanges = usageChanges,
         )
     } else null
     val billing = PlayCloudBilling(
@@ -105,6 +107,7 @@ internal fun createCloudAccountConnection(context: Context): CloudAccountConnect
                 appCheckToken = appCheckToken,
             ),
             productionAccess = backupAccess,
+            usageChanges = usageChanges,
         )
     } else null
     val accountExit = if (runtime.backupUsesServerPlan) FirebaseCloudAccountExit(

@@ -21,24 +21,42 @@ function createHarness({ enabled = true, acknowledge, tokenEscrow = null, settin
     const purchases = new Map();
     const acknowledged = [];
     const catalogQueries = [];
+    const usageQueries = [];
     let time = now;
     let pending = Promise.resolve();
     const db = {
         doc: path => ({ path, get: async () => ({ data: () => records.get(path) }) }),
-        collection: path => ({ where: (field, operator, value) => ({ limit: maximum => ({ count: () => ({
-            async get() {
-                catalogQueries.push({ path, field, operator, value, maximum });
+        collection: path => ({ where: (field, operator, value) => ({ limit: maximum => {
+            const query = { path, field, operator, value, maximum };
+            function entries() {
                 const prefix = `${path}/`;
-                const count = [...records].filter(([key, record]) => key.startsWith(prefix)
-                    && !key.slice(prefix.length).includes('/') && record[field] === value).length;
-                return { data: () => ({ count: Math.min(count, maximum) }) };
-            },
-        }) }) }) }),
-        runTransaction(run) {
+                return [...records].filter(([key, record]) => key.startsWith(prefix)
+                    && !key.slice(prefix.length).includes('/') && record[field] === value).slice(0, maximum);
+            }
+            return {
+                count: () => ({ async get() {
+                    catalogQueries.push(query);
+                    return { data: () => ({ count: entries().length }) };
+                } }),
+                aggregate: () => ({ readUsage() {
+                    usageQueries.push(query);
+                    const matched = entries();
+                    return { data: () => ({ count: matched.length,
+                        bytes: matched.reduce((total, [, item]) => total + item.sizeBytes, 0) }) };
+                } }),
+            };
+        } }) }),
+        runTransaction(run, options) {
             const started = pending.then(async () => {
                 const writes = new Map();
                 const result = await run({
-                    get: async ({ path }) => ({ data: () => records.get(path) }),
+                    get: async ({ path, readUsage }) => {
+                        if (readUsage) {
+                            assert.equal(options?.readOnly, true);
+                            return readUsage();
+                        }
+                        return { data: () => records.get(path) };
+                    },
                     set: ({ path }, value) => writes.set(path, value),
                 });
                 for (const [path, value] of writes) records.set(path, value);
@@ -61,7 +79,7 @@ function createHarness({ enabled = true, acknowledge, tokenEscrow = null, settin
     };
     const serviceFor = settings => createBillingService({ db, play, settings, tokenEscrow,
         pilotUsers: new Set(['owner-a', 'owner-b']), now: () => time });
-    return { records, purchases, acknowledged, catalogQueries, service: serviceFor(settings), serviceFor, db,
+    return { records, purchases, acknowledged, catalogQueries, usageQueries, service: serviceFor(settings), serviceFor, db,
         setTime: value => { time = value; } };
 }
 
@@ -277,6 +295,83 @@ test('empty, bounded and unavailable catalog aggregation preserve the original p
     const plan = await service.getPlan(user('owner-a'), input);
     assert.equal(plan.verifiedMediaCount, null);
     assert.equal(plan.usedBytes, 512);
+});
+
+test('opted-in production overview splits quota across both protocols and both catalogs for this billing scope', async () => {
+    const { service, records, usageQueries } = createHarness({ settings: licenseCloud });
+    const owner = accountId('owner-a');
+    const namespace = 'gallipickProductionLicenseBackup';
+    records.set(`${namespace}Accounts/${owner}`, { allocatedBytes: 150, files: 7 });
+    const catalogs = ['', 'Vault', 'Resumable', 'VaultResumable'].map(suffix => `${namespace}${suffix}Accounts/${owner}/originals`);
+    catalogs.forEach((path, index) => records.set(`${path}/verified`, { state: 'VERIFIED', sizeBytes: 10 * (index + 1) }));
+    records.set(`${catalogs[0]}/reserved`, { state: 'RESERVED', sizeBytes: 20 });
+    records.set(`${catalogs[2]}/verifying`, { state: 'VERIFYING', sizeBytes: 20 });
+    records.set(`${catalogs[3]}/failed`, { state: 'FAILED', sizeBytes: 10 });
+    records.set(`gallipickProductionBackupAccounts/${owner}/originals/live`, { state: 'VERIFIED', sizeBytes: 200 });
+    records.set(`${namespace}Accounts/${accountId('owner-b')}/originals/other`, { state: 'VERIFIED', sizeBytes: 200 });
+    const request = { cloudProtocolVersion: PRODUCTION_BACKUP_PROTOCOL_VERSION };
+    assert.equal((await service.getPlan(user('owner-a'), request)).verifiedBytes, undefined);
+    assert.deepEqual(usageQueries, []);
+
+    const split = await service.getPlan(user('owner-a'), { ...request, includeUsageBreakdown: true });
+    assert.equal(split.usedBytes, 150);
+    assert.equal(split.verifiedBytes, 100);
+    assert.equal(split.reservedBytes, 50);
+    assert.deepEqual(usageQueries.map(query => query.path).sort(), catalogs.sort());
+    assert.ok(usageQueries.every(query => query.maximum === 8 && query.field === 'state' && query.value === 'VERIFIED'));
+});
+
+test('usage breakdown hides untrustworthy subtotals and leaves the existing plan available', async () => {
+    const { service, records, db } = createHarness({ settings: licenseCloud });
+    const owner = accountId('owner-a');
+    const path = `gallipickProductionLicenseBackupAccounts/${owner}`;
+    const request = { cloudProtocolVersion: PRODUCTION_BACKUP_PROTOCOL_VERSION, includeUsageBreakdown: true };
+    const plan = () => service.getPlan(user('owner-a'), request);
+    const empty = await plan();
+    assert.equal(empty.verifiedBytes, 0);
+    assert.equal(empty.reservedBytes, 0);
+
+    records.set(path, { allocatedBytes: 15, files: 1 });
+    records.set(`${path}/originals/one`, { state: 'RESERVED', sizeBytes: 15 });
+    const pending = await plan();
+    assert.equal(pending.verifiedBytes, 0);
+    assert.equal(pending.reservedBytes, 15);
+
+    records.set(`${path}/originals/one`, { state: 'VERIFIED', sizeBytes: 15 });
+    const finalized = await plan();
+    assert.equal(finalized.usedBytes, 15);
+    assert.equal(finalized.verifiedBytes, 15);
+    assert.equal(finalized.reservedBytes, 0);
+
+    records.set(`${path}/originals/one`, { state: 'VERIFIED', sizeBytes: 16 });
+    const inconsistent = await plan();
+    assert.equal(inconsistent.usedBytes, 15);
+    assert.equal(inconsistent.verifiedBytes, undefined);
+    assert.equal(inconsistent.reservedBytes, undefined);
+
+    db.collection = () => { throw new Error('Aggregation unavailable'); };
+    const unavailable = await plan();
+    assert.equal(unavailable.usedBytes, 15);
+    assert.equal(unavailable.verifiedBytes, undefined);
+    assert.equal(unavailable.reservedBytes, undefined);
+});
+
+test('a reservation between plan read and aggregation never mixes different allocation totals', async () => {
+    const { service, db, records, usageQueries } = createHarness({ settings: licenseCloud });
+    const path = `gallipickProductionLicenseBackupAccounts/${accountId('owner-a')}`;
+    records.set(path, { allocatedBytes: 20, files: 1 });
+    const runTransaction = db.runTransaction;
+    db.runTransaction = (run, options) => {
+        if (options?.readOnly) records.set(path, { allocatedBytes: 30, files: 2 });
+        return runTransaction(run, options);
+    };
+    const plan = await service.getPlan(user('owner-a'), {
+        cloudProtocolVersion: PRODUCTION_BACKUP_PROTOCOL_VERSION, includeUsageBreakdown: true,
+    });
+    assert.equal(plan.usedBytes, 20);
+    assert.equal(plan.verifiedBytes, undefined);
+    assert.equal(plan.reservedBytes, undefined);
+    assert.deepEqual(usageQueries, []);
 });
 
 test('only fresh verification of the sole active token returns its Play recurring price for a replacement', async () => {

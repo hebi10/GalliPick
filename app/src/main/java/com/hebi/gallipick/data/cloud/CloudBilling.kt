@@ -108,6 +108,8 @@ internal data class CloudBillingPlan(
     val replacementSourceAllowed: Boolean = false,
     val replacementSourcePrice: CloudBillingReplacementPrice? = null,
     val verifiedMediaCount: Int? = null,
+    val verifiedBytes: Long? = null,
+    val reservedBytes: Long? = null,
     val supportsResumableTransfers: Boolean = false,
     val resumableUploadAllowed: Boolean = false,
     val legacyRecoveryProducts: List<CloudBillingProduct> = emptyList(),

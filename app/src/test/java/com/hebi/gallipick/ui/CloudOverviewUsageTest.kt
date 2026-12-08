@@ -4,6 +4,7 @@ import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.GALLIPICK_RETIRED_CLOUD_PILOT
 import com.hebi.gallipick.data.cloud.productionBillingProduct
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -61,6 +62,50 @@ class CloudOverviewUsageTest {
 
         assertEquals(50_000_000_000L, cloudOverviewUsage(granted, production = true, nowMillis = now)?.quotaBytes)
         assertNull(cloudOverviewUsage(granted.copy(manualAdFreeExpiresAtMs = now), production = true, nowMillis = now))
+    }
+
+    @Test
+    fun splitsAccountedBytesWithoutReleasingReservedCapacity() {
+        val pending = paid.copy(usedBytes = 1_302_000_000L, verifiedBytes = 0L, reservedBytes = 1_302_000_000L)
+        val reserved = checkNotNull(cloudOverviewUsage(pending, production = true, nowMillis = now))
+        assertEquals(0L, reserved.breakdown?.verifiedBytes)
+        assertEquals(1_302_000_000L, reserved.breakdown?.reservedBytes)
+        assertEquals(8_698_000_000L, reserved.remainingBytes)
+
+        val completed = pending.copy(verifiedBytes = 1_302_000_000L, reservedBytes = 0L)
+        val saved = checkNotNull(cloudOverviewUsage(completed, production = true, nowMillis = now))
+        assertEquals(1_302_000_000L, saved.breakdown?.verifiedBytes)
+        assertEquals(0L, saved.breakdown?.reservedBytes)
+        assertEquals(reserved.remainingBytes, saved.remainingBytes)
+    }
+
+    @Test
+    fun hidesInvalidOrIncompleteBreakdownsAndClampsRemainingCapacity() {
+        val badBreakdowns = listOf(
+            paid, paid.copy(verifiedBytes = 4L), paid.copy(verifiedBytes = -1L, reservedBytes = 12_000_000_001L),
+            paid.copy(verifiedBytes = Long.MAX_VALUE, reservedBytes = Long.MAX_VALUE),
+            paid.copy(verifiedBytes = 4L, reservedBytes = 1L),
+        )
+        badBreakdowns.forEach { plan ->
+            val usage = checkNotNull(cloudOverviewUsage(plan, production = true, nowMillis = now))
+            assertNull(usage.breakdown)
+            assertEquals(0L, usage.remainingBytes)
+        }
+    }
+
+    @Test
+    fun distinguishesLicenseTestQuotaAndLargerAdministratorGrant() {
+        val test = checkNotNull(cloudOverviewUsage(paid.copy(testPurchasesOnly = true), production = true, nowMillis = now))
+        val live = checkNotNull(cloudOverviewUsage(paid.copy(testPurchasesOnly = false), production = true, nowMillis = now))
+        val manual = paid.copy(
+            manualGrantKind = "CLOUD_50GB", manualGrantExpiresAtMs = now + 60_000,
+            manualGrantQuotaBytes = 50_000_000_000L, manualAdFreeExpiresAtMs = now + 60_000,
+            quotaBytes = 50_000_000_000L,
+        )
+        assertEquals("테스트 요금제 용량", test.quotaLabel)
+        assertEquals("요금제 용량", live.quotaLabel)
+        assertEquals("제공 용량", cloudOverviewUsage(manual, production = true, nowMillis = now)?.quotaLabel)
+        assertTrue(test.reportBreakdownStatus)
     }
 
     @Test

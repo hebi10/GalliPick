@@ -25,9 +25,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudBackupException
+import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBillingException
 import com.hebi.gallipick.data.cloud.CloudBillingNotice
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
@@ -35,11 +37,21 @@ import com.hebi.gallipick.data.cloud.activeCloudProductId
 import com.hebi.gallipick.data.cloud.productionBillingProduct
 import java.text.NumberFormat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
-internal data class CloudOverviewUsage(val usedBytes: Long, val quotaBytes: Long?, val verifiedMediaCount: Int? = null) {
+internal data class CloudUsageBreakdown(val verifiedBytes: Long, val reservedBytes: Long)
+
+internal data class CloudOverviewUsage(
+    val usedBytes: Long,
+    val quotaBytes: Long?,
+    val verifiedMediaCount: Int? = null,
+    val breakdown: CloudUsageBreakdown? = null,
+    val quotaLabel: String = "요금제 용량",
+    val reportBreakdownStatus: Boolean = false,
+) {
     val usedFraction: Double? get() = quotaBytes?.let { usedBytes.toDouble() / it }
+    val remainingBytes: Long? get() = quotaBytes?.let { (it - usedBytes).coerceAtLeast(0L) }
 }
-
 internal fun cloudOverviewUsage(
     plan: CloudBillingPlan,
     production: Boolean,
@@ -55,9 +67,22 @@ internal fun cloudOverviewUsage(
         if (product.isStandaloneAdFree || product !in plan.products + plan.legacyRecoveryProducts) return null
         product
     }
-    val effectiveQuota = maxOf(active?.quotaBytes ?: 0L, plan.verifiedManualCloudQuota(nowMillis))
+    val paidQuota = active?.quotaBytes ?: 0L
+    val manualQuota = plan.verifiedManualCloudQuota(nowMillis)
+    val effectiveQuota = maxOf(paidQuota, manualQuota)
     if (effectiveQuota > 0L && effectiveQuota != plan.quotaBytes) return null
-    return CloudOverviewUsage(plan.usedBytes, effectiveQuota.takeIf { it > 0L }, count)
+    val verified = plan.verifiedBytes
+    val reserved = plan.reservedBytes
+    val breakdown = if (verified != null && reserved != null &&
+        verified in 0L..plan.usedBytes && reserved == plan.usedBytes - verified
+    ) CloudUsageBreakdown(verified, reserved) else null
+    val quotaLabel = when {
+        manualQuota > paidQuota -> "제공 용량"
+        plan.testPurchasesOnly -> "테스트 요금제 용량"
+        else -> "요금제 용량"
+    }
+    return CloudOverviewUsage(plan.usedBytes, effectiveQuota.takeIf { it > 0L }, count,
+        breakdown, quotaLabel, reportBreakdownStatus = true)
 }
 
 private fun CloudBillingPlan.verifiedManualCloudQuota(nowMillis: Long): Long {
@@ -95,27 +120,38 @@ internal fun CloudOverviewStorageCard(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var retry by remember(connection, uid) { mutableIntStateOf(0) }
     var status by remember(connection, uid) { mutableStateOf<CloudOverviewUsageStatus>(CloudOverviewUsageStatus.Loading) }
-    LaunchedEffect(connection, uid, lifecycle, retry) {
+    val backup = connection.backup
+    val usageRevision = backup?.usageRevision?.collectAsStateWithLifecycle()?.value
+    val owner = backup?.accessFor(uid)?.let { CloudManualUploadOwner(uid, it.namespace) }
+    val pendingVerification = owner?.let { LocalCloudManualUpload.current?.stateFor(it) }?.result ==
+        CloudBackupResult.VERIFICATION_PENDING
+    LaunchedEffect(connection, uid, lifecycle, retry, usageRevision, pendingVerification) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (connection.session.account.value?.uid != uid) return@repeatOnLifecycle
-            status = CloudOverviewUsageStatus.Loading
-            val result = try {
-                val plan = billing.open(uid).use { it.loadOverviewPlan() }
-                CloudOverviewUsageStatus.Loaded(
-                    usage = cloudOverviewUsage(plan, production, System.currentTimeMillis()),
-                    checkoutPreparing = production && (!plan.enabled || !plan.cloudCheckoutAllowed),
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if ((error as? CloudBackupException)?.permissionDenied == true ||
-                    (error as? CloudBillingException)?.notice == CloudBillingNotice.ACCOUNT_ACCESS_REQUIRED
-                ) CloudOverviewUsageStatus.AccountRestricted else CloudOverviewUsageStatus.Failed
+            if (status !is CloudOverviewUsageStatus.Loaded) status = CloudOverviewUsageStatus.Loading
+            repeat(if (pendingVerification) 6 else 1) { attempt ->
+                if (connection.session.account.value?.uid != uid) return@repeatOnLifecycle
+                if (attempt > 0) delay(15_000L)
+                val result = try {
+                    val plan = billing.open(uid).use { it.loadOverviewPlan() }
+                    CloudOverviewUsageStatus.Loaded(
+                        usage = cloudOverviewUsage(plan, production, System.currentTimeMillis()),
+                        checkoutPreparing = production && (!plan.enabled || !plan.cloudCheckoutAllowed),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if ((error as? CloudBackupException)?.permissionDenied == true ||
+                        (error as? CloudBillingException)?.notice == CloudBillingNotice.ACCOUNT_ACCESS_REQUIRED
+                    ) CloudOverviewUsageStatus.AccountRestricted else CloudOverviewUsageStatus.Failed
+                }
+                if (connection.session.account.value?.uid != uid) return@repeatOnLifecycle
+                status = result
+                if ((result as? CloudOverviewUsageStatus.Loaded)?.usage?.breakdown?.reservedBytes == 0L ||
+                    result == CloudOverviewUsageStatus.AccountRestricted
+                ) return@repeatOnLifecycle
             }
-            if (connection.session.account.value?.uid == uid) status = result
         }
     }
-
     CloudAccountCard {
         val current = status
         if ((current as? CloudOverviewUsageStatus.Loaded)?.usage == null) CloudOverviewStorageHeading()
@@ -167,12 +203,9 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage) {
     val used = Formatter.formatShortFileSize(context, usage.usedBytes)
     val quota = usage.quotaBytes?.let { Formatter.formatShortFileSize(context, it) }
     val fraction = usage.usedFraction
-    val percentage = fraction?.let {
-        val formatted = NumberFormat.getPercentInstance().apply { maximumFractionDigits = 1 }
-        if (it > 0.0 && it < 0.001) "${formatted.format(0.001)} 미만" else formatted.format(it)
-    }
+
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CloudOverviewStorageHeading(if (quota == null) "사용 중 $used" else "$used / $quota ($percentage)")
+        CloudOverviewStorageHeading(if (quota == null) null else "${usage.quotaLabel} $quota")
         if (fraction != null) {
             LinearProgressIndicator(
                 progress = { fraction.coerceIn(0.0, 1.0).toFloat() },
@@ -183,12 +216,34 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage) {
         } else {
             Text("이용 중인 저장공간 요금제가 없습니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
-        if (usage.usedBytes > 0L) {
-            Text("백업을 위해 예약한 공간이 포함됩니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        val breakdown = usage.breakdown
+        if (breakdown != null) {
+            CloudUsageRow("저장 완료", Formatter.formatShortFileSize(context, breakdown.verifiedBytes))
+            CloudUsageRow("업로드 예약", Formatter.formatShortFileSize(context, breakdown.reservedBytes))
+        } else {
+            CloudUsageRow("사용 합계", used)
+            if (usage.reportBreakdownStatus) {
+                Text("저장 완료 용량과 예약 용량을 확인 중입니다.", color = Muted,
+                    style = MaterialTheme.typography.bodySmall)
+            } else if (usage.usedBytes > 0L) {
+                Text("백업을 위해 예약한 공간이 포함됩니다.", color = Muted,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        usage.remainingBytes?.let { remaining ->
+            CloudUsageRow("남은 용량", Formatter.formatShortFileSize(context, remaining))
         }
         usage.verifiedMediaCount?.let { count ->
             Text("검증된 보관 항목 ${NumberFormat.getIntegerInstance().format(count)}개",
                 color = Muted, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun CloudUsageRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text(value, style = MaterialTheme.typography.bodySmall)
     }
 }

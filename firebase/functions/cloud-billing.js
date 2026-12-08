@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { AggregateField } from 'firebase-admin/firestore';
 import { authorize, BackupError, createRequestLimiter, PILOT_MAX_OWNER_FILES, PRODUCTION_BACKUP_PROTOCOL_VERSION,
-    PRODUCTION_MAX_FILE_BYTES, PRODUCTION_MAX_OWNER_FILES } from './backup.js';
+    PRODUCTION_MAX_FILE_BYTES, PRODUCTION_MAX_OWNER_FILES, readAllocation } from './backup.js';
 import { productionMonetizationCatalog, productionNewSaleCatalog,
     verifiedMonetizationBenefits } from './monetization-entitlements.js';
 import { cloudAccountAccess } from './cloud-retention-policy.js';
@@ -385,6 +386,41 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
         }
     }
 
+    async function usageBreakdown(owner, usedBytes) {
+        try {
+            return await db.runTransaction(async transaction => {
+                const { allocatedBytes, files } = readAllocation((await transaction.get(usageRef(owner))).data());
+                if (allocatedBytes !== usedBytes || files > PRODUCTION_MAX_OWNER_FILES || files > allocatedBytes) return {};
+
+                // All four catalogs charge the same owner allocation. Read them in the same snapshot as that allocation.
+                const catalogs = ['', 'Vault', 'Resumable', 'VaultResumable'];
+                const totals = await Promise.all(catalogs.map(async catalog => {
+                    const path = `${settings.backupNamespace}${catalog}Accounts/${owner}/originals`;
+                    const query = db.collection(path).where('state', '==', 'VERIFIED').limit(files + 1)
+                        .aggregate({ count: AggregateField.count(), bytes: AggregateField.sum('sizeBytes') });
+                    return (await transaction.get(query)).data();
+                }));
+                let verifiedFiles = 0;
+                let verifiedBytes = 0;
+                for (const { count, bytes } of totals) {
+                    if (!Number.isSafeInteger(count) || count < 0 || count > files
+                        || !Number.isSafeInteger(bytes) || bytes < count || bytes > allocatedBytes
+                        || (count === 0 && bytes !== 0)) return {};
+                    verifiedFiles += count;
+                    verifiedBytes += bytes;
+                }
+                const reservedBytes = allocatedBytes - verifiedBytes;
+                const reservedFiles = files - verifiedFiles;
+                if (!Number.isSafeInteger(verifiedBytes) || reservedFiles < 0 || reservedBytes < reservedFiles
+                    || (reservedFiles === 0 && reservedBytes !== 0)) return {};
+                return { verifiedBytes, reservedBytes };
+            }, { readOnly: true });
+        } catch {
+            // A failed aggregation must not hide the existing allocation or change upload permissions.
+            return {};
+        }
+    }
+
     async function getPlanForOwner(owner, checkedSource) {
         if (production) {
             if (!settings.enabled) return pausedProductionPlan;
@@ -671,8 +707,13 @@ export function createBillingService({ db, play, settings, pilotUsers, tokenEscr
             const plan = await getPlanForOwner(owner);
             const canCount = plan.enabled && (!production || (plan.backupAvailable
                 && input?.cloudProtocolVersion === PRODUCTION_BACKUP_PROTOCOL_VERSION));
-            if (!canCount || input?.includeVerifiedCount !== true) return plan;
-            return { ...plan, verifiedMediaCount: await countVerifiedMedia(owner) };
+            if (!canCount) return plan;
+            const [breakdown, count] = await Promise.all([
+                production && input?.includeUsageBreakdown === true && plan.cloudReadAllowed !== false
+                    ? usageBreakdown(owner, plan.usedBytes) : {},
+                input?.includeVerifiedCount === true ? countVerifiedMedia(owner) : undefined,
+            ]);
+            return { ...plan, ...breakdown, ...(count !== undefined ? { verifiedMediaCount: count } : {}) };
         },
 
         async prepareFirstCheckoutIntent(auth, input) {

@@ -82,6 +82,7 @@ internal class CloudBackup(
     private val tokenFor: suspend (String) -> String,
     private val transport: CloudBackupTransport,
     private val productionAccess: CloudBackupAccessState? = null,
+    private val usageChanges: MutableStateFlow<Long> = MutableStateFlow(0L),
 ) {
     private val appContext = context.applicationContext
     private val reader = MediaStoreReader(appContext)
@@ -89,6 +90,7 @@ internal class CloudBackup(
     private val restoreStore = CloudRestoreStore(appContext)
     private val _catalogRevision = MutableStateFlow(0L)
     val catalogRevision = _catalogRevision.asStateFlow()
+    val usageRevision = usageChanges.asStateFlow()
     private val _recentVerifiedUpload = MutableStateFlow<RecentVerifiedCloudUpload?>(null)
     val recentVerifiedUpload = _recentVerifiedUpload.asStateFlow()
     val isPrivateVault: Boolean get() = transport.isPrivateVault
@@ -160,6 +162,7 @@ internal class CloudBackup(
                         expectedUid, item.uri, item.fingerprint, item.volumeVersion,
                     )
                     _catalogRevision.update { current -> current + 1 }
+                    usageChanges.update { current -> current + 1 }
                 }
             }
         } catch (error: CloudBackupException) {
@@ -455,6 +458,7 @@ internal class CloudBackup(
         )
         checkAccount()
         if (initialState == CloudResumableState.VERIFIED) return CloudBackupResult.VERIFIED
+        usageChanges.update { current -> current + 1 }
 
         var verification = initialState
         if (initialState == CloudResumableState.RESUMABLE) {
@@ -582,6 +586,7 @@ internal class CloudBackup(
             assertOriginal(item, requiredFolder)
             checkAccount()
             if (target != null) {
+                usageChanges.update { current -> current + 1 }
                 onPhase(CloudBackupPhase.UPLOADING)
                 transport.put(target, checkNotNull(original), item.sizeBytes, automatic?.wifiNetwork, checkAccount)
                 checkAccount()
