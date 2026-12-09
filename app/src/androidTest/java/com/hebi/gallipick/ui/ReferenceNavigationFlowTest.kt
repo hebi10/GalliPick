@@ -20,6 +20,7 @@ import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.security.cert.Certificate
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import com.hebi.gallipick.data.cloud.CloudBilling
 import com.hebi.gallipick.data.cloud.CloudBillingOffer
@@ -163,6 +164,7 @@ class ReferenceNavigationFlowTest {
                  "sizeBytes":128,"sha256":"$videoHash","verifiedAtMs":1730000000000}
             ]}}
         """.trimIndent()
+        val remoteCatalog = AtomicReference(catalog)
         val transport = CloudBackupTransport("https://fixture.invalid", emptySet(), openConnection = { url, _ ->
             object : HttpsURLConnection(url) {
                 override fun connect() = Unit
@@ -173,7 +175,7 @@ class ReferenceNavigationFlowTest {
                 override fun getServerCertificates(): Array<Certificate>? = null
                 override fun getResponseCode() = HttpURLConnection.HTTP_OK
                 override fun getOutputStream() = ByteArrayOutputStream()
-                override fun getInputStream() = catalog.byteInputStream()
+                override fun getInputStream() = remoteCatalog.get().byteInputStream()
             }
         })
         val connection = CloudAccountConnection(
@@ -208,10 +210,19 @@ class ReferenceNavigationFlowTest {
             compose.onNodeWithText("library-video.mp4").assertExists()
             compose.runOnIdle { assertEquals(ordinaryFilter, vm.ui.value.filter) }
 
+            val refreshedVideo = "refreshed-library-video.mp4"
+            remoteCatalog.set(catalog.replace("library-video.mp4", refreshedVideo))
+            compose.onNodeWithContentDescription("새로고침").assertIsDisplayed().performClick()
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodesWithText(refreshedVideo).fetchSemanticsNodes().isNotEmpty()
+            }
+            location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "클라우드"))
+            compose.onNodeWithText("library-video.mp4").assertDoesNotExist()
+
             tab("홈").performClick()
             tab("파일").performClick()
             location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "전체"))
-            compose.onNodeWithText("library-video.mp4").assertDoesNotExist()
+            compose.onNodeWithText(refreshedVideo).assertDoesNotExist()
             compose.runOnIdle { assertEquals(ordinaryFilter, vm.ui.value.filter) }
         } finally {
             compose.runOnIdle { vm.setFilter(previousFilter) }

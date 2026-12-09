@@ -2,15 +2,24 @@ package com.hebi.gallipick.data.cloud
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.domain.MediaHasher
@@ -21,7 +30,9 @@ import com.hebi.gallipick.ui.CloudRoute
 import com.hebi.gallipick.ui.CloudScreen
 import com.hebi.gallipick.ui.GalliPickTheme
 import com.hebi.gallipick.ui.LocalCloudManualUpload
+import com.hebi.gallipick.ui.MediaDetail
 import com.hebi.gallipick.ui.TextAction
+import com.hebi.gallipick.ui.bytesLabel
 import com.hebi.gallipick.ui.rememberCloudManualUpload
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -32,7 +43,9 @@ import java.security.MessageDigest
 import java.security.cert.Certificate
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -66,15 +79,12 @@ class CloudResumableTransportDeviceTest {
             override fun signOut() = Unit
             override suspend fun clearGoogleState() = Unit
         }
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val backup = CloudBackup(context, backend.account, { uid }, { error("No real tokens") },
-            CloudBackupTransport(callableEndpoint, setOf(storageBucket)))
+        val backup = fixtureBackup(backend.account)
         val connection = CloudAccountConnection(
             session = CloudAccountSession(backend), backupTransport = backup, getGoogleIdToken = { "" },
         )
         val owner = CloudManualUploadOwner(uid, CloudBackupNamespace.DEVELOPMENT)
-        val item = MediaItem("content://media/video/1", 1, "external", "fixture.mp4", MediaKind.VIDEO, mime,
-            "Movies/", totalBytes, 1920, 1080, 500, 0, 0, 0)
+        val item = fixtureVideo()
         val releasePart = CompletableDeferred<Unit>()
         val verified = CompletableDeferred<Unit>()
 
@@ -109,6 +119,58 @@ class CloudResumableTransportDeviceTest {
         compose.waitUntil(timeoutMillis = 5_000) { verified.isCompleted }
         notice.assertDoesNotExist()
     }
+
+    @Test fun uploadStatusAndStopButtonShareTheSameRowAndStoppingPausesTheUpload() {
+        val item = fixtureVideo()
+        val owner = CloudManualUploadOwner(uid, CloudBackupNamespace.DEVELOPMENT)
+        val backup = fixtureBackup(MutableStateFlow(CloudAccountIdentity(uid, null, null)))
+        val progress = CloudBackupProgress(512, 1024)
+        compose.setContent {
+            GalliPickTheme {
+                val upload = rememberCloudManualUpload()
+                LaunchedEffect(upload) {
+                    upload.start(owner, item) { onProgress, onPhase ->
+                        onPhase(CloudBackupPhase.UPLOADING)
+                        onProgress(progress)
+                        awaitCancellation()
+                    }
+                }
+                CompositionLocalProvider(LocalCloudManualUpload provides upload) {
+                    Box(Modifier.width(320.dp)) {
+                        MediaDetail(item, {}, {}, cloudBackup = backup, accountUid = owner.uid)
+                    }
+                }
+            }
+        }
+
+        val stop = compose.onNodeWithText("보관 중지").performScrollTo().assertIsDisplayed()
+        stop.assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        val status = compose.onNodeWithText("클라우드 업로드 중").assertIsDisplayed()
+        val statusBounds = status.getUnclippedBoundsInRoot()
+        val stopBounds = stop.getUnclippedBoundsInRoot()
+        assertTrue("Upload status should come before the stop button", statusBounds.right <= stopBounds.left)
+        assertEquals(
+            (statusBounds.top.value + statusBounds.bottom.value) / 2,
+            (stopBounds.top.value + stopBounds.bottom.value) / 2,
+            1f,
+        )
+        val progressLabel = bytesLabel(progress.uploadedBytes) + " / " + bytesLabel(progress.totalBytes)
+        compose.onNodeWithText(progressLabel).assertExists()
+
+        stop.performClick()
+        compose.onNodeWithText("보관을 중단했습니다.", substring = true).performScrollTo().assertIsDisplayed()
+        stop.assertDoesNotExist()
+    }
+
+    private fun fixtureBackup(account: StateFlow<CloudAccountIdentity?>): CloudBackup = CloudBackup(
+        InstrumentationRegistry.getInstrumentation().targetContext, account, { uid }, { error("No real tokens") },
+        scriptedTransport(ArrayDeque()),
+    )
+
+    private fun fixtureVideo() = MediaItem(
+        "content://fixture/video/1", 1, "external", "fixture.mp4", MediaKind.VIDEO, mime,
+        "Movies/", totalBytes, 1920, 1080, 500, 0, 0, 0,
+    )
 
     @Test fun twoPartTransferWaitsForServerVerificationAfterSendingExactBytes() = runBlocking {
         val uploadHash = MediaHasher.sha256(original())
