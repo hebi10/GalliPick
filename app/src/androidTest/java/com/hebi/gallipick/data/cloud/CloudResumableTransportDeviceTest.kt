@@ -33,11 +33,13 @@ import com.hebi.gallipick.ui.LocalCloudManualUpload
 import com.hebi.gallipick.ui.MediaDetail
 import com.hebi.gallipick.ui.TextAction
 import com.hebi.gallipick.ui.bytesLabel
+import com.hebi.gallipick.ui.decodeCloudVideoThumbnail
 import com.hebi.gallipick.ui.rememberCloudManualUpload
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.Certificate
@@ -243,6 +245,30 @@ class CloudResumableTransportDeviceTest {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val bytes = assets.open("preview-baseline.mp4").use { it.readBytes() }
         verifyOrdinaryMedia("fixture.mp4", mime, bytes)
+    }
+
+    @Test fun verifiedMp4ProgressivelyDecodedIntoAScaledCloudThumbnail() = runBlocking {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val bytes = assets.open("preview-baseline.mp4").use { it.readBytes() }
+        val size = bytes.size.toLong()
+        val end = size - 1L
+        val url = URI("https://storage.googleapis.com/fixture?X-Goog-Signature=fixture")
+        val stream = CloudVideoStreamCapability(url, "12345", obtainedAtElapsedMs = 0L, mayRead = { true })
+        var requests = 0
+        val source = CloudVideoThumbnailSource(stream, size, openConnection = {
+            requests++
+            FixtureConnection(url.toURL(), Request(url.toString(), "GET", status = HttpURLConnection.HTTP_PARTIAL,
+                headers = mapOf("Range" to "bytes=0-$end", "Accept-Encoding" to "identity"),
+                responseHeaders = mapOf("Content-Range" to "bytes 0-$end/$size",
+                    "Content-Length" to size.toString(), "x-goog-generation" to "12345"), responseBytes = bytes))
+        })
+        val frame = checkNotNull(decodeCloudVideoThumbnail(source))
+        try {
+            assertTrue(frame.width in 1..384 && frame.height in 1..384)
+            assertEquals(1, requests)
+        } finally {
+            frame.recycle()
+        }
     }
 
     private suspend fun verifyOrdinaryMedia(name: String, mimeType: String, bytes: ByteArray) {

@@ -197,6 +197,7 @@ internal fun MediaDetailDialog(item: MediaItem, onDismiss: () -> Unit,
     cloudAccountEmail: String? = null,
     cloudNotice: String? = null,
     onKeepOnlyCloud: (() -> Unit)? = null,
+    onPreviewInGallery: ((MediaItem) -> Unit)? = null,
 ) {
     MediaViewerDialog(onDismiss) { contentModifier ->
         Column(contentModifier) {
@@ -210,7 +211,7 @@ internal fun MediaDetailDialog(item: MediaItem, onDismiss: () -> Unit,
                 cloudBackup = cloudBackup, accountUid = accountUid,
                 cloudVerified = cloudVerified, onRequestCloud = onRequestCloud,
                 cloudDetailAccess = cloudDetailAccess, cloudAccountEmail = cloudAccountEmail, cloudNotice = cloudNotice,
-                onKeepOnlyCloud = onKeepOnlyCloud)
+                onKeepOnlyCloud = onKeepOnlyCloud, onPreviewInGallery = onPreviewInGallery)
         }
     }
 }
@@ -225,6 +226,7 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
     cloudAccountEmail: String? = null,
     cloudNotice: String? = null,
     onKeepOnlyCloud: (() -> Unit)? = null,
+    onPreviewInGallery: ((MediaItem) -> Unit)? = null,
 ) {
     var previewOpen by remember(item.uri, item.fingerprint, item.volumeVersion) { mutableStateOf(false) }
     if (previewOpen) MediaPreviewDialog(item, onDismiss = { previewOpen = false }, onOpen = onOpen)
@@ -267,7 +269,9 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
         val beside = maxWidth >= 840.dp || (maxWidth >= 600.dp && maxHeight < 500.dp)
         val thumbnailHeight = (maxWidth / 1.2f).coerceAtMost(320.dp)
         val previewAction: @Composable (Modifier) -> Unit = { actionModifier ->
-            ActionButton("미리보기", { previewOpen = true }, actionModifier, filled = true,
+            ActionButton("미리보기", {
+                if (onPreviewInGallery == null) previewOpen = true else onPreviewInGallery(item)
+            }, actionModifier, filled = true,
                 icon = if (item.kind == MediaKind.VIDEO) Icons.Outlined.PlayArrow else Icons.Outlined.ZoomIn)
         }
         if (confirmUpload && cloudDetailAccess == DetailCloudAccess.READY && cloudBackup != null && owner != null) {

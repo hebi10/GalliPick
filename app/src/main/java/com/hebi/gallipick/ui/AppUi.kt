@@ -230,7 +230,9 @@ internal fun GalliPickApp(
         }
     }
     val secondaryScreenVisible = subscreen != AppSubscreen.Main
-    val mainTabVisible = !secondaryScreenVisible && result == null &&
+    var filesGalleryVisible by remember { mutableStateOf(false) }
+    val showFilesGallery = destination == Destination.FILES && !secondaryScreenVisible && filesGalleryVisible
+    val mainTabVisible = !secondaryScreenVisible && !showFilesGallery && result == null &&
         (destination != Destination.CLOUD || (cloudOverviewVisible && !dedicatedBilling && billingOrigin == null))
     val showAdPreviews = adPreviewEnabled && adRemoval == AdRemovalStatus.NOT_PURCHASED
     var openingAdPending by rememberSaveable { mutableStateOf(true) }
@@ -243,7 +245,8 @@ internal fun GalliPickApp(
     }
     val showHomeAdFlow = showAdPreviews && mainTabVisible && destination == Destination.HOME
 
-    BackHandler(enabled = secondaryScreenVisible || destination != Destination.HOME || showHomeAdFlow) {
+    BackHandler(enabled = !showFilesGallery &&
+        (secondaryScreenVisible || destination != Destination.HOME || showHomeAdFlow)) {
         when {
             secondaryScreenVisible -> closeSubscreen()
             destination == Destination.FILES && filesSearchVisible -> closeFilesSearch()
@@ -268,7 +271,7 @@ internal fun GalliPickApp(
                     header = {
                         when {
                             destination == Destination.HOME && !secondaryScreenVisible -> GalliAppHeader(state.loading)
-                            destination == Destination.FILES && !secondaryScreenVisible -> {
+                            destination == Destination.FILES && !secondaryScreenVisible && !showFilesGallery -> {
                                 GalliFilesHeader(
                                     loading = state.loading,
                                     onRefresh = {
@@ -300,7 +303,7 @@ internal fun GalliPickApp(
                                 icon = Icons.Outlined.ErrorOutline,
                             )
                         }
-                        if (!dedicatedBilling && state.message != null && state.message != catalogError) {
+                        if (!dedicatedBilling && !showFilesGallery && state.message != null && state.message != catalogError) {
                             GalliInlineNotice(
                                 message = state.message.orEmpty(),
                                 actionLabel = "알림 닫기",
@@ -317,7 +320,7 @@ internal fun GalliPickApp(
                             )
                         }
                         Row(Modifier.weight(1f).fillMaxWidth()) {
-                            if (wide && !dedicatedBilling) {
+                            if (wide && !dedicatedBilling && !showFilesGallery) {
                                 AppDestinationRail(destination, ::navigate, destinations = destinations)
                             }
                             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -469,7 +472,8 @@ internal fun GalliPickApp(
                                              onDetailResumed = { resumeFileDetailVersion = null },
                                              onCloudAccessFromDetail = ::requestFileCloudAccess,
                                              onKeepOnlyCloud = onKeepOnlyCloud,
-                                             onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired })
+                                             onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
+                                             onGalleryVisibilityChange = { filesGalleryVisible = it })
                                         Destination.CLEANUP -> CleanupScreen(
                                             state, onOpenDuplicates = ::openDuplicates,
                                             onOpenFolderStorage = ::openFolderStorage,
@@ -526,7 +530,7 @@ internal fun GalliPickApp(
                     if (showAdPreviews) GalliBottomAdPreview()
                     else if (destination == Destination.HOME) homeBanner?.invoke()
                 }
-                if (!wide && !dedicatedBilling) {
+                if (!wide && !dedicatedBilling && !showFilesGallery) {
                     Row(
                         Modifier.fillMaxWidth().background(AppSurface, RoundedCornerShape(
                             topStart = GalliUiMetrics.navigationCorner, topEnd = GalliUiMetrics.navigationCorner,

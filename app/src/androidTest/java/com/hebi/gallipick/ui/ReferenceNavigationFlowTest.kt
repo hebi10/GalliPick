@@ -2,14 +2,21 @@ package com.hebi.gallipick.ui
 
 import android.app.Activity
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppViewModel
+import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.data.cloud.CloudAccountBackend
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountIdentity
@@ -20,6 +27,8 @@ import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.security.cert.Certificate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import com.hebi.gallipick.data.cloud.CloudBilling
@@ -27,6 +36,7 @@ import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingSession
 import com.hebi.gallipick.domain.MediaFilter
+import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -165,6 +175,7 @@ class ReferenceNavigationFlowTest {
             ]}}
         """.trimIndent()
         val remoteCatalog = AtomicReference(catalog)
+        val waitingCatalog = AtomicReference<CountDownLatch?>()
         val transport = CloudBackupTransport("https://fixture.invalid", emptySet(), openConnection = { url, _ ->
             object : HttpsURLConnection(url) {
                 override fun connect() = Unit
@@ -175,7 +186,10 @@ class ReferenceNavigationFlowTest {
                 override fun getServerCertificates(): Array<Certificate>? = null
                 override fun getResponseCode() = HttpURLConnection.HTTP_OK
                 override fun getOutputStream() = ByteArrayOutputStream()
-                override fun getInputStream() = remoteCatalog.get().byteInputStream()
+                override fun getInputStream(): java.io.InputStream {
+                    if (url.path.endsWith("/listBackups")) waitingCatalog.get()?.await(15, TimeUnit.SECONDS)
+                    return remoteCatalog.get().byteInputStream()
+                }
             }
         })
         val connection = CloudAccountConnection(
@@ -212,12 +226,51 @@ class ReferenceNavigationFlowTest {
 
             val refreshedVideo = "refreshed-library-video.mp4"
             remoteCatalog.set(catalog.replace("library-video.mp4", refreshedVideo))
+            val refreshReady = CountDownLatch(1)
+            waitingCatalog.set(refreshReady)
             compose.onNodeWithContentDescription("새로고침").assertIsDisplayed().performClick()
+            try {
+                compose.waitUntil(timeoutMillis = 5_000) {
+                    compose.onAllNodesWithTag("cloud-catalog-loading").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("cloud-catalog-loading").assertIsDisplayed()
+                compose.onNodeWithText("library-video.mp4").assertExists()
+            } finally {
+                waitingCatalog.set(null)
+                refreshReady.countDown()
+            }
             compose.waitUntil(timeoutMillis = 5_000) {
                 compose.onAllNodesWithText(refreshedVideo).fetchSemanticsNodes().isNotEmpty()
             }
             location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "클라우드"))
             compose.onNodeWithText("library-video.mp4").assertDoesNotExist()
+            compose.onNodeWithTag("cloud-catalog-loading").assertDoesNotExist()
+
+            compose.onNodeWithText(refreshedVideo).performClick()
+            compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+            tab("파일").assertDoesNotExist()
+            compose.onNodeWithText("파일 상세").assertDoesNotExist()
+            compose.onNodeWithContentDescription("파일 정보").performClick()
+            compose.onNodeWithText("파일 상세").assertIsDisplayed()
+            compose.onNodeWithText("닫기").performClick()
+
+            val videoThumb = compose.onNodeWithContentDescription("축소판: $refreshedVideo")
+            val photoThumb = compose.onNodeWithContentDescription("축소판: library-photo.jpg")
+            videoThumb.assertIsSelected()
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodesWithText("다시 연결").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("클라우드 동영상 버퍼링 또는 연결 중").assertDoesNotExist()
+            val videoFirst = compose.onAllNodesWithText("1 / 2").fetchSemanticsNodes().isNotEmpty()
+            compose.onNodeWithTag("media-gallery-pager").performTouchInput {
+                if (videoFirst) swipeLeft() else swipeRight()
+            }
+            photoThumb.assertIsSelected()
+            videoThumb.performClick()
+            videoThumb.assertIsSelected()
+
+            compose.onNodeWithContentDescription("뒤로").performClick()
+            location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "클라우드"))
 
             tab("홈").performClick()
             tab("파일").performClick()
@@ -227,6 +280,89 @@ class ReferenceNavigationFlowTest {
         } finally {
             compose.runOnIdle { vm.setFilter(previousFilter) }
         }
+    }
+
+    @Test fun longPressSelectionOffersCloudBackupAndKeepsPhoneCopies() {
+        val local = MediaItem(
+            "content://media/external/images/media/19001", 19001L, "external_primary",
+            "batch-photo.jpg", MediaKind.PHOTO, "image/jpeg", "Pictures/",
+            1024L, 100, 100, 0L, 1730000000000, 1730000000000, 1730000000000,
+        )
+        val second = local.copy(uri = "content://media/external/images/media/19002",
+            id = 19002L, displayName = "second-photo.jpg")
+        val items = listOf(local, second)
+        val selected = mutableStateOf(emptySet<String>())
+        val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity("owner", null, null))
+        val backup = CloudBackup(compose.activity, account, { "owner" },
+            { error("Closing the confirmation must not start a transfer") },
+            CloudBackupTransport("https://fixture.invalid", emptySet()))
+        compose.setContent {
+            GalliPickTheme {
+                Surface(Modifier.requiredSize(420.dp, 850.dp)) {
+                    FilesScreenContent(
+                        state = AppUiState(access = MediaAccess.FULL, items = items,
+                            filtered = items, selected = selected.value, catalogReady = true),
+                        wide = false, trash = { error("Cloud backup must not trash phone copies") },
+                        open = {}, requestAccess = {},
+                        actions = FilesScreenActions(
+                            setFilter = {}, selectAll = {}, toggleSelection = { selected.value = selected.value + it },
+                            clearSelection = { selected.value = emptySet() }, savePreset = {}, deletePreset = {},
+                            setProtected = { _, _ -> }, refresh = {},
+                        ),
+                        cloudFiles = CloudFilesUiState(enabled = true, accountUid = "owner",
+                            backup = backup, detailAccess = DetailCloudAccess.READY),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(local.displayName).performTouchInput { longClick(durationMillis = 1100) }
+        compose.onNodeWithText(second.displayName).performClick()
+        compose.onNodeWithText("2개 선택").assertIsDisplayed()
+        compose.onNodeWithText("클라우드에 보관").performClick()
+        compose.onNodeWithText("파일 2개를 클라우드에 보관할까요?").assertIsDisplayed()
+        compose.onNodeWithText("휴대폰에 있는 원본도 그대로 보관합니다.").assertIsDisplayed()
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("2개 선택").assertIsDisplayed()
+    }
+
+    @Test fun localGalleryReturnsToTheCurrentFileAfterCatalogRefresh() {
+        val first = MediaItem(
+            "content://media/external/images/media/19101", 19101L, "external_primary",
+            "refresh-first.jpg", MediaKind.PHOTO, "image/jpeg", "Pictures/",
+            1024L, 100, 100, 0L, 1730000000000, 1730000000000, 1730000000000,
+        )
+        val second = first.copy(uri = "content://media/external/images/media/19102",
+            id = 19102L, displayName = "refresh-second.jpg")
+        val items = listOf(first, second)
+        val ready = AppUiState(access = MediaAccess.FULL, items = items, filtered = items, catalogReady = true)
+        val state = mutableStateOf(ready)
+        val loading = ready.copy(items = emptyList(), filtered = emptyList(), loading = true, catalogReady = false)
+        compose.setContent {
+            GalliPickTheme {
+                FilesScreenContent(
+                    state = state.value, wide = false, trash = {}, open = {}, requestAccess = {},
+                    actions = FilesScreenActions(
+                        setFilter = {}, selectAll = {}, toggleSelection = {}, clearSelection = {},
+                        savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
+                    ),
+                )
+            }
+        }
+
+        compose.onNodeWithText(first.displayName).performClick()
+        compose.onNodeWithText("미리보기").performClick()
+        val secondThumbnail = compose.onNodeWithContentDescription("축소판: ${second.displayName}")
+        secondThumbnail.performClick().assertIsSelected()
+
+        compose.runOnIdle { state.value = loading }
+        secondThumbnail.assertDoesNotExist()
+        compose.runOnIdle { state.value = ready }
+        secondThumbnail.assertIsSelected()
+
+        compose.runOnIdle { state.value = loading }
+        secondThumbnail.assertDoesNotExist()
+        compose.runOnIdle { state.value = ready.copy(items = listOf(first), filtered = listOf(first)) }
+        compose.onNodeWithTag("media-gallery-pager").assertDoesNotExist()
     }
 
     @Test fun fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect() {

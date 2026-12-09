@@ -1,5 +1,6 @@
 package com.hebi.gallipick.ui
 
+import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupResult
@@ -68,4 +69,114 @@ class CloudManualUploadTest {
         assertNull(transfer.stateFor(owner)?.phase)
         assertFalse(verified)
     }
+
+    @Test fun batchUploadsDeviceItemsInOrderAndRecordsUnequalOutcomes() = runTest {
+        val transfer = CloudManualUpload(backgroundScope)
+        val unavailable = deviceItem(2)
+        val pending = deviceItem(3)
+        val photo = deviceItem(4)
+        val trashed = deviceItem(5).copy(isTrashed = true)
+        val attempts = mutableListOf<MediaItem>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        assertTrue(transfer.startBatch(owner, listOf(video, video, unavailable, pending, photo, trashed)) { item, _, phase ->
+            attempts += item
+            phase(CloudBackupPhase.UPLOADING)
+            when (item) {
+                video -> {
+                    releaseFirst.await()
+                    CloudBackupResult.VERIFIED
+                }
+                unavailable -> CloudBackupResult.ORIGINAL_UNAVAILABLE
+                pending -> CloudBackupResult.VERIFICATION_PENDING
+                else -> CloudBackupResult.VERIFIED
+            }
+        })
+        assertEquals(listOf(video), attempts)
+        assertEquals(video, transfer.stateFor(owner)?.item)
+        assertEquals(4, transfer.batchStateFor(owner)?.total)
+        assertEquals(0, transfer.batchStateFor(owner)?.completed)
+        assertFalse(transfer.start(owner, video) { _, _ -> CloudBackupResult.VERIFIED })
+        assertFalse(transfer.startBatch(owner, listOf(photo)) { _, _, _ -> CloudBackupResult.VERIFIED })
+
+        releaseFirst.complete(Unit)
+        yield()
+
+        val result = checkNotNull(transfer.batchStateFor(owner))
+        assertEquals(listOf(video, unavailable, pending, photo), attempts)
+        assertEquals(attempts, result.outcomes.map { it.item })
+        assertEquals(listOf(CloudBackupResult.VERIFIED, CloudBackupResult.ORIGINAL_UNAVAILABLE,
+            CloudBackupResult.VERIFICATION_PENDING, CloudBackupResult.VERIFIED), result.outcomes.map { it.result })
+        assertEquals(4, result.completed)
+        assertFalse(result.running)
+        assertNull(result.current)
+    }
+
+    @Test fun stoppingABatchRetainsFinishedOutcomesAndSkipsTheRemainingFiles() = runTest {
+        val transfer = CloudManualUpload(backgroundScope)
+        val interrupted = deviceItem(2)
+        val next = deviceItem(3)
+        val attempts = mutableListOf<MediaItem>()
+        assertTrue(transfer.startBatch(owner, listOf(video, interrupted, next)) { item, _, _ ->
+            attempts += item
+            if (item == interrupted) CompletableDeferred<CloudBackupResult>().await() else CloudBackupResult.VERIFIED
+        })
+        assertEquals(interrupted, transfer.stateFor(owner)?.item)
+        transfer.stopBatch(owner)
+        transfer.pause(owner)
+        yield()
+
+        val result = checkNotNull(transfer.batchStateFor(owner))
+        assertEquals(listOf(video, interrupted), attempts)
+        assertEquals(listOf(video), result.outcomes.map { it.item })
+        assertTrue(result.stopped)
+        assertFalse(result.paused)
+        assertFalse(result.running)
+        assertTrue(transfer.start(owner, next) { _, _ -> CloudBackupResult.VERIFIED })
+    }
+
+    @Test fun leavingTheAccountCancelsTheBatchWithoutRepopulatingItsState() = runTest {
+        val transfer = CloudManualUpload(backgroundScope)
+        val attempts = mutableListOf<MediaItem>()
+        val next = deviceItem(2)
+        val replacement = owner.copy(uid = "another-account")
+        assertTrue(transfer.startBatch(owner, listOf(video, next)) { item, _, _ ->
+            attempts += item
+            CompletableDeferred<CloudBackupResult>().await()
+        })
+        transfer.clearForOtherAccount(replacement.uid)
+        yield()
+
+        assertEquals(listOf(video), attempts)
+        assertNull(transfer.batchStateFor(owner))
+        assertNull(transfer.stateFor(owner))
+        assertTrue(transfer.startBatch(replacement, listOf(next)) { _, _, _ -> CloudBackupResult.VERIFIED })
+        assertEquals(listOf(next), transfer.batchStateFor(replacement)?.outcomes?.map { it.item })
+    }
+
+    @Test fun sharedPauseAndLossOfAccessDoNotStartSubsequentBatchWork() = runTest {
+        val transfer = CloudManualUpload(backgroundScope)
+        val attempts = mutableListOf<MediaItem>()
+        val next = deviceItem(2)
+        assertTrue(transfer.startBatch(owner, listOf(video, next)) { item, _, _ ->
+            attempts += item
+            CompletableDeferred<CloudBackupResult>().await()
+        })
+        transfer.pause(owner)
+        yield()
+
+        assertEquals(listOf(video), attempts)
+        assertTrue(transfer.batchStateFor(owner)?.paused == true)
+        assertFalse(transfer.batchStateFor(owner)?.stopped == true)
+        assertTrue(transfer.startBatch(owner, listOf(video, next)) { item, _, _ ->
+            attempts += item
+            throw CloudBackupException(CloudBackupResult.TEST_ACCESS_REQUIRED)
+        })
+        assertEquals(listOf(video, video), attempts)
+        assertEquals(listOf(CloudBackupResult.TEST_ACCESS_REQUIRED), transfer.batchStateFor(owner)?.outcomes?.map { it.result })
+        assertTrue(transfer.batchStateFor(owner)?.stopped == true)
+        assertFalse(transfer.batchStateFor(owner)?.running == true)
+    }
+
+    private fun deviceItem(id: Long) = video.copy(uri = "content://media/images/$id", id = id,
+        displayName = "photo-$id.jpg", kind = MediaKind.PHOTO, mimeType = "image/jpeg", sizeBytes = 4096)
 }

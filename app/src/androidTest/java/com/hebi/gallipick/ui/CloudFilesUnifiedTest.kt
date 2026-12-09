@@ -105,6 +105,8 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithContentDescription("클라우드에 보관됨").assertExists()
         compose.onNodeWithText("local-photo.jpg").assertDoesNotExist()
         compose.onNodeWithText("cloud-holiday.jpg").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithContentDescription("파일 정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
         compose.onNodeWithText("사진 정보").assertDoesNotExist()
         compose.onNodeWithText("보관 완료").assertExists()
@@ -395,6 +397,8 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithContentDescription("클라우드에 보관됨").assertExists()
         compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
         compose.onNodeWithText("local-photo.jpg").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithContentDescription("파일 정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
         compose.onNodeWithText("보관 완료").assertExists()
         compose.runOnIdle { assertFalse(cloudOpened.value) }

@@ -1,6 +1,7 @@
 package com.hebi.gallipick.data.cloud
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.security.cert.Certificate
 import javax.net.ssl.HttpsURLConnection
@@ -58,11 +59,53 @@ class CloudVideoRangeSourceTest {
             { throw IOException("Could not open $signedUri") },
         )
         failures.forEach { open ->
-            CloudVideoRangeSource(capability(), 8, open).use {
+            CloudVideoRangeSource(capability(), 8, openConnection = open).use {
                 val error = assertThrows(IOException::class.java) { it.readAt(0, ByteArray(1), 0, 1) }
                 assertEquals("Could not read the cloud video.", error.message)
                 assertNull(error.cause)
             }
+        }
+    }
+
+    @Test
+    fun thumbnailReadsCacheBoundedRangesNearBothEndsOfALargeVideo() {
+        val size = 1_302_104_875L
+        val requests = mutableListOf<ThumbnailRangeConnection>()
+        CloudVideoThumbnailSource(capability(), size, openConnection = {
+            ThumbnailRangeConnection(size).also(requests::add)
+        }).use { source ->
+            val bytes = ByteArray(4)
+            assertEquals(4, source.readAt(100, bytes, 0, bytes.size))
+            assertEquals(4, source.readAt(size - 4, bytes, 0, bytes.size))
+            assertEquals(4, source.readAt(104, bytes, 0, bytes.size))
+            assertEquals(4, source.readAt(524_286, bytes, 0, bytes.size))
+            assertEquals(2, source.readAt(size - 2, bytes, 0, bytes.size))
+            assertEquals(-1, source.readAt(size, bytes, 0, bytes.size))
+            assertEquals(listOf("bytes=0-524287", "bytes=1301807104-1302104874", "bytes=524288-1048575"),
+                requests.map { it.getRequestProperty("Range") })
+        }
+        assertTrue(requests.all { it.disconnected })
+    }
+
+    @Test
+    fun thumbnailCapsNetworkWindowsAndRejectsCachedReadsAfterRevocation() {
+        val size = 1_302_104_875L
+        var allowed = true
+        var requests = 0
+        CloudVideoThumbnailSource(capability(), size, mayRead = { allowed }, openConnection = {
+            requests++
+            ThumbnailRangeConnection(size)
+        }).use { source ->
+            val bytes = ByteArray(1)
+            for (index in 0L until 16L) {
+                assertEquals(1, source.readAt(index * 524_288L, bytes, 0, 1))
+            }
+            assertThrows(IOException::class.java) { source.readAt(16L * 524_288L, bytes, 0, 1) }
+            assertEquals(16, requests)
+            assertEquals(1, source.readAt(15L * 524_288L, bytes, 0, 1))
+            allowed = false
+            assertThrows(IOException::class.java) { source.readAt(15L * 524_288L, bytes, 0, 1) }
+            assertEquals(16, requests)
         }
     }
 
@@ -71,6 +114,47 @@ class CloudVideoRangeSourceTest {
     )
 
     private val signedUri = URI("https://storage.googleapis.com/test?X-Goog-Signature=fixture")
+
+    private class ThumbnailRangeConnection(private val sizeBytes: Long) :
+        HttpsURLConnection(URI("https://storage.googleapis.com/fixture").toURL()) {
+        private val range get() = getRequestProperty("Range").substringAfter("bytes=").split('-')
+        private val start get() = range[0].toLong()
+        private val end get() = range[1].toLong()
+        var disconnected = false
+
+        override fun getResponseCode(): Int = 206
+        override fun getHeaderField(name: String): String? = when (name) {
+            "Content-Range" -> "bytes $start-$end/$sizeBytes"
+            "Content-Length" -> (end - start + 1).toString()
+            "x-goog-generation" -> "902"
+            else -> null
+        }
+
+        override fun getInputStream(): InputStream = object : InputStream() {
+            private var remaining = end - start + 1
+
+            override fun read(): Int {
+                if (remaining <= 0) return -1
+                remaining--
+                return 0
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (remaining <= 0) return -1
+                val count = minOf(remaining, length.toLong()).toInt()
+                buffer.fill(0, offset, offset + count)
+                remaining -= count
+                return count
+            }
+        }
+
+        override fun disconnect() { disconnected = true }
+        override fun connect() = Unit
+        override fun usingProxy() = false
+        override fun getCipherSuite() = "fixture"
+        override fun getLocalCertificates(): Array<Certificate>? = null
+        override fun getServerCertificates(): Array<Certificate>? = null
+    }
 
     private class RangeConnection(private val generation: String = "902", private val status: Int = 206) :
         HttpsURLConnection(URI("https://storage.googleapis.com/fixture").toURL()) {

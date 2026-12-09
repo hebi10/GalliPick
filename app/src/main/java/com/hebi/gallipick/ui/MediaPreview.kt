@@ -10,6 +10,8 @@ import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -143,7 +145,12 @@ private sealed interface PhotoState {
 }
 
 @Composable
-internal fun PhotoPreview(item: MediaItem, modifier: Modifier = Modifier, compact: Boolean = false) {
+internal fun PhotoPreview(
+    item: MediaItem,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    pagingGestures: Boolean = false,
+) {
     val resolver = LocalContext.current.contentResolver
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val started = rememberPreviewStarted()
@@ -174,13 +181,18 @@ internal fun PhotoPreview(item: MediaItem, modifier: Modifier = Modifier, compac
         else when (val current = state) {
             PhotoState.Loading -> CircularProgressIndicator(Modifier.semantics { contentDescription = "사진을 불러오는 중" })
             is PhotoState.Failed -> PreviewError(current.message) { attempt++ }
-            is PhotoState.Ready -> ZoomablePhoto(current.bitmap, item.displayName, compact)
+            is PhotoState.Ready -> ZoomablePhoto(current.bitmap, item.displayName, compact, pagingGestures)
         }
     }
 }
 
 @Composable
-internal fun ZoomablePhoto(bitmap: Bitmap, name: String, compact: Boolean = false) {
+internal fun ZoomablePhoto(
+    bitmap: Bitmap,
+    name: String,
+    compact: Boolean = false,
+    pagingGestures: Boolean = false,
+) {
     var scale by remember(bitmap) { mutableFloatStateOf(1f) }
     var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
@@ -192,17 +204,28 @@ internal fun ZoomablePhoto(bitmap: Bitmap, name: String, compact: Boolean = fals
         val limitY = max(0f, (bitmap.height * fit * zoom - viewport.height) / 2f)
         return Offset(candidate.x.coerceIn(-limitX, limitX), candidate.y.coerceIn(-limitY, limitY))
     }
+    val gestures = if (pagingGestures) {
+        val transform = rememberTransformableState { zoom, pan, _ ->
+            val nextScale = (scale * zoom).coerceIn(1f, 6f)
+            offset = boundedOffset(offset * (nextScale / scale) + pan, nextScale)
+            scale = nextScale
+        }
+        // At fit scale, leave a one-finger swipe to the surrounding pager.
+        Modifier.transformable(transform, canPan = { scale > 1f }, lockRotationOnZoomPan = true)
+    } else {
+        Modifier.pointerInput(bitmap, viewport) {
+            detectTransformGestures { centroid, pan, zoom, _ ->
+                val nextScale = (scale * zoom).coerceIn(1f, 6f)
+                val focalPoint = centroid - Offset(viewport.width / 2f, viewport.height / 2f)
+                offset = boundedOffset((offset - focalPoint) * (nextScale / scale) + focalPoint + pan, nextScale)
+                scale = nextScale
+            }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color.Black)
             .onSizeChanged { viewport = it; offset = boundedOffset(offset, scale) }
-            .pointerInput(bitmap, viewport) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
-                    val nextScale = (scale * zoom).coerceIn(1f, 6f)
-                    val focalPoint = centroid - Offset(viewport.width / 2f, viewport.height / 2f)
-                    offset = boundedOffset((offset - focalPoint) * (nextScale / scale) + focalPoint + pan, nextScale)
-                    scale = nextScale
-                }
-            }, contentAlignment = Alignment.Center) {
+            .then(gestures), contentAlignment = Alignment.Center) {
             Image(bitmap.asImageBitmap(), "사진 미리보기: $name", Modifier.fillMaxSize()
                 .semantics { stateDescription = "${(scale * 100).roundToInt()}%" }
                 .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
