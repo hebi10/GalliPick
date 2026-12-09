@@ -18,9 +18,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppViewModel
+import com.hebi.gallipick.GalliPickApplication
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.data.MediaRepository
+import com.hebi.gallipick.data.PhotoAnalysisSession
+import com.hebi.gallipick.data.ScanSession
 import com.hebi.gallipick.data.cloud.CloudAccountBackend
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountIdentity
@@ -45,7 +50,13 @@ import com.hebi.gallipick.data.cloud.CloudBillingSession
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.PhotoAnalysisPhase
+import com.hebi.gallipick.domain.ScanPhase
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -59,6 +70,62 @@ class ReferenceNavigationFlowTest {
     private val tabMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
     private fun tab(label: String) = compose.onNode(tabMatcher and hasText(label))
     private fun screenTitle(label: String) = compose.onNode(hasText(label) and !tabMatcher)
+
+    @Test fun photoAnalysisControlErrorsLeaveDuplicateScanIntact() = runBlocking {
+        val repository = (compose.activity.application as GalliPickApplication).repository
+        val photoJobs = WorkManager.getInstance(repository.appContext)
+            .getWorkInfosForUniqueWork(MediaRepository.PHOTO_WORK_NAME).get(5, TimeUnit.SECONDS)
+        check(photoJobs.none { !it.state.isFinished }) { "An existing photo analysis job must not be interrupted by this test" }
+        val dao = repository.dao
+        val sql = repository.database.openHelper.writableDatabase
+        val savedScan = dao.session()
+        val savedPhoto = dao.photoAnalysisSession()
+        val scan = ScanSession(token = "duplicate-fixture", phase = ScanPhase.RUNNING.name,
+            completed = 2, total = 6, currentUri = "content://fixture/candidate")
+        val photo = PhotoAnalysisSession(token = "photo-fixture", phase = PhotoAnalysisPhase.RUNNING.name,
+            completed = 3, total = 9, skipped = 1)
+        sql.execSQL("""
+            CREATE TRIGGER reject_photo_control_transition BEFORE INSERT ON photo_analysis_session
+            WHEN NEW.phase IN ('QUEUED', 'PAUSED')
+            BEGIN SELECT RAISE(ABORT, 'photo control fixture'); END
+        """.trimIndent())
+        try {
+            sql.execSQL("""
+                CREATE TRIGGER preserve_prior_failed_photo_hashes BEFORE DELETE ON photo_perceptual_hash
+                WHEN OLD.phash IS NULL
+                BEGIN SELECT RAISE(ABORT, 'preserve prior photo analysis data'); END
+            """.trimIndent())
+            val controls = listOf(
+                "start" to { repository.startPhotoAnalysis() },
+                "resume" to { repository.resumePhotoAnalysis() },
+                "pause" to { repository.pausePhotoAnalysis() },
+            )
+            for ((name, control) in controls) {
+                dao.setSession(scan)
+                dao.setPhotoAnalysisSession(photo)
+                control()
+                withTimeout(5_000) {
+                    combine(repository.photoAnalysis, repository.scan) { photoState, scanState ->
+                        photoState.phase == PhotoAnalysisPhase.FAILED || scanState.phase == ScanPhase.FAILED
+                    }.first { it }
+                }
+                assertEquals(name, scan, dao.session())
+                val failedPhoto = checkNotNull(dao.photoAnalysisSession())
+                assertEquals(name, PhotoAnalysisPhase.FAILED.name, failedPhoto.phase)
+                assertEquals(name, photo.completed, failedPhoto.completed)
+                assertEquals(name, photo.total, failedPhoto.total)
+                assertEquals(name, photo.skipped, failedPhoto.skipped)
+                assertTrue(name, failedPhoto.token != photo.token)
+            }
+        } finally {
+            sql.execSQL("DROP TRIGGER IF EXISTS preserve_prior_failed_photo_hashes")
+            sql.execSQL("DROP TRIGGER reject_photo_control_transition")
+            if (savedScan == null) sql.execSQL("DELETE FROM scan_session WHERE id = 1")
+            else dao.setSession(savedScan)
+            if (savedPhoto == null) sql.execSQL("DELETE FROM photo_analysis_session WHERE id = 1")
+            else dao.setPhotoAnalysisSession(savedPhoto)
+        }
+    }
 
     @Test fun cloudManagementAppearsOnlyInItsOwnTab() {
         val vm = AppViewModel(compose.activity.application)
