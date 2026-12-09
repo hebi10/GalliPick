@@ -45,6 +45,7 @@ internal const val CLOUD_PREVIEW_MAX_BYTES = 8L * 1024L * 1024L
 private const val RESUMABLE_PART_ATTEMPTS = 3
 private const val RESUMABLE_VERIFICATION_POLLS = 80
 private const val RESUMABLE_VERIFICATION_INTERVAL_MS = 15_000L
+private const val MAX_VERIFIED_GALLERY_UPLOADS = 512
 
 internal enum class CloudBackupPhase { READING_ORIGINAL, UPLOADING, VERIFYING }
 
@@ -64,12 +65,12 @@ internal class CloudBackupException(
 
 internal data class CloudAutoBackupTransfer(val folder: CloudAutoBackupFolder, val wifiNetwork: Network)
 
-internal data class RecentVerifiedCloudUpload(
-    val accountUid: String,
-    val uri: String,
-    val fingerprint: String,
-    val volumeVersion: String,
+internal data class VerifiedGalleryUpload(
+    val namespace: CloudBackupNamespace,
+    val match: VerifiedGalleryMatch,
 )
+
+private data class CloudBackupAttempt(val result: CloudBackupResult, val verifiedSha256: String? = null)
 
 internal fun failBackup(result: CloudBackupResult): Nothing = throw CloudBackupException(result)
 
@@ -92,8 +93,13 @@ internal class CloudBackup(
     private val _catalogRevision = MutableStateFlow(0L)
     val catalogRevision = _catalogRevision.asStateFlow()
     val usageRevision = usageChanges.asStateFlow()
-    private val _recentVerifiedUpload = MutableStateFlow<RecentVerifiedCloudUpload?>(null)
-    val recentVerifiedUpload = _recentVerifiedUpload.asStateFlow()
+    private val _verifiedGalleryUploads = MutableStateFlow(emptyList<VerifiedGalleryUpload>())
+    private val galleryUploads = _verifiedGalleryUploads.asStateFlow()
+    val verifiedGalleryUploads: StateFlow<List<VerifiedGalleryUpload>>
+        get() {
+            discardGalleryUploadsOutsideCurrentScope()
+            return galleryUploads
+        }
     val isPrivateVault: Boolean get() = transport.isPrivateVault
 
     fun canPreviewPhoto(original: CloudOriginal): Boolean =
@@ -157,19 +163,59 @@ internal class CloudBackup(
             forAccount(expectedUid, timeout, access.namespace) { check ->
                 if (resumable) transferResumable(item, mimeType, expectedUid, access.namespace, onProgress, onPhase, check)
                 else transfer(item, mimeType, expectedUid, access.namespace, automatic, onPhase, check)
-            }.also {
-                if (it == CloudBackupResult.VERIFIED) {
-                    _recentVerifiedUpload.value = RecentVerifiedCloudUpload(
-                        expectedUid, item.uri, item.fingerprint, item.volumeVersion,
-                    )
-                    _catalogRevision.update { current -> current + 1 }
-                    usageChanges.update { current -> current + 1 }
+            }.also { attempt ->
+                if (attempt.result == CloudBackupResult.VERIFIED) {
+                    try {
+                        attempt.verifiedSha256?.let { rememberVerifiedGalleryUpload(item, expectedUid, access.namespace, it) }
+                    } finally {
+                        _catalogRevision.update { current -> current + 1 }
+                        usageChanges.update { current -> current + 1 }
+                    }
                 }
-            }
+            }.result
         } catch (error: CloudBackupException) {
             error.result
         } finally {
             mutex.unlock()
+        }
+    }
+
+    private fun discardGalleryUploadsOutsideCurrentScope() {
+        val scope = _verifiedGalleryUploads.value.firstOrNull() ?: return
+        if (accessFor(scope.match.accountUid)?.namespace == scope.namespace) return
+        _verifiedGalleryUploads.update { recent ->
+            val latestScope = recent.firstOrNull()
+            if (latestScope != null && accessFor(latestScope.match.accountUid)?.namespace == latestScope.namespace) recent
+            else emptyList()
+        }
+    }
+
+    private suspend fun rememberVerifiedGalleryUpload(
+        item: MediaItem, uid: String, namespace: CloudBackupNamespace, sha256: String,
+    ) {
+        if (isPrivateVault || accessFor(uid)?.namespace != namespace) return
+        val current = try {
+            reader.current(item.uri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (!CloudGalleryMatchPolicy.sameDeviceOriginal(item, current)) return
+        val receipt = VerifiedGalleryUpload(namespace, VerifiedGalleryMatch(
+            accountUid = uid,
+            localUri = item.uri,
+            localFingerprint = item.fingerprint,
+            localVolumeVersion = item.volumeVersion,
+            cloudUploadId = "$sha256-${item.sizeBytes}",
+            sha256 = sha256,
+        ))
+        _verifiedGalleryUploads.update { recent ->
+            if (accessFor(uid)?.namespace != namespace) return@update recent
+            val others = recent.asSequence().filter {
+                it.namespace == namespace && it.match.accountUid == uid && it.match.localUri != item.uri
+            }.take(MAX_VERIFIED_GALLERY_UPLOADS - 1).toList()
+            listOf(receipt) + others
         }
     }
 
@@ -435,7 +481,7 @@ internal class CloudBackup(
         onProgress: (CloudBackupProgress) -> Unit,
         onPhase: (CloudBackupPhase) -> Unit,
         checkAccount: () -> Unit,
-    ): CloudBackupResult {
+    ): CloudBackupAttempt {
         fun checkUploadAccess() {
             checkAccount()
             val access = accessFor(uid)
@@ -466,7 +512,7 @@ internal class CloudBackup(
             beginToken, hash, item.sizeBytes, mimeType, item.displayName, CloudUploadMetadata.from(item),
         )
         checkAccount()
-        if (initialState == CloudResumableState.VERIFIED) return CloudBackupResult.VERIFIED
+        if (initialState == CloudResumableState.VERIFIED) return CloudBackupAttempt(CloudBackupResult.VERIFIED, hash)
         usageChanges.update { current -> current + 1 }
 
         var verification = initialState
@@ -488,7 +534,8 @@ internal class CloudBackup(
             verification = transport.finishResumable(upload.id, finishToken)
         }
         onPhase(CloudBackupPhase.VERIFYING)
-        return waitForResumableVerification(upload.id, uid, verification, checkAccount)
+        val result = waitForResumableVerification(upload.id, uid, verification, checkAccount)
+        return CloudBackupAttempt(result, hash.takeIf { result == CloudBackupResult.VERIFIED })
     }
 
     private suspend fun uploadResumablePart(
@@ -549,7 +596,7 @@ internal class CloudBackup(
         automatic: CloudAutoBackupTransfer?,
         onPhase: (CloudBackupPhase) -> Unit,
         checkAccount: () -> Unit,
-    ): CloudBackupResult {
+    ): CloudBackupAttempt {
         val requiredFolder = automatic?.folder
         var original: FileInputStream? = null
         return try {
@@ -605,13 +652,13 @@ internal class CloudBackup(
                 transport.finish(target.id, finishToken, namespace)
             }
             checkAccount()
-            CloudBackupResult.VERIFIED
+            CloudBackupAttempt(CloudBackupResult.VERIFIED, hash)
         } catch (error: CancellationException) {
             throw error
         } catch (error: CloudBackupException) {
-            error.result
+            CloudBackupAttempt(error.result)
         } catch (_: Exception) {
-            CloudBackupResult.FAILED
+            CloudBackupAttempt(CloudBackupResult.FAILED)
         } finally {
             original?.close()
         }

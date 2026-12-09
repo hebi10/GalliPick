@@ -436,12 +436,9 @@ internal fun FilesScreenContent(
                                     Text("$progress · ${cloudFiles.matchChecked}/${cloudFiles.matchTotal}",
                                         Modifier.weight(1f),
                                         color = Muted, style = MaterialTheme.typography.bodySmall)
-                                    if (cloudFiles.online && cloudFiles.catalogIssue == null &&
-                                        !cloudFiles.matchChecking && cloudFiles.matchChecked < cloudFiles.matchTotal) {
-                                        TextAction(
-                                            if (cloudFiles.matchFailed) "다시 비교" else "다음 비교",
-                                            cloudFiles.matchNext,
-                                        )
+                                    if (cloudFiles.online && cloudFiles.catalogIssue == null && cloudFiles.matchFailed &&
+                                        !cloudFiles.matchChecking) {
+                                        TextAction("다시 비교", cloudFiles.matchNext)
                                     }
                                 }
                             }
@@ -787,7 +784,6 @@ internal fun FilesScreenContent(
                         galleryLocalDetails = entry.device?.detailVersion()
                     }
                 },
-                preferCloud = sourceFilter == GallerySourceFilter.CLOUD,
                 offline = !cloudFiles.online,
                 autoLoadCloudThumbnails = autoLoadThumbnails,
                 mediaActive = detailCloud == null && galleryLocalDetails == null,

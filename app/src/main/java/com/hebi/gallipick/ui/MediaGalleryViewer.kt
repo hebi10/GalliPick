@@ -29,9 +29,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,7 +61,6 @@ internal fun MediaGalleryViewer(
     accountUid: String?,
     onDismiss: () -> Unit,
     onShowDetails: (GalleryEntry) -> Unit,
-    preferCloud: Boolean = false,
     offline: Boolean = false,
     autoLoadCloudThumbnails: Boolean = true,
     mediaActive: Boolean = true,
@@ -86,6 +88,9 @@ internal fun MediaGalleryViewer(
         val activeEntry = visibleEntries[currentPage]
         val loadCloudThumbnails = autoLoadCloudThumbnails && !offline
         val regularBackup = backup?.takeUnless { it.isPrivateVault }
+        val canSwitchSource = activeEntry.device != null && activeEntry.cloud != null &&
+            accountUid != null && regularBackup != null
+        var showCloudOriginal by remember(activeEntry.key, canSwitchSource) { mutableStateOf(false) }
         LaunchedEffect(activeEntry) { onCurrentEntryChange(activeEntry) }
         LaunchedEffect(currentPage) {
             val layout = thumbnailStrip.layoutInfo
@@ -116,6 +121,13 @@ internal fun MediaGalleryViewer(
                         }
                         TextAction("세부정보", { onShowDetails(activeEntry) })
                     }
+                    if (canSwitchSource) {
+                        TextAction(
+                            if (showCloudOriginal) "기기 원본" else "클라우드 원본",
+                            { showCloudOriginal = !showCloudOriginal },
+                            Modifier.align(Alignment.End).padding(end = 8.dp),
+                        )
+                    }
                     HorizontalPager(
                         state = pager,
                         modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("media-gallery-pager"),
@@ -123,9 +135,9 @@ internal fun MediaGalleryViewer(
                     ) { index ->
                         val entry = visibleEntries[index]
                         if (index == currentPage && (mediaActive || entry.kind != MediaKind.VIDEO)) {
-                            GalleryMediaPage(entry, regularBackup, accountUid, preferCloud, offline)
+                            GalleryMediaPage(entry, regularBackup, accountUid, showCloudOriginal, offline)
                         } else {
-                            GalleryMediaThumbnail(entry, regularBackup, accountUid, preferCloud, loadCloudThumbnails,
+                            GalleryMediaThumbnail(entry, regularBackup, accountUid, loadCloudThumbnails,
                                 Modifier.fillMaxSize(), ContentScale.Fit)
                         }
                     }
@@ -146,7 +158,7 @@ internal fun MediaGalleryViewer(
                                     })
                                     .semantics { contentDescription = "축소판: ${entry.displayName}" },
                             ) {
-                                GalleryMediaThumbnail(entry, regularBackup, accountUid, preferCloud, loadCloudThumbnails,
+                                GalleryMediaThumbnail(entry, regularBackup, accountUid, loadCloudThumbnails,
                                     Modifier.fillMaxSize(), ContentScale.Crop)
                                 if (selected) Box(Modifier.fillMaxSize().border(2.dp, Primary, shape))
                             }
@@ -163,10 +175,10 @@ private fun GalleryMediaPage(
     entry: GalleryEntry,
     backup: CloudBackup?,
     accountUid: String?,
-    preferCloud: Boolean,
+    showCloudOriginal: Boolean,
     offline: Boolean,
 ) {
-    val local = entry.device.takeUnless { preferCloud && entry.cloud != null }
+    val local = entry.device.takeUnless { showCloudOriginal }
     val cloud = entry.cloud
     val page = Modifier.fillMaxSize()
     if (local != null) {
@@ -188,12 +200,11 @@ private fun GalleryMediaThumbnail(
     entry: GalleryEntry,
     backup: CloudBackup?,
     accountUid: String?,
-    preferCloud: Boolean,
     autoLoad: Boolean,
     modifier: Modifier,
     contentScale: ContentScale,
 ) {
-    val local = entry.device.takeUnless { preferCloud && entry.cloud != null }
+    val local = entry.device
     if (local != null) {
         Box(modifier.background(Panel)) {
             MediaThumbnail(local, Modifier.fillMaxSize(), contentScale, contentDescription = null)

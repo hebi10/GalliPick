@@ -43,6 +43,10 @@ import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupProgress
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
+import com.hebi.gallipick.data.cloud.CloudGallerySnapshot
+import com.hebi.gallipick.data.cloud.CloudOriginal
+import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
+import com.hebi.gallipick.domain.MediaHasher
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -442,6 +446,62 @@ class ReferenceNavigationFlowTest {
             photoThumbnail.performClick().assertIsSelected()
         } finally {
             photoFile.delete()
+            videoFile.delete()
+        }
+    }
+
+    @Test fun cloudTabPlaysAVerifiedPairFromThePhoneByDefault() {
+        val videoFile = File.createTempFile("paired-gallery-video-", ".mp4", compose.activity.cacheDir)
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("preview-clip.mp4").use { input ->
+                videoFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            val uid = "paired-library-test"
+            val video = MediaItem(Uri.fromFile(videoFile).toString(), 22L, "viewer-test", "paired.mp4",
+                MediaKind.VIDEO, "video/mp4", "Movies/", videoFile.length(), 160, 90, 0L, 0L, 0L, 0L,
+                generationModified = 1, volumeVersion = "paired-library-version")
+            val sha256 = videoFile.inputStream().use { MediaHasher.sha256(it) }
+            val cloud = CloudOriginal("$sha256-${video.sizeBytes}", video.displayName,
+                video.mimeType, video.sizeBytes, sha256, 1730000000000)
+            val proof = VerifiedGalleryMatch(uid, video.uri, video.fingerprint, video.volumeVersion, cloud.uploadId, sha256)
+            val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity(uid, null, null))
+            val backup = CloudBackup(compose.activity, account, { uid }, { error("The account is offline") },
+                CloudBackupTransport("https://fixture.invalid", emptySet()))
+            compose.setContent {
+                GalliPickTheme {
+                    FilesScreenContent(
+                        state = AppUiState(access = MediaAccess.FULL, items = listOf(video),
+                            filtered = listOf(video), catalogReady = true),
+                        wide = false, trash = {}, open = {}, requestAccess = {},
+                        actions = FilesScreenActions(
+                            setFilter = {}, selectAll = {}, toggleSelection = {}, clearSelection = {},
+                            savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
+                        ),
+                        cloudFiles = CloudFilesUiState(enabled = true, accountUid = uid, backup = backup,
+                            snapshot = CloudGallerySnapshot(uid, listOf(cloud)), online = false,
+                            verifiedMatches = listOf(proof)),
+                        openedFromCloudLibrary = true,
+                    )
+                }
+            }
+            compose.onAllNodesWithText(video.displayName).assertCountEquals(1)
+            compose.onNodeWithContentDescription("클라우드에 보관됨").assertIsDisplayed()
+            compose.onNodeWithText(video.displayName).performClick()
+            compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+            val play = hasText("재생") and isEnabled()
+            compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(play).performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("일시정지").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("일시정지").assertIsDisplayed()
+            compose.onNodeWithText("클라우드 원본").performClick()
+            compose.onNodeWithText("인터넷 연결이 필요합니다.").assertIsDisplayed()
+            compose.onNodeWithText("기기 원본").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(play).assertIsDisplayed()
+            compose.onNodeWithContentDescription("뒤로").performClick()
+        } finally {
             videoFile.delete()
         }
     }

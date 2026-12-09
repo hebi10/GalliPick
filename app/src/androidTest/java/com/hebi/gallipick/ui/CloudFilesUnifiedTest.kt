@@ -2,6 +2,8 @@ package com.hebi.gallipick.ui
 
 import android.content.ContentUris
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Box
@@ -14,12 +16,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -53,6 +58,7 @@ import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
 import com.hebi.gallipick.data.cloud.CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES
 import com.hebi.gallipick.data.cloud.cloudBackupNetworkError
 import com.hebi.gallipick.domain.MediaFilter
+import com.hebi.gallipick.domain.MediaHasher
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import java.io.File
@@ -106,6 +112,9 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithText("local-photo.jpg").assertDoesNotExist()
         compose.onNodeWithText("cloud-holiday.jpg").performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithText("지금은 클라우드 원본을 열 수 없습니다.").assertIsDisplayed()
+        compose.onNodeWithText("기기 원본").assertDoesNotExist()
+        compose.onNodeWithContentDescription("사진 미리보기: local-photo.jpg").assertDoesNotExist()
         compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
         compose.onNodeWithText("사진 정보").assertDoesNotExist()
@@ -376,43 +385,72 @@ class CloudFilesUnifiedTest {
     }
 
     @Test fun verifiedDeviceAndCloudPairOpensGalleryFromEitherLocation() {
-        val device = local.copy(volumeVersion = "version-one", generationModified = 1)
-        val proof = VerifiedGalleryMatch(
-            "owner", device.uri, device.fingerprint, device.volumeVersion, saved.uploadId, saved.sha256,
-        )
-        val state = AppUiState(access = MediaAccess.FULL, items = listOf(device), filtered = listOf(device))
-        val cloudOpened = mutableStateOf(false)
-        compose.setContent {
-            GalliPickTheme {
-                Surface(Modifier.requiredSize(420.dp, 850.dp)) {
-                    FilesScreenContent(
-                        state = state, wide = false, trash = {}, open = {}, requestAccess = {},
-                        actions = actions(),
-                        cloudFiles = cloudState().copy(verifiedMatches = listOf(proof)),
-                        openCloud = { cloudOpened.value = true },
-                    )
+        val fixture = File.createTempFile("verified-pair-", ".jpg", compose.activity.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.BLUE)
+                fixture.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            val hash = fixture.inputStream().use { MediaHasher.sha256(it) }
+            val original = saved.copy(uploadId = "$hash-${fixture.length()}", sha256 = hash, sizeBytes = fixture.length())
+            val device = local.copy(uri = Uri.fromFile(fixture).toString(), volumeVersion = "version-one",
+                generationModified = 1, width = 64, height = 48, sizeBytes = fixture.length())
+            val proof = VerifiedGalleryMatch(
+                "owner", device.uri, device.fingerprint, device.volumeVersion, original.uploadId, original.sha256,
+            )
+            val state = AppUiState(access = MediaAccess.FULL, items = listOf(device), filtered = listOf(device))
+            val identity = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity("owner", null, null))
+            val backup = checkNotNull(fakeCatalogConnection(identity).backup)
+            val cloud = cloudState().copy(snapshot = CloudGallerySnapshot("owner", listOf(original)),
+                backup = backup, verifiedMatches = listOf(proof), online = false, unmetered = false, cachedCatalog = true)
+            val cloudOpened = mutableStateOf(false)
+            compose.setContent {
+                GalliPickTheme {
+                    Surface(Modifier.requiredSize(420.dp, 850.dp)) {
+                        FilesScreenContent(
+                            state = state, wide = false, trash = {}, open = {}, requestAccess = {},
+                            actions = actions(), cloudFiles = cloud, openCloud = { cloudOpened.value = true },
+                        )
+                    }
                 }
             }
-        }
-        compose.onNodeWithText("local-photo.jpg").performClick()
-        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
-        compose.onNodeWithText("파일 상세").assertDoesNotExist()
-        compose.onNodeWithText("세부정보").performClick()
-        compose.onNodeWithText("파일 상세").assertIsDisplayed()
-        compose.onNodeWithContentDescription("닫기").performClick()
-        compose.onNodeWithContentDescription("뒤로").performClick()
 
-        chooseSource("cloud")
-        compose.onNodeWithText("local-photo.jpg").assertExists()
-        compose.onNodeWithContentDescription("클라우드에 보관됨").assertExists()
-        compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
-        compose.onNodeWithText("local-photo.jpg").performClick()
-        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
-        compose.onNodeWithText("파일 상세").assertDoesNotExist()
-        compose.onNodeWithText("세부정보").performClick()
-        compose.onNodeWithText("파일 상세").assertIsDisplayed()
-        compose.onNodeWithText("보관 완료").assertExists()
-        compose.runOnIdle { assertFalse(cloudOpened.value) }
+            for (source in listOf("all", "cloud")) {
+                chooseSource(source)
+                compose.onAllNodesWithText(device.displayName).assertCountEquals(1)
+                compose.onAllNodesWithContentDescription("클라우드에 보관됨").assertCountEquals(1)
+                compose.onNodeWithText(original.displayName).assertDoesNotExist()
+
+                compose.onNodeWithText(device.displayName).performClick()
+                compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+                compose.onNodeWithText("파일 상세").assertDoesNotExist()
+                waitForDevicePhoto(device.displayName)
+                compose.onNodeWithText("클라우드 원본").assertIsDisplayed()
+
+                if (source == "cloud") {
+                    compose.onNodeWithText("클라우드 원본").performClick()
+                    compose.onNodeWithText("인터넷 연결이 필요합니다. 연결 후 다시 시도해 주세요.").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("사진 미리보기: ${device.displayName}").assertDoesNotExist()
+                    compose.onNodeWithText("기기 원본").performClick()
+                    waitForDevicePhoto(device.displayName)
+                }
+
+                compose.onNodeWithText("세부정보").performClick()
+                compose.onNodeWithText("파일 상세").assertIsDisplayed()
+                compose.onNodeWithText("보관 완료").assertExists()
+                if (source == "cloud") {
+                    compose.onNodeWithText(original.displayName).assertIsDisplayed()
+                    compose.onNodeWithText("닫기").performClick()
+                } else compose.onNodeWithContentDescription("닫기").performClick()
+                compose.onNodeWithContentDescription("뒤로").performClick()
+            }
+            compose.runOnIdle { assertFalse(cloudOpened.value) }
+        } finally {
+            fixture.delete()
+        }
     }
 
     @Test fun cloudOnlyNeverExposesDeviceTrashForStaleSelectedFiles() {
@@ -779,6 +817,14 @@ class CloudFilesUnifiedTest {
             productionAccess = access,
         )
         return CloudAccountConnection(CloudAccountSession(backend), backup, productionBackupAccess = access) { error("No account picker") }
+    }
+
+    private fun waitForDevicePhoto(name: String) {
+        val description = "사진 미리보기: $name"
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription(description).assertIsDisplayed()
     }
 
     private fun chooseSource(source: String) {

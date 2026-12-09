@@ -285,8 +285,8 @@ class CloudResumableTransportDeviceTest {
         val stage = "https://storage.googleapis.com/$storageBucket/${namespace.objectPrefix}/" +
             "$ownerHash/v2/staging/$uploadId/$transferId/parts"
 
-        fun beginRequest(nextPartIndex: Int) = Request("$callableEndpoint/beginBackup", "POST", result(
-            "state" to "RESUMABLE", "uploadId" to uploadId, "transferId" to transferId,
+        fun beginRequest(nextPartIndex: Int, state: String = "RESUMABLE") = Request("$callableEndpoint/beginBackup", "POST", result(
+            "state" to state, "uploadId" to uploadId, "transferId" to transferId,
             "partSizeBytes" to uploadPartBytes, "partCount" to 2, "nextPartIndex" to nextPartIndex,
         )) { request ->
             assertEquals(uploadHash, request.getString("sha256"))
@@ -352,7 +352,7 @@ class CloudResumableTransportDeviceTest {
                 interruptedProgress)
             assertTrue("The interrupted transfer must stop before finish or verification", calls.isEmpty())
             assertEquals(0L, backup.catalogRevision.value)
-            assertNull(backup.recentVerifiedUpload.value)
+            assertTrue(backup.verifiedGalleryUploads.value.isEmpty())
 
             calls.addLast(beginRequest(nextPartIndex = 1))
             calls.enqueuePart(1, finalPartBytes)
@@ -364,7 +364,7 @@ class CloudResumableTransportDeviceTest {
             )) {
                 assertEquals(uploadId, it.getString("uploadId"))
                 assertEquals(0L, backup.catalogRevision.value)
-                assertNull(backup.recentVerifiedUpload.value)
+                assertTrue(backup.verifiedGalleryUploads.value.isEmpty())
             })
             val resumedProgress = mutableListOf<CloudBackupProgress>()
             assertEquals(CloudBackupResult.VERIFIED, backup.upload(item, uid, onProgress = resumedProgress::add))
@@ -372,8 +372,15 @@ class CloudResumableTransportDeviceTest {
                 resumedProgress)
             assertTrue("The resumed transfer must use only the remaining requests", calls.isEmpty())
             assertEquals(1L, backup.catalogRevision.value)
-            assertEquals(uid, backup.recentVerifiedUpload.value?.accountUid)
-            assertEquals(item.uri, backup.recentVerifiedUpload.value?.uri)
+            val receipt = VerifiedGalleryUpload(namespace, VerifiedGalleryMatch(
+                uid, item.uri, item.fingerprint, item.volumeVersion, uploadId, uploadHash,
+            ))
+            assertEquals(listOf(receipt), backup.verifiedGalleryUploads.value)
+
+            calls.addLast(beginRequest(nextPartIndex = 2, state = "VERIFIED"))
+            assertEquals(CloudBackupResult.VERIFIED, backup.upload(item, uid))
+            assertTrue("The already verified upload must not send any parts", calls.isEmpty())
+            assertEquals(listOf(receipt), backup.verifiedGalleryUploads.value)
         } finally {
             resolver.delete(uri, null, null)
         }
@@ -395,6 +402,78 @@ class CloudResumableTransportDeviceTest {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val bytes = assets.open("preview-baseline.mp4").use { it.readBytes() }
         verifyOrdinaryMedia("fixture.mp4", mime, bytes)
+    }
+
+    @Test fun wholeBackupRetainsProofsForUnchangedRowsIncludingAlreadyVerifiedUploads() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val resolver = context.contentResolver
+        val assetNames = listOf("preview-baseline.mp4", "store-coast-preview.mp4")
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val namespace = CloudBackupNamespace.DEVELOPMENT
+        val ownerHash = MediaHasher.sha256(uid.byteInputStream())
+        val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity(uid, null, null))
+        val calls = ArrayDeque<Request>()
+        val backup = CloudBackup(context, account, { account.value?.uid }, { auth }, scriptedTransport(calls))
+        val inserted = mutableListOf<android.net.Uri>()
+        val expected = mutableListOf<VerifiedGalleryUpload>()
+        try {
+            for ((index, asset) in assetNames.withIndex()) {
+                val bytes = instrumentation.context.assets.open(asset).use { it.readBytes() }
+                val hash = bytes.inputStream().use { MediaHasher.sha256(it) }
+                val size = bytes.size.toLong()
+                val uploadId = "$hash-$size"
+                val name = "gallipick-upload-proof-${System.nanoTime()}-$index.mp4"
+                val uri = checkNotNull(resolver.insert(collection, ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/GalliPick_TEST/")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }))
+                inserted += uri
+                checkNotNull(resolver.openOutputStream(uri)).use { it.write(bytes) }
+                assertEquals(1, resolver.update(uri, ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null))
+                val item = checkNotNull(MediaStoreReader(context).current(uri.toString()))
+                val url = "https://storage.googleapis.com/$storageBucket/${namespace.objectPrefix}/" +
+                    "$ownerHash/$uploadId?X-Goog-Signature=fixture"
+                val headers = mapOf(
+                    "Content-Type" to mime,
+                    "x-goog-content-length-range" to "$size,$size",
+                    "x-goog-if-generation-match" to "0",
+                )
+                val reply = if (index == 0) result(
+                    "state" to "UPLOAD", "uploadId" to uploadId, "uploadUrl" to url, "headers" to JSONObject(headers),
+                ) else result("state" to "VERIFIED", "uploadId" to uploadId)
+                calls.addLast(Request("$callableEndpoint/beginBackup", "POST", reply, protocolVersion = 1) {
+                    assertEquals(hash, it.getString("sha256"))
+                    assertEquals(size, it.getLong("sizeBytes"))
+                    assertEquals(name, it.getString("displayName"))
+                })
+                if (index == 0) {
+                    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    calls.addLast(Request(url, "PUT", size = size, headers = headers, digest = digest))
+                    calls.addLast(Request("$callableEndpoint/finishBackup", "POST", result("state" to "VERIFIED"),
+                        protocolVersion = 1) {
+                        assertEquals(uploadId, it.getString("uploadId"))
+                        assertTrue(backup.verifiedGalleryUploads.value.isEmpty())
+                    })
+                }
+                assertEquals(CloudBackupResult.VERIFIED, backup.upload(item, uid))
+                assertTrue("Only the first upload requires a PUT", calls.isEmpty())
+                expected.add(0, VerifiedGalleryUpload(namespace, VerifiedGalleryMatch(
+                    uid, item.uri, item.fingerprint, item.volumeVersion, uploadId, hash,
+                )))
+                assertEquals(expected, backup.verifiedGalleryUploads.value)
+            }
+            account.value = CloudAccountIdentity("different-fixture-owner", null, null)
+            assertTrue(backup.verifiedGalleryUploads.value.isEmpty())
+            account.value = CloudAccountIdentity(uid, null, null)
+            assertTrue(backup.verifiedGalleryUploads.value.isEmpty())
+        } finally {
+            inserted.forEach { resolver.delete(it, null, null) }
+        }
     }
 
     @Test fun verifiedMp4ProgressivelyDecodedIntoAScaledCloudThumbnail() = runBlocking {
