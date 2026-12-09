@@ -453,7 +453,7 @@ class ReferenceNavigationFlowTest {
     @Test fun cloudTabPlaysAVerifiedPairFromThePhoneByDefault() {
         val videoFile = File.createTempFile("paired-gallery-video-", ".mp4", compose.activity.cacheDir)
         try {
-            InstrumentationRegistry.getInstrumentation().context.assets.open("preview-clip.mp4").use { input ->
+            InstrumentationRegistry.getInstrumentation().context.assets.open("preview-baseline.mp4").use { input ->
                 videoFile.outputStream().use { output -> input.copyTo(output) }
             }
             val uid = "paired-library-test"
