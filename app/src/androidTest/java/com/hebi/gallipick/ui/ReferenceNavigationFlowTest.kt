@@ -364,13 +364,17 @@ class ReferenceNavigationFlowTest {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             fun installUpload(): CloudManualUpload {
                 val controller = AtomicReference<CloudManualUpload>()
+                val installed = CountDownLatch(1)
                 scenario.onActivity { activity ->
                     activity.setContent {
                         val upload = rememberCloudManualUpload(activity)
-                        SideEffect { controller.set(upload) }
+                        SideEffect {
+                            controller.set(upload)
+                            installed.countDown()
+                        }
                     }
                 }
-                instrumentation.waitForIdleSync()
+                assertTrue("Upload controller was installed in the activity", installed.await(5, TimeUnit.SECONDS))
                 return checkNotNull(controller.get())
             }
 

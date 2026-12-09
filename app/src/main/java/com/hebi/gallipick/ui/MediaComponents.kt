@@ -291,7 +291,7 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     if (backedUp) {
                         if (cloudOnly) keepOnlyCloud?.invoke()
                     } else {
-                        upload.start(owner, item, keepOnlyCloud.takeIf { cloudOnly }) { onProgress, onPhase ->
+                        upload.start(owner, item, removeDeviceCopyAfterVerification = cloudOnly && keepOnlyCloud != null) { onProgress, onPhase ->
                             cloudBackup.upload(item, owner.uid, onProgress = onProgress, onPhase = onPhase)
                         }
                     }

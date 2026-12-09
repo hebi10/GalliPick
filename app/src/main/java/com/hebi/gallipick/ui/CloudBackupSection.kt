@@ -47,7 +47,6 @@ import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountIdentity
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupAccess
-import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.domain.MediaItem
@@ -191,7 +190,7 @@ private fun CloudStorageOption(
 internal fun CloudBackupSection(
     connection: CloudAccountConnection,
     state: AppUiState,
-    onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
+    cloudOnlyAvailable: Boolean = false,
     requestAccess: () -> Unit,
 ) {
     val backup = connection.backup ?: return
@@ -202,7 +201,7 @@ internal fun CloudBackupSection(
     key(uid, access.namespace) {
         if (access.allowsManualUpload(System.currentTimeMillis())) {
             CloudBackupControls(backup, uid, access, state, requestAccess, account.transferAccountLabel,
-                onKeepOnlyCloud = onKeepOnlyCloud?.let { request -> { item -> request(item, uid, access.namespace) } })
+                cloudOnlyAvailable = cloudOnlyAvailable)
         }
         else CloudAccountCard {
             CloudStatusMessage("새 백업을 추가할 수 없습니다. 요금제·결제에서 구독 상태와 남은 공간을 확인해 주세요.")
@@ -219,7 +218,7 @@ internal fun CloudBackupControls(
     requestAccess: () -> Unit,
     accountLabel: String,
     privateVault: Boolean = false,
-    onKeepOnlyCloud: ((MediaItem) -> Unit)? = null,
+    cloudOnlyAvailable: Boolean = false,
 ) {
     val owner = CloudManualUploadOwner(uid, access.namespace)
     val sharedUpload = if (privateVault) null else LocalCloudManualUpload.current
@@ -249,16 +248,13 @@ internal fun CloudBackupControls(
     val result = displayedUpload?.result
     val paused = displayedUpload?.paused == true
     val startUpload: (MediaItem, Boolean) -> Unit = { original, cloudOnly ->
-        val onVerified = onKeepOnlyCloud?.takeIf { cloudOnly }?.let { keepOnlyCloud ->
-            { keepOnlyCloud(original) }
-        }
-        if (upload.start(owner, original, onVerified) { onProgress, onPhase ->
+        if (upload.start(owner, original, removeDeviceCopyAfterVerification = cloudOnly && cloudOnlyAvailable) { onProgress, onPhase ->
                 backup.upload(original, uid, onProgress = onProgress, onPhase = onPhase)
             }) {
             selection = null
         }
     }
-    if (showStorageChoice && currentSelection != null && onKeepOnlyCloud != null &&
+    if (showStorageChoice && currentSelection != null && cloudOnlyAvailable &&
         !state.loading && state.catalogError == null
     ) {
         CloudStorageChoiceDialog(
@@ -317,7 +313,7 @@ internal fun CloudBackupControls(
         }
         if (currentSelection != null) {
             Text(currentSelection.displayName, style = MaterialTheme.typography.bodyMedium)
-            if (onKeepOnlyCloud == null) {
+            if (!cloudOnlyAvailable) {
                 CloudOriginalTransferNotice(
                     accountLabel, bytesLabel(currentSelection.sizeBytes), privateVault, access.lastKnownRemainingBytes,
                 )
@@ -329,7 +325,7 @@ internal fun CloudBackupControls(
                     else -> if (selectedResumable) "이어서 올리기" else "원본 백업 다시 시도"
                 },
                 {
-                    if (onKeepOnlyCloud != null) showStorageChoice = true
+                    if (cloudOnlyAvailable) showStorageChoice = true
                     else startUpload(currentSelection, false)
                 },
                 Modifier.fillMaxWidth(),

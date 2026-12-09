@@ -1,7 +1,9 @@
 package com.hebi.gallipick.data.cloud
 
+import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -31,6 +33,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.hebi.gallipick.data.MediaStoreReader
 import com.hebi.gallipick.domain.MediaHasher
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
@@ -48,9 +51,11 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.SequenceInputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.util.concurrent.CopyOnWriteArrayList
@@ -108,11 +113,15 @@ class CloudResumableTransportDeviceTest {
         compose.setContent {
             GalliPickTheme {
                 val manualUpload = rememberCloudManualUpload()
+                val result = manualUpload.stateFor(owner)?.result
+                LaunchedEffect(result) {
+                    if (result == CloudBackupResult.VERIFIED) verified.complete(Unit)
+                }
                 CompositionLocalProvider(LocalCloudManualUpload provides manualUpload) {
                     CloudScreen(connection) { route ->
                         if (route == CloudRoute.BACKUP) {
                             TextAction("전송 시작", {
-                                manualUpload.start(owner, item, onVerified = { verified.complete(Unit) }) { _, phase ->
+                                manualUpload.start(owner, item) { _, phase ->
                                     phase(CloudBackupPhase.UPLOADING)
                                     releasePart.await()
                                     CloudBackupResult.VERIFIED
@@ -242,6 +251,132 @@ class CloudResumableTransportDeviceTest {
         assertEquals(CloudResumableState.VERIFYING, transport.finishResumable(upload.id, auth))
         assertEquals(CloudResumableState.VERIFIED, transport.resumableStatus(upload.id, auth))
         assertTrue("Every scripted request must be used", calls.isEmpty())
+    }
+
+    @Test fun interruptedMultipartTransferResumesWithoutResendingTheCommittedPart() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val resolver = context.contentResolver
+        val displayName = "gallipick-resume-fixture-${System.nanoTime()}.mp4"
+        val clip = instrumentation.context.assets.open("preview-baseline.mp4").use { it.readBytes() }
+        // Extend the playable fixture with an MP4 free atom so MediaStore can read it as video.
+        val prefix = clip + ByteBuffer.allocate(8).putInt((totalBytes - clip.size).toInt())
+            .put("free".encodeToByteArray()).array()
+        fun openFixture(): InputStream = SequenceInputStream(prefix.inputStream(), original().also {
+            assertEquals(prefix.size.toLong(), it.skip(prefix.size.toLong()))
+        })
+        val uploadHash = openFixture().use { MediaHasher.sha256(it) }
+        val firstPartDigest = openFixture().use { input ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(64 * 1024)
+            var remaining = uploadPartBytes
+            while (remaining > 0) {
+                val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                check(count > 0)
+                digest.update(buffer, 0, count)
+                remaining -= count
+            }
+            digest.digest()
+        }
+        val lastPartDigest = repeatedDigest(32, finalPartBytes)
+        val uploadId = "$uploadHash-$totalBytes"
+        val ownerHash = MediaHasher.sha256(uid.byteInputStream())
+        val namespace = CloudBackupNamespace.PRODUCTION
+        val stage = "https://storage.googleapis.com/$storageBucket/${namespace.objectPrefix}/" +
+            "$ownerHash/v2/staging/$uploadId/$transferId/parts"
+
+        fun beginRequest(nextPartIndex: Int) = Request("$callableEndpoint/beginBackup", "POST", result(
+            "state" to "RESUMABLE", "uploadId" to uploadId, "transferId" to transferId,
+            "partSizeBytes" to uploadPartBytes, "partCount" to 2, "nextPartIndex" to nextPartIndex,
+        )) { request ->
+            assertEquals(uploadHash, request.getString("sha256"))
+            assertEquals(totalBytes, request.getLong("sizeBytes"))
+            assertEquals(displayName, request.getString("displayName"))
+        }
+
+        fun ArrayDeque<Request>.enqueuePart(index: Int, size: Long, status: Int = HttpURLConnection.HTTP_OK) {
+            val partUrl = "$stage/$index?X-Goog-Signature=fixture"
+            val headers = mapOf(
+                "Content-Type" to mime,
+                "x-goog-content-length-range" to "$size,$size",
+                "x-goog-if-generation-match" to "0",
+            )
+            addLast(Request("$callableEndpoint/getBackupPart", "POST", result(
+                "state" to "UPLOAD", "offsetBytes" to index * uploadPartBytes, "sizeBytes" to size,
+                "uploadUrl" to partUrl, "headers" to JSONObject(headers),
+            )) { request ->
+                assertEquals(uploadId, request.getString("uploadId"))
+                assertEquals(index, request.getInt("partIndex"))
+            })
+            addLast(Request(partUrl, "PUT", status = status, size = size, headers = headers,
+                digest = if (index == 0) firstPartDigest else lastPartDigest))
+        }
+
+        val product = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)
+        val access = CloudBackupAccessState(currentUid = { uid }).apply {
+            observe(uid, CloudBillingPlan(
+                enabled = true, products = listOf(product), activeProductId = product.productId,
+                activeBasePlanId = product.basePlanId, quotaBytes = product.quotaBytes, expiresAtMs = Long.MAX_VALUE,
+                testPurchasesOnly = false, backupAvailable = true, maxOriginalBytes = uploadPartBytes,
+                backupObjectPrefix = namespace.objectPrefix, cloudReadAllowed = true,
+                supportsResumableTransfers = true, resumableUploadAllowed = true,
+            ))
+        }
+        val calls = ArrayDeque<Request>().apply {
+            addLast(beginRequest(nextPartIndex = 0))
+            enqueuePart(0, uploadPartBytes)
+            repeat(3) { enqueuePart(1, finalPartBytes, HttpURLConnection.HTTP_UNAVAILABLE) }
+        }
+        val backup = CloudBackup(context, MutableStateFlow(CloudAccountIdentity(uid, null, null)), { uid },
+            { accountUid -> assertEquals(uid, accountUid); auth }, scriptedTransport(calls), access)
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = checkNotNull(resolver.insert(collection, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/GalliPick_TEST/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }))
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { output ->
+                openFixture().use { input -> assertEquals(totalBytes, input.copyTo(output)) }
+            }
+            assertEquals(1, resolver.update(uri, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null))
+            val item = checkNotNull(MediaStoreReader(context).current(uri.toString()))
+            assertEquals(totalBytes, item.sizeBytes)
+
+            val interruptedProgress = mutableListOf<CloudBackupProgress>()
+            assertEquals(CloudBackupResult.NETWORK_ERROR, backup.upload(item, uid, onProgress = interruptedProgress::add))
+            assertEquals(listOf(CloudBackupProgress(0, totalBytes), CloudBackupProgress(uploadPartBytes, totalBytes)),
+                interruptedProgress)
+            assertTrue("The interrupted transfer must stop before finish or verification", calls.isEmpty())
+            assertEquals(0L, backup.catalogRevision.value)
+            assertNull(backup.recentVerifiedUpload.value)
+
+            calls.addLast(beginRequest(nextPartIndex = 1))
+            calls.enqueuePart(1, finalPartBytes)
+            calls.addLast(Request("$callableEndpoint/finishBackup", "POST", result(
+                "uploadId" to uploadId, "state" to "VERIFYING",
+            )) { assertEquals(uploadId, it.getString("uploadId")) })
+            calls.addLast(Request("$callableEndpoint/getBackupStatus", "POST", result(
+                "uploadId" to uploadId, "state" to "VERIFIED",
+            )) {
+                assertEquals(uploadId, it.getString("uploadId"))
+                assertEquals(0L, backup.catalogRevision.value)
+                assertNull(backup.recentVerifiedUpload.value)
+            })
+            val resumedProgress = mutableListOf<CloudBackupProgress>()
+            assertEquals(CloudBackupResult.VERIFIED, backup.upload(item, uid, onProgress = resumedProgress::add))
+            assertEquals(listOf(CloudBackupProgress(uploadPartBytes, totalBytes), CloudBackupProgress(totalBytes, totalBytes)),
+                resumedProgress)
+            assertTrue("The resumed transfer must use only the remaining requests", calls.isEmpty())
+            assertEquals(1L, backup.catalogRevision.value)
+            assertEquals(uid, backup.recentVerifiedUpload.value?.accountUid)
+            assertEquals(item.uri, backup.recentVerifiedUpload.value?.uri)
+        } finally {
+            resolver.delete(uri, null, null)
+        }
     }
 
     @Test fun ordinaryJpegAppearsInTheCatalogAfterVerificationAndRestoresTheOriginal() = runBlocking {
