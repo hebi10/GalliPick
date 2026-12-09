@@ -67,9 +67,10 @@ def tap(*labels, seconds=45, enabled=False):
 
 
 def active_video_position(hierarchy):
-    """Require correct preview, enabled pause button and actual playback progress."""
+    """Require the correct gallery item, enabled pause and advancing playback."""
     if (find_control(hierarchy, VIDEO) is None
-            or find_control(hierarchy, "미리보기 닫기") is None
+            or find_control(hierarchy, "뒤로") is None
+            or find_control(hierarchy, "파일 정보") is None
             or find_control(hierarchy, "일시정지", enabled=True) is None):
         return None
     for node in ElementTree.fromstring(hierarchy).iter("node"):
@@ -352,20 +353,20 @@ def main():
             wait_label("보호 해제")
             tap("미리보기")
             wait_label("사진 미리보기: " + PHOTO_A)
-            tap("미리보기 닫기")
-            tap("닫기")
+            wait_label("파일 정보")
+            tap("뒤로")
             tap(VIDEO)
             wait_label("파일 상세")
             wait_label(VIDEO)
             tap("미리보기")
-            wait_label("미리보기 닫기")
+            wait_label("파일 정보")
             wait_label(VIDEO)
             tap("재생", seconds=60, enabled=True)
             wait_for_video_progress()
             tap("일시정지", seconds=15, enabled=True)
             wait_label("재생", enabled=True)
-            tap("미리보기 닫기")
-            tap("닫기")
+            tap("뒤로")
+            wait_label("파일")
             force_stop()
             after = database_snapshot()
             verify_upgrade(before, after, preferences_before, preference_snapshot())
