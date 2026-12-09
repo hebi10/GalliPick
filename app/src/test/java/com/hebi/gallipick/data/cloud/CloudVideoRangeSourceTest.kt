@@ -52,6 +52,23 @@ class CloudVideoRangeSourceTest {
     }
 
     @Test
+    fun boundedPlaybackReadsEndAtTheRequestedByteAndSeekDoesNotReuseAWiderRange() {
+        val requests = mutableListOf<RangeConnection>()
+        CloudVideoRangeSource(capability(), 8) { RangeConnection().also(requests::add) }.use { source ->
+            val bytes = ByteArray(4)
+            assertEquals(1, source.readAt(0, bytes, 0, 1))
+            assertEquals(2, source.readAt(1, bytes, 0, bytes.size, through = 2))
+            assertEquals("bc", bytes.decodeToString(0, 2))
+            assertEquals(-1, source.readAt(3, bytes, 0, bytes.size, through = 2))
+            assertEquals(2, source.readAt(5, bytes, 0, bytes.size, through = 6))
+            assertEquals("fg", bytes.decodeToString(0, 2))
+            assertEquals(listOf("bytes=0-7", "bytes=1-2", "bytes=5-6"), requests.map { it.getRequestProperty("Range") })
+            assertTrue(requests.dropLast(1).all { it.disconnected })
+        }
+        assertTrue(requests.last().disconnected)
+    }
+
+    @Test
     fun rejectedRangesAndNetworkErrorsDoNotExposeTheSignedUrl() {
         val failures = listOf(
             { RangeConnection(generation = "903") },
@@ -160,14 +177,15 @@ class CloudVideoRangeSourceTest {
         HttpsURLConnection(URI("https://storage.googleapis.com/fixture").toURL()) {
         var disconnected = false
         private val start get() = getRequestProperty("Range").substringAfter("bytes=").substringBefore('-').toInt()
+        private val end get() = getRequestProperty("Range").substringAfterLast('-').toInt()
         override fun getResponseCode(): Int = status
         override fun getHeaderField(name: String): String? = when (name) {
-            "Content-Range" -> "bytes $start-7/8"
-            "Content-Length" -> (8 - start).toString()
+            "Content-Range" -> "bytes $start-$end/8"
+            "Content-Length" -> (end - start + 1).toString()
             "x-goog-generation" -> generation
             else -> null
         }
-        override fun getInputStream() = "abcdefgh".substring(start).byteInputStream()
+        override fun getInputStream() = "abcdefgh".substring(start, end + 1).byteInputStream()
         override fun disconnect() { disconnected = true }
         override fun connect() = Unit
         override fun usingProxy() = false

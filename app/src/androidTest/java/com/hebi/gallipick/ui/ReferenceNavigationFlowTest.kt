@@ -1,6 +1,9 @@
 package com.hebi.gallipick.ui
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Surface
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
@@ -24,7 +28,10 @@ import com.hebi.gallipick.data.cloud.CloudAccountSession
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupAccessState
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
+import com.hebi.gallipick.data.cloud.GalleryEntry
+import com.hebi.gallipick.data.cloud.GalleryEntryKey
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.security.cert.Certificate
 import java.util.concurrent.CountDownLatch
@@ -279,6 +286,57 @@ class ReferenceNavigationFlowTest {
             compose.runOnIdle { assertEquals(ordinaryFilter, vm.ui.value.filter) }
         } finally {
             compose.runOnIdle { vm.setFilter(previousFilter) }
+        }
+    }
+
+    @Test fun localGalleryDecodesPhotoAndPlaysVideoInline() {
+        val photoFile = File.createTempFile("gallery-photo-", ".jpg", compose.activity.cacheDir)
+        val videoFile = File.createTempFile("gallery-video-", ".mp4", compose.activity.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.BLUE)
+                photoFile.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            InstrumentationRegistry.getInstrumentation().context.assets.open("preview-baseline.mp4").use { input ->
+                videoFile.outputStream().use { output -> input.copyTo(output) }
+            }
+
+            fun entry(file: File, name: String, id: Long, kind: MediaKind, mimeType: String): GalleryEntry {
+                val uri = Uri.fromFile(file).toString()
+                val item = MediaItem(uri, id, "viewer-test", name, kind, mimeType, "Pictures/",
+                    file.length(), 160, 90, 0L, 0L, 0L, 0L)
+                return GalleryEntry(GalleryEntryKey.Device(uri), device = item)
+            }
+            val photo = entry(photoFile, "gallery-photo.jpg", 1L, MediaKind.PHOTO, "image/jpeg")
+            val video = entry(videoFile, "gallery-video.mp4", 2L, MediaKind.VIDEO, "video/mp4")
+            compose.setContent {
+                GalliPickTheme {
+                    MediaGalleryViewer(listOf(photo, video), photo.key, backup = null, accountUid = null,
+                        onDismiss = {}, onShowDetails = {})
+                }
+            }
+
+            val photoContent = "사진 미리보기: ${photo.displayName}"
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithContentDescription(photoContent).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription(photoContent).assertIsDisplayed()
+            compose.onNodeWithContentDescription("축소판: ${video.displayName}").performClick()
+            val play = hasText("재생") and isEnabled()
+            compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(play).assertIsDisplayed().performClick()
+            val pause = hasText("일시정지") and isEnabled()
+            compose.waitUntil(5_000) { compose.onAllNodes(pause).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(pause).performClick()
+            compose.onNode(play).assertIsDisplayed()
+            compose.onNodeWithContentDescription("축소판: ${photo.displayName}").performClick()
+            compose.onNodeWithContentDescription("축소판: ${photo.displayName}").assertIsSelected()
+        } finally {
+            photoFile.delete()
+            videoFile.delete()
         }
     }
 

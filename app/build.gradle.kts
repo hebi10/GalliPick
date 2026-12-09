@@ -361,6 +361,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("io.coil-kt.coil3:coil-core:3.4.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     val cloudDependencies = listOf(
         "com.google.firebase:firebase-auth:24.0.1",

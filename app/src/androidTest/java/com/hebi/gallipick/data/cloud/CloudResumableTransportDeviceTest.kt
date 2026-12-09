@@ -2,6 +2,7 @@ package com.hebi.gallipick.data.cloud
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -20,6 +21,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem as PlayerMediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.domain.MediaHasher
@@ -36,6 +45,7 @@ import com.hebi.gallipick.ui.bytesLabel
 import com.hebi.gallipick.ui.decodeCloudVideoThumbnail
 import com.hebi.gallipick.ui.rememberCloudManualUpload
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -43,18 +53,23 @@ import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.Certificate
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -271,6 +286,78 @@ class CloudResumableTransportDeviceTest {
         }
     }
 
+    @OptIn(UnstableApi::class)
+    @Test fun media3CloudSourceLimitsRangesAndRevokesAnOpenReader() {
+        val bytes = "abcdefgh".encodeToByteArray()
+        val signed = URI("https://storage.googleapis.com/fixture?X-Goog-Signature=fixture")
+        val connections = mutableListOf<PlaybackRangeConnection>()
+        var elapsedMs = 0L
+        val capability = CloudVideoStreamCapability(signed, "12345", obtainedAtElapsedMs = 0L, mayRead = { true })
+        CloudVideoDataSourceFactory(capability, bytes.size.toLong(), elapsedRealtime = { elapsedMs }, openConnection = {
+            PlaybackRangeConnection(signed.toURL(), bytes).also(connections::add)
+        }).use { factory ->
+            val source = factory.createDataSource()
+            try {
+                val requested = DataSpec.Builder().setUri(factory.playbackUri).setPosition(2L).setLength(3L).build()
+                assertEquals(3L, source.open(requested))
+                assertEquals("gallipick-cloud-video", source.uri?.scheme)
+                val buffer = ByteArray(6)
+                assertEquals(3, source.read(buffer, 0, buffer.size))
+                assertEquals("cde", buffer.decodeToString(0, 3))
+                assertEquals("bytes=2-4", connections.single().getRequestProperty("Range"))
+                assertEquals(C.RESULT_END_OF_INPUT, source.read(buffer, 0, buffer.size))
+
+                elapsedMs = 90_000L
+                assertThrows(IOException::class.java) { source.read(buffer, 0, buffer.size) }
+                assertTrue(connections.single().disconnected)
+            } finally {
+                source.close()
+            }
+            assertNull(source.uri)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test fun media3PreparesACloudMp4AndSeeksUsingTheGuardedDataSource() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bytes = instrumentation.context.assets.open("preview-baseline.mp4").use { it.readBytes() }
+        val signed = URI("https://storage.googleapis.com/fixture?X-Goog-Signature=fixture")
+        val connections = CopyOnWriteArrayList<PlaybackRangeConnection>()
+        val capability = CloudVideoStreamCapability(signed, "12345", obtainedAtElapsedMs = 0L, mayRead = { true })
+        val factory = CloudVideoDataSourceFactory(capability, bytes.size.toLong(), elapsedRealtime = { 0L }, openConnection = {
+            PlaybackRangeConnection(signed.toURL(), bytes).also(connections::add)
+        })
+        withContext(Dispatchers.Main) {
+            val player = ExoPlayer.Builder(instrumentation.targetContext).build()
+            try {
+                val ready = CompletableDeferred<Unit>()
+                player.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) ready.complete(Unit)
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        ready.completeExceptionally(error)
+                    }
+                })
+                val item = PlayerMediaItem.Builder().setUri(factory.playbackUri).setMimeType(mime).build()
+                player.setMediaSource(ProgressiveMediaSource.Factory(factory).createMediaSource(item))
+                player.prepare()
+                withTimeout(15_000L) { ready.await() }
+                assertTrue(player.currentTracks.containsType(C.TRACK_TYPE_VIDEO))
+                assertTrue(player.duration > 1L)
+                val midpoint = player.duration / 2
+                player.seekTo(midpoint)
+                assertEquals(midpoint, player.currentPosition)
+                assertTrue(connections.isNotEmpty())
+            } finally {
+                factory.close()
+                player.release()
+            }
+        }
+        assertTrue(connections.all { it.disconnected })
+    }
+
     private suspend fun verifyOrdinaryMedia(name: String, mimeType: String, bytes: ByteArray) {
         val namespace = CloudBackupNamespace.PRODUCTION
         val size = bytes.size.toLong()
@@ -338,6 +425,34 @@ class CloudResumableTransportDeviceTest {
         val restored = ByteArrayOutputStream()
         transport.download(download, listed, restored) {}
         assertArrayEquals(bytes, restored.toByteArray())
+        if (mimeType == "image/jpeg") {
+            calls.addLast(Request("$callableEndpoint/getBackupDownload", "POST",
+                JSONObject().put("result", JSONObject(metadata.toString())
+                    .put("downloadUrl", downloadUrl).put("generation", generation)).toString(),
+                protocolVersion = 1) { assertEquals(uploadId, it.getString("uploadId")) })
+            calls.addLast(Request(downloadUrl, "GET", headers = mapOf("Accept-Encoding" to "identity"),
+                responseHeaders = mapOf("Content-Length" to size.toString(), "x-goog-generation" to generation),
+                responseBytes = bytes))
+            val product = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)
+            val access = CloudBackupAccessState(currentUid = { uid }).apply {
+                observe(uid, CloudBillingPlan(enabled = true, products = listOf(product), activeProductId = product.productId,
+                    activeBasePlanId = product.basePlanId, quotaBytes = product.quotaBytes,
+                    expiresAtMs = System.currentTimeMillis() + 60_000L, testPurchasesOnly = false,
+                    backupAvailable = true, maxOriginalBytes = CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES,
+                    backupObjectPrefix = namespace.objectPrefix, cloudReadAllowed = true))
+            }
+            val backup = CloudBackup(InstrumentationRegistry.getInstrumentation().targetContext,
+                MutableStateFlow(CloudAccountIdentity(uid, null, null)), { uid }, { auth }, transport, access)
+            val preview = backup.previewPhoto(listed, uid)
+            try {
+                assertEquals(16, preview.width)
+                assertEquals(12, preview.height)
+                val pixel = preview.getPixel(8, 6)
+                assertTrue(Color.blue(pixel) > 200 && Color.red(pixel) < 30 && Color.green(pixel) < 30)
+            } finally {
+                preview.recycle()
+            }
+        }
         assertTrue("Every scripted request must be used", calls.isEmpty())
     }
 
@@ -444,6 +559,35 @@ class CloudResumableTransportDeviceTest {
 
         override fun connect() = Unit
         override fun disconnect() = Unit
+        override fun usingProxy() = false
+        override fun getCipherSuite() = "fixture"
+        override fun getLocalCertificates(): Array<Certificate>? = null
+        override fun getServerCertificates(): Array<Certificate>? = null
+    }
+
+    private class PlaybackRangeConnection(url: URL, private val bytes: ByteArray) : HttpsURLConnection(url) {
+        @Volatile var disconnected = false
+        private val range get() = getRequestProperty("Range").removePrefix("bytes=").split('-')
+        private val first get() = range[0].toInt()
+        private val last get() = range[1].toInt()
+
+        override fun getResponseCode(): Int {
+            assertEquals("GET", requestMethod)
+            assertEquals("identity", getRequestProperty("Accept-Encoding"))
+            assertTrue(first in bytes.indices && last in first until bytes.size)
+            return HttpURLConnection.HTTP_PARTIAL
+        }
+
+        override fun getHeaderField(name: String?): String? = when (name) {
+            "Content-Range" -> "bytes $first-$last/${bytes.size}"
+            "Content-Length" -> (last - first + 1).toString()
+            "x-goog-generation" -> "12345"
+            else -> null
+        }
+
+        override fun getInputStream(): InputStream = bytes.inputStream(first, last - first + 1)
+        override fun connect() = Unit
+        override fun disconnect() { disconnected = true }
         override fun usingProxy() = false
         override fun getCipherSuite() = "fixture"
         override fun getLocalCertificates(): Array<Certificate>? = null
