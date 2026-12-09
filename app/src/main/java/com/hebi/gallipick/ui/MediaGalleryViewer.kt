@@ -63,6 +63,7 @@ internal fun MediaGalleryViewer(
     offline: Boolean = false,
     autoLoadCloudThumbnails: Boolean = true,
     mediaActive: Boolean = true,
+    onCurrentEntryChange: (GalleryEntry) -> Unit = {},
 ) {
     val visibleEntries = remember(entries, accountUid) {
         entries.filter { entry ->
@@ -78,7 +79,7 @@ internal fun MediaGalleryViewer(
         return
     }
     BackHandler(enabled = mediaActive, onBack = onDismiss)
-    key(selectedKey) {
+    key(accountUid) {
         val pager = rememberPagerState(initialPage = initialPage) { visibleEntries.size }
         val currentPage = pager.settledPage.coerceIn(visibleEntries.indices)
         val thumbnailStrip = rememberLazyListState(initialFirstVisibleItemIndex = initialPage)
@@ -86,6 +87,7 @@ internal fun MediaGalleryViewer(
         val activeEntry = visibleEntries[currentPage]
         val loadCloudThumbnails = autoLoadCloudThumbnails && !offline
         val regularBackup = backup?.takeUnless { it.isPrivateVault }
+        LaunchedEffect(activeEntry) { onCurrentEntryChange(activeEntry) }
         LaunchedEffect(currentPage) {
             val layout = thumbnailStrip.layoutInfo
             val selectedThumb = layout.visibleItemsInfo.firstOrNull { it.index == currentPage }
