@@ -21,6 +21,7 @@ PHOTO_A = "gp_r8_a.png"
 PHOTO_B = "gp_r8_b.png"
 PHOTO_C = "gp_r8_c.png"
 VIDEO = "gp_r8_video.mp4"
+GALLERY_DETAILS = "세부정보"
 DATA = f"/data/user/0/{PACKAGE}"
 DUPLICATE_WORKER = "com.hebi.gallipick.data.DuplicateScanWorker"
 OCR_WORKER = "com.hebi.gallipick.data.PhotoOcrWorker"
@@ -70,7 +71,7 @@ def active_video_position(hierarchy):
     """Require the correct gallery item, enabled pause and advancing playback."""
     if (find_control(hierarchy, VIDEO) is None
             or find_control(hierarchy, "뒤로") is None
-            or find_control(hierarchy, "파일 정보") is None
+            or find_control(hierarchy, GALLERY_DETAILS) is None
             or find_control(hierarchy, "일시정지", enabled=True) is None):
         return None
     for node in ElementTree.fromstring(hierarchy).iter("node"):
@@ -331,10 +332,12 @@ def main():
             tap("파일 추가 작업")
             tap("목록 보기")
             tap(PHOTO_A)
+            tap(GALLERY_DETAILS)
             wait_label("파일 상세")
             tap("정리에서 보호")
             wait_label("보호 해제")
             tap("닫기")
+            tap("뒤로")
             run_duplicate_scan()
             force_stop()
             before = database_snapshot()
@@ -350,16 +353,19 @@ def main():
             wait_label("격자 보기")
             adb("shell", "input", "keyevent", "4")
             tap(PHOTO_A)
-            wait_label("보호 해제")
-            tap("미리보기")
             wait_label("사진 미리보기: " + PHOTO_A)
-            wait_label("파일 정보")
+            tap(GALLERY_DETAILS)
+            wait_label("파일 상세")
+            wait_label("보호 해제")
+            tap("닫기")
+            wait_label("사진 미리보기: " + PHOTO_A)
             tap("뒤로")
             tap(VIDEO)
+            tap(GALLERY_DETAILS)
             wait_label("파일 상세")
             wait_label(VIDEO)
-            tap("미리보기")
-            wait_label("파일 정보")
+            tap("닫기")
+            wait_label(GALLERY_DETAILS)
             wait_label(VIDEO)
             tap("재생", seconds=60, enabled=True)
             wait_for_video_progress()
