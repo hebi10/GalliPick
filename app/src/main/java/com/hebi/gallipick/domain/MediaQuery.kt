@@ -3,13 +3,22 @@ package com.hebi.gallipick.domain
 /** Applies every active condition before sorting. MediaStore timestamps are milliseconds. */
 object MediaQuery {
     fun apply(items: List<MediaItem>, filter: MediaFilter): List<MediaItem> {
+        return items.filter(predicate(filter)).sortedWith { first, second ->
+            val primary = compareField(first, second, filter.sortField)
+            val directed = if (filter.sortDirection == SortDirection.ASCENDING) primary else -primary
+            if (directed != 0) directed else first.uri.compareTo(second.uri)
+        }
+    }
+
+    internal fun predicate(filter: MediaFilter): (MediaItem) -> Boolean {
         val query = filter.query.trim()
+        val folder = filter.folder.trimEnd('/')
         val hasDurationBound = filter.minDurationMs != null || filter.maxDurationMs != null
-        val matching = items.filter { item ->
+        return { item ->
             val date = dateOf(item, filter.dateField)
             (filter.kind == null || item.kind == filter.kind) &&
                 (query.isEmpty() || item.displayName.contains(query, ignoreCase = true) || item.relativePath.contains(query, ignoreCase = true)) &&
-                (filter.folder.isEmpty() || item.relativePath.trimEnd('/') == filter.folder.trimEnd('/')) &&
+                (filter.folder.isEmpty() || item.relativePath.trimEnd('/') == folder) &&
                 (!filter.downloadsOnly || isDownloadsFolder(item.relativePath)) &&
                 (filter.mimeType.isEmpty() || item.mimeType.equals(filter.mimeType, ignoreCase = true)) &&
                 (filter.minSizeBytes == null || item.sizeBytes >= filter.minSizeBytes) &&
@@ -23,11 +32,6 @@ object MediaQuery {
                 matchesOrientation(item, filter.orientation) &&
                 (!filter.favoritesOnly || item.isFavorite) &&
                 (!filter.protectedOnly || item.isProtected)
-        }
-        return matching.sortedWith { first, second ->
-            val primary = compareField(first, second, filter.sortField)
-            val directed = if (filter.sortDirection == SortDirection.ASCENDING) primary else -primary
-            if (directed != 0) directed else first.uri.compareTo(second.uri)
         }
     }
 

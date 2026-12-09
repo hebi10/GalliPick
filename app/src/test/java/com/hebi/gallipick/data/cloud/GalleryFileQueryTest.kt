@@ -45,6 +45,25 @@ class GalleryFileQueryTest {
     }
 
     @Test
+    fun cloudOnlyQueryVisitsTheCatalogOnceEvenWithManyDeviceFiles() {
+        val (local, remote) = entries()
+        val catalog = List(10_000) { local }.plus(remote)
+        var reads = 0
+        val counted = object : AbstractList<GalleryEntry>() {
+            override val size: Int get() = catalog.size
+            override fun get(index: Int): GalleryEntry {
+                reads++
+                return catalog[index]
+            }
+        }
+
+        val result = GalleryFileQuery.apply(counted, MediaFilter(), GallerySourceFilter.CLOUD)
+
+        assertEquals(listOf(remote), result)
+        assertEquals(catalog.size, reads)
+    }
+
+    @Test
     fun cloudSupportsTypeSearchFolderAndSizeFiltering() {
         val catalog = entries()
         assertEquals("바다.mp4", GalleryFileQuery.apply(catalog,

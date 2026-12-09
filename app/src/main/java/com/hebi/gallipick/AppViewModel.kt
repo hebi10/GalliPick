@@ -81,6 +81,7 @@ class AppViewModel(
     private var knownPhotoHashes: List<CachedPhotoHash> = emptyList()
     private var similarGroupsJob: Job? = null
     private val selectedVersions = linkedMapOf<String, MediaItem>()
+    private var catalogItemsByUri = emptyMap<String, MediaItem>()
     private var catalogVerified = false
     private val reviewWriteMutex = Mutex()
 
@@ -139,6 +140,7 @@ class AppViewModel(
     private fun hideCatalog() {
         filterJob?.cancel()
         similarGroupsJob?.cancel()
+        catalogItemsByUri = emptyMap()
         selectedSimilarGroups.clear()
         _ui.update { it.copy(items = emptyList(), trashed = emptyList(), filtered = emptyList(),
             duplicates = emptyList(), similarGroups = emptyList(), burstGroups = emptyList(),
@@ -151,6 +153,7 @@ class AppViewModel(
         val itemsChanged = !current.catalogReady || current.items != catalog.items
         val previousSelectionSize = selectedVersions.size
         if (itemsChanged) {
+            catalogItemsByUri = catalog.items.associateBy { it.uri }
             val retained = SelectionPolicy.retain(selectedVersions.values, catalog.items)
             selectedVersions.clear()
             retained.forEach { selectedVersions[it.uri] = it }
@@ -304,7 +307,7 @@ class AppViewModel(
             _ui.update { it.copy(selected = selectedVersions.keys.toSet()) }
             return
         }
-        val item = _ui.value.items.find { it.uri == uri } ?: return
+        val item = catalogItemsByUri[uri] ?: return
         if (item.isProtected || item.isFavorite || item.isTrashed) {
             showMessage("즐겨찾기·보호 파일은 휴지통 선택에서 제외됩니다.")
             return
@@ -329,9 +332,8 @@ class AppViewModel(
         val current = _ui.value
         if (!current.catalogReady || current.loading || current.catalogError != null ||
             current.access == MediaAccess.NONE || !repository.catalogReady.value) return
-        val currentByUri = current.items.associateBy { it.uri }
         val candidates = SelectionPolicy.candidates(visible.mapNotNull { shown ->
-            currentByUri[shown.uri]?.takeIf { MediaCachePolicy.sameVersion(shown, it) }
+            catalogItemsByUri[shown.uri]?.takeIf { MediaCachePolicy.sameVersion(shown, it) }
         })
         selectedVersions.clear()
         selectedDuplicateGroups.clear()
@@ -347,9 +349,8 @@ class AppViewModel(
         if (remaining <= 0 || !current.catalogReady || current.loading || current.catalogError != null ||
             current.access == MediaAccess.NONE || !repository.catalogReady.value) return
         val additions = SelectionPolicy.candidates(visible.mapNotNull { shown ->
-            if (shown.uri in selectedVersions) null else current.items.firstOrNull {
-                MediaCachePolicy.sameVersion(shown, it)
-            }
+            if (shown.uri in selectedVersions) null
+            else catalogItemsByUri[shown.uri]?.takeIf { MediaCachePolicy.sameVersion(shown, it) }
         }).take(remaining)
         if (additions.isEmpty()) return
 

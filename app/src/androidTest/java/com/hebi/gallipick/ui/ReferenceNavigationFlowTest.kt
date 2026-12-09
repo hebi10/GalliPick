@@ -1,9 +1,11 @@
 package com.hebi.gallipick.ui
 
 import android.app.Activity
+import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.requiredSize
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -555,6 +558,49 @@ class ReferenceNavigationFlowTest {
         secondThumbnail.assertDoesNotExist()
         compose.runOnIdle { state.value = ready.copy(items = listOf(first), filtered = listOf(first)) }
         compose.onNodeWithTag("media-gallery-pager").assertDoesNotExist()
+    }
+
+    @Test fun dragSelectionUsesTheExactVerifiedFileAndClearsAfterAccessIsRemoved() {
+        val application = compose.activity.application
+        val resolver = application.contentResolver
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = checkNotNull(resolver.insert(collection, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "gallipick-drag-fixture.png")
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/GalliPickTest")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }))
+        try {
+            val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(Color.BLUE)
+                checkNotNull(resolver.openOutputStream(uri)).use {
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[AppViewModel::class.java] }
+            compose.runOnIdle { vm.setAccess(MediaAccess.FULL); vm.refresh() }
+            compose.waitUntil(timeoutMillis = 10_000) {
+                val catalog = vm.ui.value
+                catalog.catalogReady && !catalog.loading && catalog.items.any { it.uri == uri.toString() }
+            }
+            compose.runOnIdle {
+                val current = vm.ui.value.items.single { it.uri == uri.toString() }
+                vm.addFileSelection(listOf(current.copy(id = current.id + 1), current.copy(volumeVersion = "older")))
+                assertTrue(vm.ui.value.selected.isEmpty())
+                vm.addFileSelection(listOf(current))
+                assertEquals(setOf(current.uri), vm.ui.value.selected)
+                vm.setAccess(MediaAccess.NONE)
+                vm.addFileSelection(listOf(current))
+                assertTrue(vm.ui.value.selected.isEmpty())
+            }
+        } finally {
+            resolver.delete(uri, null, null)
+        }
     }
 
     @Test fun fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect() {
