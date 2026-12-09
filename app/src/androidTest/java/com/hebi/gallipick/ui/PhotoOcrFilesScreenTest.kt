@@ -69,7 +69,8 @@ class PhotoOcrFilesScreenTest {
             }
         }
         compose.onNodeWithText("사진 속 글자").performClick()
-        compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("서울")
+        val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
+        search.performTextInput("서울")
         compose.onNode(hasText("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()
         compose.onNode(hasText("passport.jpg") and hasText("인식된 글자: 서울 여권 증명")).assertExists()
         compose.onNodeWithText("receipt.jpg").assertDoesNotExist()
@@ -81,6 +82,7 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("서울 여행 숙소 예약").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("닫기").performClick()
         compose.onNodeWithContentDescription("뒤로").performClick()
+        search.assertTextContains("서울")
 
         compose.runOnIdle {
             assertTrue(current.value.selected.isEmpty())
@@ -91,7 +93,8 @@ class PhotoOcrFilesScreenTest {
             assertEquals(setOf(photo.uri), current.value.selected)
             assertEquals(0, trashRequests)
         }
-        compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput(" 여행")
+        search.performTextReplacement("서울 여행")
+        search.assertTextContains("서울 여행")
         compose.runOnIdle { assertTrue(current.value.selected.isEmpty()) }
         compose.onNodeWithText("현재 결과 1개 선택").performClick()
         compose.onNodeWithText("파일명·폴더").performClick()
