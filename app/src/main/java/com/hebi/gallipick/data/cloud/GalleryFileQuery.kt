@@ -22,14 +22,17 @@ internal data class GalleryDateGroup(val date: String, val items: List<GalleryEn
 internal object GalleryFileQuery {
     fun apply(entries: List<GalleryEntry>, filter: MediaFilter, source: GallerySourceFilter): List<GalleryEntry> {
         val selectedFolder = normalizedGalleryFolder(filter.folder)
-        val localFilter = if (selectedFolder.isNotEmpty()) filter.copy(folder = "") else filter
-        val localMatches = MediaQuery.apply(entries.mapNotNull { it.device }, localFilter)
-            .filter { selectedFolder.isEmpty() ||
-                normalizedGalleryFolder(it.relativePath) == selectedFolder }
-            .mapTo(hashSetOf()) { it.uri }
+        val query = filter.query.trim()
+        val matchesDevice = if (source == GallerySourceFilter.CLOUD) null else {
+            val localFilter = if (selectedFolder.isNotEmpty()) filter.copy(folder = "") else filter
+            MediaQuery.predicate(localFilter)
+        }
         val result = entries.mapNotNull { entry ->
-            val deviceMatch = entry.device?.uri in localMatches
-            val cloudMatch = entry.cloud?.let { matchesCloud(it, filter) } == true
+            val device = entry.device
+            val deviceMatch = matchesDevice != null && device != null && matchesDevice(device) &&
+                (selectedFolder.isEmpty() || normalizedGalleryFolder(device.relativePath) == selectedFolder)
+            val cloudMatch = source != GallerySourceFilter.DEVICE &&
+                entry.cloud?.let { matchesCloud(it, filter, query, selectedFolder) } == true
             when (source) {
                 GallerySourceFilter.ALL -> when {
                     deviceMatch -> entry
@@ -72,16 +75,14 @@ internal object GalleryFileQuery {
     private fun normalizedGalleryFolder(path: String): String =
         normalizeCloudFolderPath(path)?.trimEnd('/') ?: path.trimEnd('/')
 
-    private fun matchesCloud(original: CloudOriginal, filter: MediaFilter): Boolean {
+    private fun matchesCloud(original: CloudOriginal, filter: MediaFilter, query: String, folder: String): Boolean {
         val kind = if (original.mimeType.startsWith("video/")) MediaKind.VIDEO else MediaKind.PHOTO
-        val query = filter.query.trim()
         val date = when (filter.dateField) {
             DateField.CAPTURED -> original.capturedAtMs
             DateField.ADDED -> original.verifiedAtMs
             DateField.MODIFIED -> null
         }
         if (filter.favoritesOnly || filter.protectedOnly || filter.downloadsOnly) return false
-        val folder = normalizedGalleryFolder(filter.folder)
         if (filter.kind != null && filter.kind != kind) return false
         if (query.isNotEmpty() && !original.displayName.contains(query, ignoreCase = true) &&
             original.sourceFolders.none { it.contains(query, ignoreCase = true) }

@@ -218,8 +218,9 @@ internal fun FilesScreenContent(
             onDetailResumed()
         }
     }
-    val ocrRows = remember(visibleItems, state.ocrEntries) {
-        PhotoOcrIndexPolicy.valid(visibleItems, state.ocrEntries)
+    val ocrRows = remember(searchMode, visibleItems, state.ocrEntries) {
+        if (searchMode == FileSearchMode.OCR) PhotoOcrIndexPolicy.valid(visibleItems, state.ocrEntries)
+        else emptyMap()
     }
     val filtered = remember(catalogVisible, searchMode, visibleItems, activeFilter,
         state.filtered, state.ocrEntries, ocrQuery) {
@@ -240,9 +241,10 @@ internal fun FilesScreenContent(
     val accessLabel = if (onOpenPermissionSettings == null) "접근 허용" else "앱 권한 설정"
     val openAccess = onOpenPermissionSettings ?: requestAccess
     val galleryItems = remember(
-        visibleItems, cloudFiles.snapshot, cloudFiles.accountUid, cloudFiles.verifiedMatches,
+        useUnified, visibleItems, cloudFiles.snapshot, cloudFiles.accountUid, cloudFiles.verifiedMatches,
     ) {
-        combineGalleryCatalog(
+        if (!useUnified && cloudFiles.snapshot == null) emptyList()
+        else combineGalleryCatalog(
             visibleItems, cloudFiles.snapshot, cloudFiles.accountUid, cloudFiles.verifiedMatches,
         )
     }
@@ -261,8 +263,9 @@ internal fun FilesScreenContent(
                 onKeepOnlyCloud(detail, cloudOwner, cloudNamespace)
             }
         }
-    val galleryFiltered = remember(galleryItems, filesFilter, sourceFilter) {
-        GalleryFileQuery.apply(galleryItems, filesFilter, sourceFilter)
+    val galleryFiltered = remember(useUnified, galleryItems, filesFilter, sourceFilter) {
+        if (useUnified) GalleryFileQuery.apply(galleryItems, filesFilter, sourceFilter)
+        else emptyList()
     }
     val orderedGallery = remember(galleryFiltered, filesFilter) {
         val sections = FileSections.unified(galleryFiltered, filesFilter)
@@ -274,8 +277,8 @@ internal fun FilesScreenContent(
     val autoLoadThumbnails = CloudGalleryPerformancePolicy.canLoadThumbnails(
         cloudFiles.online, cloudFiles.unmetered, allowMeteredThumbnails,
     )
-    val fileSections = remember(filtered, activeFilter) {
-        FileSections.local(filtered, activeFilter)
+    val fileSections = remember(useUnified, filtered, activeFilter) {
+        if (useUnified) emptyList() else FileSections.local(filtered, activeFilter)
     }
     val viewerEntries = remember(useUnified, orderedGallery, filtered, fileSections) {
         if (useUnified) orderedGallery
