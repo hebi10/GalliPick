@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -55,7 +56,7 @@ class MediaGalleryViewerTest {
         compose.onNodeWithTag("media-gallery-pager").performTouchInput { swipeLeft() }
         waitForPhoto(second)
         compose.onNodeWithContentDescription("축소판: ${second.displayName}").assertIsSelected()
-        compose.onNodeWithContentDescription("파일 정보").performClick()
+        compose.onNodeWithText("세부정보").performClick()
         compose.runOnIdle { assertEquals(second.key, details) }
 
         compose.onNodeWithContentDescription("축소판: ${first.displayName}").performClick()

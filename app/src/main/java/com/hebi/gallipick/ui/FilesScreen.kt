@@ -255,14 +255,17 @@ internal fun FilesScreenContent(
     val detailVerified = detail?.uri in backedUpDeviceUris
     val cloudOwner = cloudFiles.accountUid
     val cloudNamespace = cloudOwner?.let { cloudFiles.backup?.accessFor(it)?.namespace }
-    val keepOnlyCloud: (() -> Unit)? =
-        if (onKeepOnlyCloud == null || detail == null || cloudOwner == null || cloudNamespace == null) null
-        else {
-            {
-                if (detailVersion == detail.detailVersion()) detailVersion = null
-                onKeepOnlyCloud(detail, cloudOwner, cloudNamespace)
-            }
+    fun keepOnlyCloudAction(item: MediaItem): (() -> Unit)? {
+        val keepOnlyCloud = onKeepOnlyCloud ?: return null
+        val owner = cloudOwner ?: return null
+        val namespace = cloudNamespace ?: return null
+        return {
+            val version = item.detailVersion()
+            if (detailVersion == version) detailVersion = null
+            if (galleryLocalDetails == version) closeGallery()
+            keepOnlyCloud(item, owner, namespace)
         }
+    }
     val galleryFiltered = remember(useUnified, galleryItems, filesFilter, sourceFilter) {
         if (useUnified) GalleryFileQuery.apply(galleryItems, filesFilter, sourceFilter)
         else emptyList()
@@ -292,7 +295,8 @@ internal fun FilesScreenContent(
         gallerySelection = FileGallerySelection(entry.key, localVersion)
     }
     val openDevicePreview: (MediaItem) -> Unit = { item ->
-        viewerEntries.firstOrNull { it.device?.uri == item.uri }?.let {
+        val version = item.detailVersion()
+        viewerEntries.firstOrNull { it.device?.matchesDetailVersion(version) == true }?.let {
             detailVersion = null
             selectGalleryEntry(it)
         }
@@ -601,13 +605,8 @@ internal fun FilesScreenContent(
                                                     gridView = gridView, wide = wide, availableWidth = availableGridWidth,
                                                     gridState = gridState, selected = state.selected,
                                                     selectionMode = selectionMode,
-                                                    toggleDevice = actions.toggleSelection, openDevice = { uri ->
-                                                        detailVersion = visibleItems.find { it.uri == uri }?.detailVersion()
-                                                    },
-                                                    openCloud = { original ->
-                                                        orderedGallery.firstOrNull { it.cloud?.uploadId == original.uploadId }
-                                                            ?.let(selectGalleryEntry)
-                                                    },
+                                                    toggleDevice = actions.toggleSelection,
+                                                    openEntry = selectGalleryEntry,
                                                     backup = cloudFiles.backup, accountUid = cloudFiles.accountUid,
                                                     autoLoadThumbnails = autoLoadThumbnails,
                                                     modifier = Modifier.weight(1f),
@@ -681,7 +680,7 @@ internal fun FilesScreenContent(
                                         showOcrText = searchMode == FileSearchMode.OCR,
                                         ocrRows = ocrRows,
                                         ocrQuery = ocrQuery,
-                                        onOpen = { detailVersion = it.detailVersion() },
+                                        onOpen = openDevicePreview,
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -707,7 +706,7 @@ internal fun FilesScreenContent(
                                     cloudDetailAccess = cloudFiles.detailAccess,
                                     cloudAccountEmail = cloudFiles.accountEmail,
                                     cloudNotice = cloudFiles.detailNotice,
-                                    onKeepOnlyCloud = keepOnlyCloud,
+                                    onKeepOnlyCloud = keepOnlyCloudAction(detail),
                                     onPreviewInGallery = openDevicePreview,
                                     onRequestCloud = {
                                         onCloudAccessFromDetail(detail)
@@ -727,7 +726,7 @@ internal fun FilesScreenContent(
                         cloudDetailAccess = cloudFiles.detailAccess,
                         cloudAccountEmail = cloudFiles.accountEmail,
                         cloudNotice = cloudFiles.detailNotice,
-                        onKeepOnlyCloud = keepOnlyCloud,
+                        onKeepOnlyCloud = keepOnlyCloudAction(detail),
                         onPreviewInGallery = openDevicePreview,
                         onRequestCloud = {
                             onCloudAccessFromDetail(detail)
@@ -866,12 +865,15 @@ internal fun FilesScreenContent(
                 MediaDetailDialog(
                     item, { galleryLocalDetails = null }, open,
                     { actions.setProtected(item, it) }, item.hasFolderProtection(state.protectedFolders),
+                    ocrText = if (searchMode == FileSearchMode.OCR) ocrRows[item.uri]?.recognizedText else null,
+                    ocrQuery = ocrQuery,
                     cloudBackup = cloudFiles.backup,
                     accountUid = cloudOwner,
                     cloudVerified = item.uri in backedUpDeviceUris,
                     cloudDetailAccess = cloudFiles.detailAccess,
                     cloudAccountEmail = cloudFiles.accountEmail,
                     cloudNotice = cloudFiles.detailNotice,
+                    onKeepOnlyCloud = keepOnlyCloudAction(item),
                     onRequestCloud = { closeGallery(); onCloudAccessFromDetail(item) },
                     onPreviewInGallery = { galleryLocalDetails = null },
                 )

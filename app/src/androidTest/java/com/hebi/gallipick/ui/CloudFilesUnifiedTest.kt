@@ -106,7 +106,7 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithText("local-photo.jpg").assertDoesNotExist()
         compose.onNodeWithText("cloud-holiday.jpg").performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
-        compose.onNodeWithContentDescription("파일 정보").performClick()
+        compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
         compose.onNodeWithText("사진 정보").assertDoesNotExist()
         compose.onNodeWithText("보관 완료").assertExists()
@@ -316,6 +316,8 @@ class CloudFilesUnifiedTest {
         chooseSource("cloud")
         compose.runOnIdle { assertEquals(2, plansOpened) }
         compose.onNodeWithText("local-photo.jpg").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("요금제·이용 권한 확인").performClick()
         compose.runOnIdle { assertEquals(local, requestedDetail) }
     }
@@ -373,7 +375,7 @@ class CloudFilesUnifiedTest {
         compose.runOnIdle { assertEquals(1, openedCloud) }
     }
 
-    @Test fun verifiedBothUsesCloudViewerFromCloudFilterWithoutOpeningLocalDetails() {
+    @Test fun verifiedDeviceAndCloudPairOpensGalleryFromEitherLocation() {
         val device = local.copy(volumeVersion = "version-one", generationModified = 1)
         val proof = VerifiedGalleryMatch(
             "owner", device.uri, device.fingerprint, device.volumeVersion, saved.uploadId, saved.sha256,
@@ -392,13 +394,22 @@ class CloudFilesUnifiedTest {
                 }
             }
         }
+        compose.onNodeWithText("local-photo.jpg").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithText("파일 상세").assertDoesNotExist()
+        compose.onNodeWithText("세부정보").performClick()
+        compose.onNodeWithText("파일 상세").assertIsDisplayed()
+        compose.onNodeWithContentDescription("닫기").performClick()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
         chooseSource("cloud")
         compose.onNodeWithText("local-photo.jpg").assertExists()
         compose.onNodeWithContentDescription("클라우드에 보관됨").assertExists()
         compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
         compose.onNodeWithText("local-photo.jpg").performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
-        compose.onNodeWithContentDescription("파일 정보").performClick()
+        compose.onNodeWithText("파일 상세").assertDoesNotExist()
+        compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
         compose.onNodeWithText("보관 완료").assertExists()
         compose.runOnIdle { assertFalse(cloudOpened.value) }

@@ -73,6 +73,15 @@ class PhotoOcrFilesScreenTest {
         compose.onNode(hasText("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()
         compose.onNode(hasText("passport.jpg") and hasText("인식된 글자: 서울 여권 증명")).assertExists()
         compose.onNodeWithText("receipt.jpg").assertDoesNotExist()
+
+        compose.onNode(hasText("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithText("세부정보").performClick()
+        compose.onNodeWithText("파일 상세").assertIsDisplayed()
+        compose.onNodeWithText("서울 여행 숙소 예약").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("닫기").performClick()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
         compose.runOnIdle {
             assertTrue(current.value.selected.isEmpty())
             assertEquals(0, trashRequests)

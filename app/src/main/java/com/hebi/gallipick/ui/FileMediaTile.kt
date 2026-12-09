@@ -73,7 +73,7 @@ internal fun MediaTile(
     item: MediaItem,
     selected: Boolean,
     toggle: () -> Unit,
-    detail: () -> Unit,
+    onOpen: () -> Unit,
     sortField: SortField,
     listView: Boolean = false,
     dateMs: Long = item.capturedAt,
@@ -100,8 +100,8 @@ internal fun MediaTile(
             } else Modifier
             selectionAction.clickable(
                 role = Role.Button,
-                onClickLabel = "파일 상세 열기",
-                onClick = detail,
+                onClickLabel = "갤러리에서 열기",
+                onClick = onOpen,
             )
         },
     )

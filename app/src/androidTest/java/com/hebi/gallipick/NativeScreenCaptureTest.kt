@@ -233,16 +233,8 @@ class NativeScreenCaptureTest {
             }
             compose.onNodeWithContentDescription("파일 추가 작업").performClick()
             compose.onNodeWithText("격자 보기").performClick()
-            captureDetail("02c-real-jpeg-detail") {
-                val mediaList = hasContentDescription("미디어 파일 목록") or
-                    hasContentDescription("기기와 클라우드 미디어 파일 목록")
-                compose.onNode(mediaList)
-                    .performScrollToNode(hasText("EXAMPLE_scene_20.jpg"))
-                compose.onNodeWithText("EXAMPLE_scene_20.jpg").performClick()
-                compose.onNodeWithText("미리보기").assertIsDisplayed()
-            }
-            dismissDialogIfPresent("닫기", contentDescription = true)
-            dismissDialogIfPresent("파일 상세 닫기", contentDescription = true)
+            captureDetail("02c-real-jpeg-detail", ::openCapturedPhotoDetails)
+            closeCapturedPhotoDetails()
             navigate("정리")
             compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").performScrollTo().performClick()
             compose.onNodeWithContentDescription("정리로 돌아가기").assertIsDisplayed()
@@ -453,14 +445,9 @@ class NativeScreenCaptureTest {
         saveViewport("06-settings")
 
         navigate("파일")
-        val mediaList = hasContentDescription("미디어 파일 목록") or hasContentDescription("기기와 클라우드 미디어 파일 목록")
-        val examplePhoto = "EXAMPLE_scene_20.jpg"
-        compose.onNode(mediaList).performScrollToNode(hasText(examplePhoto))
-        compose.onNodeWithText(examplePhoto).performClick()
-        compose.onNodeWithText("미리보기").assertIsDisplayed()
+        openCapturedPhotoDetails()
         saveViewport("07-file-detail")
-        dismissDialogIfPresent("닫기", contentDescription = true)
-        dismissDialogIfPresent("파일 상세 닫기", contentDescription = true)
+        closeCapturedPhotoDetails()
 
         navigate("클라우드")
         compose.onNodeWithText("클라우드에 원본 보관").assertIsDisplayed()
@@ -710,6 +697,24 @@ class NativeScreenCaptureTest {
             runCatching { saveViewport("$name-FAILED") }
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             compose.waitForIdle()
+        }
+    }
+
+    private fun openCapturedPhotoDetails() {
+        val mediaList = hasContentDescription("미디어 파일 목록") or
+            hasContentDescription("기기와 클라우드 미디어 파일 목록")
+        val examplePhoto = "EXAMPLE_scene_20.jpg"
+        compose.onNode(mediaList).performScrollToNode(hasText(examplePhoto))
+        compose.onNodeWithText(examplePhoto).performClick()
+        compose.onAllNodesWithTag("media-gallery-pager").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("세부정보").performClick()
+        compose.onNodeWithText("파일 상세").assertIsDisplayed()
+    }
+
+    private fun closeCapturedPhotoDetails() {
+        dismissDialogIfPresent("닫기", contentDescription = true)
+        if (compose.onAllNodesWithTag("media-gallery-pager").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithContentDescription("뒤로").performClick()
         }
     }
 

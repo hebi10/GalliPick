@@ -23,7 +23,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -115,7 +114,7 @@ internal fun MediaGalleryViewer(
                                     style = MaterialTheme.typography.labelMedium, color = Muted)
                             }
                         }
-                        IconAction("파일 정보", Icons.Outlined.Info, onClick = { onShowDetails(activeEntry) })
+                        TextAction("세부정보", { onShowDetails(activeEntry) })
                     }
                     HorizontalPager(
                         state = pager,
