@@ -113,9 +113,31 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-            val manualUpload = rememberCloudManualUpload()
+            val manualUpload = rememberCloudManualUpload(this@MainActivity)
             val cloudUid = cloudAccount?.session?.account?.collectAsState()?.value?.uid
             LaunchedEffect(cloudUid) { manualUpload.clearForOtherAccount(cloudUid) }
+            val activityState by lifecycle.currentStateFlow.collectAsState()
+            val deviceCopyReview = manualUpload.pendingDeviceCopyReview
+            LaunchedEffect(deviceCopyReview, activityState, cloudUid, catalogReady,
+                uiState.catalogReady, uiState.catalogError, uiState.loading, uiState.access) {
+                val request = deviceCopyReview ?: return@LaunchedEffect
+                if (!isResumed()) return@LaunchedEffect
+                val currentUid = cloudAccount?.session?.account?.value?.uid
+                if (request.owner.uid != currentUid) {
+                    manualUpload.clearForOtherAccount(currentUid)
+                    return@LaunchedEffect
+                }
+                val current = vm.ui.value
+                val hasAccess = current.access != MediaAccess.NONE && current.catalogError == null
+                val ready = current.catalogReady && vm.repository.catalogReady.value && !current.loading
+                if (hasAccess && !ready) return@LaunchedEffect
+                if (!manualUpload.consumeDeviceCopyReview(request)) return@LaunchedEffect
+                if (hasAccess && keepOnlyCloud != null) {
+                    keepOnlyCloud(request.item, request.owner.uid, request.owner.namespace)
+                } else {
+                    vm.showMessage("휴대폰 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
+                }
+            }
             CompositionLocalProvider(LocalCloudManualUpload provides manualUpload) {
                 GalliPickApp(
                     vm = vm,
@@ -154,7 +176,7 @@ class MainActivity : ComponentActivity() {
                                         } catch (_: Exception) { vm.showMessage("복원한 파일을 열 수 있는 앱이 없습니다.") }
                                     }
                                 CloudRoute.BACKUP ->
-                                    CloudBackupSection(cloudAccount, uiState, onKeepOnlyCloud = keepOnlyCloud) {
+                                    CloudBackupSection(cloudAccount, uiState, cloudOnlyAvailable = keepOnlyCloud != null) {
                                         permissionLauncher.launch(requiredPermissions())
                                     }
                                 CloudRoute.SECRET -> SecretCloudSection(cloudAccount, uiState) {

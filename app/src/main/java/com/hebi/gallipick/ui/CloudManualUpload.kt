@@ -8,6 +8,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewModelScope
 import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
@@ -25,12 +29,21 @@ import kotlinx.coroutines.launch
 internal val LocalCloudManualUpload = staticCompositionLocalOf<CloudManualUpload?> { null }
 
 @Composable
-internal fun rememberCloudManualUpload(): CloudManualUpload {
+internal fun rememberCloudManualUpload(owner: ViewModelStoreOwner? = null): CloudManualUpload {
+    if (owner != null) {
+        return remember(owner) { ViewModelProvider(owner)[CloudManualUploadViewModel::class.java].upload }
+    }
     val scope = rememberCoroutineScope()
     return remember(scope) { CloudManualUpload(scope) }
 }
 
+internal class CloudManualUploadViewModel : ViewModel() {
+    val upload = CloudManualUpload(viewModelScope)
+}
+
 internal data class CloudManualUploadOwner(val uid: String, val namespace: CloudBackupNamespace)
+
+internal data class VerifiedDeviceCopyReview(val owner: CloudManualUploadOwner, val item: MediaItem)
 
 internal data class CloudManualUploadState(
     val owner: CloudManualUploadOwner,
@@ -71,9 +84,12 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
     private var state by mutableStateOf<CloudManualUploadState?>(null)
     private var batchState by mutableStateOf<CloudManualUploadBatchState?>(null)
     private var job: Job? = null
+    var pendingDeviceCopyReview by mutableStateOf<VerifiedDeviceCopyReview?>(null)
+        private set
 
     private val canStart: Boolean
-        get() = job == null && state?.phase == null && batchState?.running != true && scope.isActive
+        get() = job == null && state?.phase == null && batchState?.running != true &&
+            pendingDeviceCopyReview == null && scope.isActive
 
     fun stateFor(owner: CloudManualUploadOwner): CloudManualUploadState? =
         state?.takeIf { it.owner == owner } ?: batchStateFor(owner)?.current
@@ -82,16 +98,23 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
         batchState?.takeIf { it.owner == owner }
 
     fun clearForOtherAccount(uid: String?) {
+        if (pendingDeviceCopyReview?.owner?.uid != uid) pendingDeviceCopyReview = null
         if ((state?.owner ?: batchState?.owner)?.uid == uid) return
         state = null
         batchState = null
         job?.cancel()
     }
 
+    fun consumeDeviceCopyReview(request: VerifiedDeviceCopyReview): Boolean {
+        if (pendingDeviceCopyReview !== request) return false
+        pendingDeviceCopyReview = null
+        return true
+    }
+
     fun start(
         owner: CloudManualUploadOwner,
         item: MediaItem,
-        onVerified: (() -> Unit)? = null,
+        removeDeviceCopyAfterVerification: Boolean = false,
         upload: suspend ((CloudBackupProgress) -> Unit, (CloudBackupPhase) -> Unit) -> CloudBackupResult,
     ): Boolean {
         if (!canStart) return false
@@ -107,7 +130,9 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
             ensureActive()
             if (state != null) {
                 state = state?.copy(result = result)
-                if (result == CloudBackupResult.VERIFIED) onVerified?.invoke()
+                if (removeDeviceCopyAfterVerification && result == CloudBackupResult.VERIFIED) {
+                    pendingDeviceCopyReview = VerifiedDeviceCopyReview(owner, item)
+                }
             }
         }
         return true

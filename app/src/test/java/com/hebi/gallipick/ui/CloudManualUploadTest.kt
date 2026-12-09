@@ -24,12 +24,11 @@ class CloudManualUploadTest {
         dateTakenMs = 0, dateAddedMs = 0, dateModifiedMs = 0,
     )
 
-    @Test fun changingAccountCancelsTheTransferAndNeverRunsTheVerifiedCallback() = runTest {
+    @Test fun changingAccountCancelsTheTransferWithoutRequestingDeviceCopyReview() = runTest {
         val transfer = CloudManualUpload(backgroundScope)
         val started = CompletableDeferred<Unit>()
         var cancelled = false
-        var verified = false
-        assertTrue(transfer.start(owner, video, onVerified = { verified = true }) { _, phase ->
+        assertTrue(transfer.start(owner, video, removeDeviceCopyAfterVerification = true) { _, phase ->
             phase(CloudBackupPhase.UPLOADING)
             started.complete(Unit)
             try {
@@ -46,15 +45,13 @@ class CloudManualUploadTest {
         assertNull(transfer.stateFor(owner))
         assertNull(transfer.stateFor(owner.copy(uid = "other-account")))
         assertTrue(cancelled)
-        assertFalse(verified)
+        assertNull(transfer.pendingDeviceCopyReview)
     }
 
     @Test fun explicitlyPausingCancelsTheTransferAndLeavesTheOriginalAvailableToRetry() = runTest {
         val transfer = CloudManualUpload(backgroundScope)
         val started = CompletableDeferred<Unit>()
-        var verified = false
-
-        assertTrue(transfer.start(owner, video, onVerified = { verified = true }) { _, phase ->
+        assertTrue(transfer.start(owner, video, removeDeviceCopyAfterVerification = true) { _, phase ->
             phase(CloudBackupPhase.UPLOADING)
             started.complete(Unit)
             CompletableDeferred<CloudBackupResult>().await()
@@ -67,7 +64,34 @@ class CloudManualUploadTest {
         assertEquals(video, transfer.stateFor(owner)?.item)
         assertTrue(transfer.stateFor(owner)?.paused == true)
         assertNull(transfer.stateFor(owner)?.phase)
-        assertFalse(verified)
+        assertNull(transfer.pendingDeviceCopyReview)
+    }
+
+    @Test fun onlyServerVerificationCreatesASingleReviewForTheChosenOriginal() = runTest {
+        val transfer = CloudManualUpload(backgroundScope)
+        assertTrue(transfer.start(owner, video, removeDeviceCopyAfterVerification = true) { _, _ ->
+            CloudBackupResult.VERIFICATION_PENDING
+        })
+        assertNull(transfer.pendingDeviceCopyReview)
+
+        assertTrue(transfer.start(owner, video) { _, _ -> CloudBackupResult.VERIFIED })
+        assertNull(transfer.pendingDeviceCopyReview)
+
+        assertTrue(transfer.start(owner, video, removeDeviceCopyAfterVerification = true) { _, _ ->
+            CloudBackupResult.VERIFIED
+        })
+        val first = checkNotNull(transfer.pendingDeviceCopyReview)
+        assertEquals(owner, first.owner)
+        assertEquals(video, first.item)
+        assertTrue(transfer.consumeDeviceCopyReview(first))
+        assertFalse(transfer.consumeDeviceCopyReview(first))
+
+        assertTrue(transfer.start(owner, video, removeDeviceCopyAfterVerification = true) { _, _ ->
+            CloudBackupResult.VERIFIED
+        })
+        assertFalse(transfer.consumeDeviceCopyReview(first))
+        transfer.clearForOtherAccount("other-account")
+        assertNull(transfer.pendingDeviceCopyReview)
     }
 
     @Test fun batchUploadsDeviceItemsInOrderAndRecordsUnequalOutcomes() = runTest {
