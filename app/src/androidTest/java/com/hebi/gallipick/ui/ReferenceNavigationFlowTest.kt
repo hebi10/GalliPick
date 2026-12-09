@@ -53,7 +53,6 @@ import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -358,7 +357,7 @@ class ReferenceNavigationFlowTest {
             displayName = "next.jpg", kind = MediaKind.PHOTO, mimeType = "image/jpeg", sizeBytes = 1024L)
         val owner = CloudManualUploadOwner("recreation-fixture", CloudBackupNamespace.DEVELOPMENT)
         val progress = CloudBackupProgress(671_088_640L, video.sizeBytes)
-        val release = CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
         val seen = mutableListOf<String>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
