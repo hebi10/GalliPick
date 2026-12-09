@@ -214,31 +214,46 @@ class MediaRepository(context: Context) {
         }
     }
 
-    fun startPhotoAnalysis() = launchControl { queuePhotoAnalysis(retryFailed = true) }
-    fun resumePhotoAnalysis() = launchControl { queuePhotoAnalysis(retryFailed = false) }
+    fun startPhotoAnalysis() = launchPhotoControl { queuePhotoAnalysis(retryFailed = true) }
+    fun resumePhotoAnalysis() = launchPhotoControl { queuePhotoAnalysis(retryFailed = false) }
 
-    fun pausePhotoAnalysis() = launchControl {
-        Coordinator.controlMutex.withLock {
-            val session = dao.photoAnalysisSession() ?: PhotoAnalysisSession()
-            dao.setPhotoAnalysisSession(session.copy(
-                token = UUID.randomUUID().toString(), phase = PhotoAnalysisPhase.PAUSED.name,
-                message = "사진 분석을 일시정지했습니다."
-            ))
-            workManager.cancelUniqueWork(PHOTO_WORK_NAME).result.get()
-        }
+    fun pausePhotoAnalysis() = launchPhotoControl {
+        val session = dao.photoAnalysisSession() ?: PhotoAnalysisSession()
+        dao.setPhotoAnalysisSession(session.copy(
+            token = UUID.randomUUID().toString(), phase = PhotoAnalysisPhase.PAUSED.name,
+            message = "사진 분석을 일시정지했습니다."
+        ))
+        workManager.cancelUniqueWork(PHOTO_WORK_NAME).result.get()
     }
 
     private suspend fun queuePhotoAnalysis(retryFailed: Boolean) {
-        Coordinator.controlMutex.withLock {
-            workManager.cancelUniqueWork(PHOTO_WORK_NAME).result.get()
-            if (retryFailed) {
-                // A read failure is never considered a valid photo hash; only explicit retry clears it.
-                dao.clearFailedPhotoHashes()
+        workManager.cancelUniqueWork(PHOTO_WORK_NAME).result.get()
+        if (retryFailed) {
+            // A read failure is never considered a valid photo hash; only explicit retry clears it.
+            dao.clearFailedPhotoHashes()
+        }
+        val token = UUID.randomUUID().toString()
+        dao.setPhotoAnalysisSession(PhotoAnalysisSession(token = token, phase = PhotoAnalysisPhase.QUEUED.name,
+            message = "접근 가능한 사진을 확인하고 있습니다."))
+        enqueuePhotoAnalysis(token, ExistingWorkPolicy.REPLACE)
+    }
+
+    private fun launchPhotoControl(action: suspend () -> Unit) {
+        Coordinator.scope.launch {
+            Coordinator.controlMutex.withLock {
+                try {
+                    action()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    val session = dao.photoAnalysisSession() ?: PhotoAnalysisSession()
+                    dao.setPhotoAnalysisSession(session.copy(
+                        token = UUID.randomUUID().toString(),
+                        phase = PhotoAnalysisPhase.FAILED.name,
+                        message = "사진 분석 작업을 처리하지 못했습니다. 다시 시도해 주세요.",
+                    ))
+                }
             }
-            val token = UUID.randomUUID().toString()
-            dao.setPhotoAnalysisSession(PhotoAnalysisSession(token = token, phase = PhotoAnalysisPhase.QUEUED.name,
-                message = "접근 가능한 사진을 확인하고 있습니다."))
-            enqueuePhotoAnalysis(token, ExistingWorkPolicy.REPLACE)
         }
     }
 

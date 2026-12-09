@@ -18,10 +18,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.GalliPickApplication
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.data.MediaRepository
 import com.hebi.gallipick.data.PhotoAnalysisSession
 import com.hebi.gallipick.data.ScanSession
 import com.hebi.gallipick.data.cloud.CloudAccountBackend
@@ -71,6 +73,9 @@ class ReferenceNavigationFlowTest {
 
     @Test fun photoAnalysisControlErrorsLeaveDuplicateScanIntact() = runBlocking {
         val repository = (compose.activity.application as GalliPickApplication).repository
+        val photoJobs = WorkManager.getInstance(repository.appContext)
+            .getWorkInfosForUniqueWork(MediaRepository.PHOTO_WORK_NAME).get(5, TimeUnit.SECONDS)
+        check(photoJobs.none { !it.state.isFinished }) { "An existing photo analysis job must not be interrupted by this test" }
         val dao = repository.dao
         val sql = repository.database.openHelper.writableDatabase
         val savedScan = dao.session()
@@ -85,6 +90,11 @@ class ReferenceNavigationFlowTest {
             BEGIN SELECT RAISE(ABORT, 'photo control fixture'); END
         """.trimIndent())
         try {
+            sql.execSQL("""
+                CREATE TRIGGER preserve_prior_failed_photo_hashes BEFORE DELETE ON photo_perceptual_hash
+                WHEN OLD.phash IS NULL
+                BEGIN SELECT RAISE(ABORT, 'preserve prior photo analysis data'); END
+            """.trimIndent())
             val controls = listOf(
                 "start" to { repository.startPhotoAnalysis() },
                 "resume" to { repository.resumePhotoAnalysis() },
@@ -108,6 +118,7 @@ class ReferenceNavigationFlowTest {
                 assertTrue(name, failedPhoto.token != photo.token)
             }
         } finally {
+            sql.execSQL("DROP TRIGGER IF EXISTS preserve_prior_failed_photo_hashes")
             sql.execSQL("DROP TRIGGER reject_photo_control_transition")
             if (savedScan == null) sql.execSQL("DELETE FROM scan_session WHERE id = 1")
             else dao.setSession(savedScan)
