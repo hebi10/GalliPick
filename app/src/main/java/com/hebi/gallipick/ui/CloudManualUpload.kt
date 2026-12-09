@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.ViewModelStoreOwner
 import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
@@ -25,7 +26,7 @@ import kotlinx.coroutines.launch
 internal val LocalCloudManualUpload = staticCompositionLocalOf<CloudManualUpload?> { null }
 
 @Composable
-internal fun rememberCloudManualUpload(): CloudManualUpload {
+internal fun rememberCloudManualUpload(owner: ViewModelStoreOwner? = null): CloudManualUpload {
     val scope = rememberCoroutineScope()
     return remember(scope) { CloudManualUpload(scope) }
 }

@@ -5,10 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppViewModel
@@ -27,6 +30,10 @@ import com.hebi.gallipick.data.cloud.CloudAccountIdentity
 import com.hebi.gallipick.data.cloud.CloudAccountSession
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupAccessState
+import com.hebi.gallipick.data.cloud.CloudBackupNamespace
+import com.hebi.gallipick.data.cloud.CloudBackupPhase
+import com.hebi.gallipick.data.cloud.CloudBackupProgress
+import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import com.hebi.gallipick.data.cloud.GalleryEntry
 import com.hebi.gallipick.data.cloud.GalleryEntryKey
@@ -46,6 +53,7 @@ import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -337,6 +345,62 @@ class ReferenceNavigationFlowTest {
         } finally {
             photoFile.delete()
             videoFile.delete()
+        }
+    }
+
+    @Test fun manualBatchKeepsLargeVideoProgressWhenTheActivityIsRecreated() {
+        val video = MediaItem(
+            "content://media/external/video/media/19110", 19110L, "external_primary",
+            "rotate-upload.mp4", MediaKind.VIDEO, "video/mp4", "Movies/",
+            1_342_177_280L, 1920, 1080, 10_000L, 1730000000000, 1730000000000, 1730000000000,
+        )
+        val photo = video.copy(uri = "content://media/external/images/media/19111", id = 19111L,
+            displayName = "next.jpg", kind = MediaKind.PHOTO, mimeType = "image/jpeg", sizeBytes = 1024L)
+        val owner = CloudManualUploadOwner("recreation-fixture", CloudBackupNamespace.DEVELOPMENT)
+        val progress = CloudBackupProgress(671_088_640L, video.sizeBytes)
+        val release = CompletableDeferred<Unit>()
+        val seen = mutableListOf<String>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            fun installUpload(): CloudManualUpload {
+                val controller = AtomicReference<CloudManualUpload>()
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        val upload = rememberCloudManualUpload(activity)
+                        SideEffect { controller.set(upload) }
+                    }
+                }
+                instrumentation.waitForIdleSync()
+                return checkNotNull(controller.get())
+            }
+
+            val initial = installUpload()
+            scenario.onActivity {
+                assertTrue(initial.startBatch(owner, listOf(video, photo)) { item, onProgress, onPhase ->
+                    seen += item.uri
+                    if (item == video) {
+                        onPhase(CloudBackupPhase.UPLOADING)
+                        onProgress(progress)
+                        release.await()
+                    }
+                    CloudBackupResult.VERIFIED
+                })
+                assertEquals(progress, initial.batchStateFor(owner)?.current?.progress)
+            }
+
+            scenario.recreate()
+            val recreated = installUpload()
+            scenario.onActivity {
+                assertEquals(progress, recreated.batchStateFor(owner)?.current?.progress)
+                assertEquals(listOf(video.uri), seen)
+                release.complete(Unit)
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertEquals(listOf(video.uri, photo.uri), seen)
+                assertEquals(listOf(video, photo), recreated.batchStateFor(owner)?.outcomes?.map { it.item })
+                assertEquals(false, recreated.batchStateFor(owner)?.running)
+            }
         }
     }
 
