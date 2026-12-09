@@ -1,12 +1,11 @@
 package com.hebi.gallipick
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.media.ExifInterface
 import android.net.Uri
 import android.view.KeyEvent
-import android.widget.VideoView
 import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +29,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.domain.MediaItem
@@ -59,7 +60,7 @@ class MediaPreviewTest {
 
     @Test fun largePhotoDecodeIsBoundedAndEncodedOrientationIsApplied() = runBlocking {
         val large = imageFile(4096, 512)
-        val bounded = decodePreviewBitmap(compose.activity.contentResolver, Uri.fromFile(large))
+        val bounded = decodePreviewBitmap(compose.activity, Uri.fromFile(large))
         try {
             assertEquals(PREVIEW_MAX_EDGE, bounded.width)
             assertEquals(256, bounded.height)
@@ -71,7 +72,7 @@ class MediaPreviewTest {
             setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
             saveAttributes()
         }
-        val oriented = decodePreviewBitmap(compose.activity.contentResolver, Uri.fromFile(rotated))
+        val oriented = decodePreviewBitmap(compose.activity, Uri.fromFile(rotated))
         try { assertEquals(40, oriented.width); assertEquals(80, oriented.height) }
         finally { oriented.recycle() }
     }
@@ -243,54 +244,72 @@ class MediaPreviewTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(error).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun stoppedAndDisposedVideoReleaseEachNativeViewWithoutAutoplay() {
-        val item = media(File(compose.activity.cacheDir, "session-test.mp4"), MediaKind.VIDEO)
-        val views = mutableListOf<CountingVideoView>()
+    @OptIn(UnstableApi::class)
+    @Test fun stoppedAndDisposedVideoReleaseEachMedia3PlayerWithoutAutoplay() {
+        val item = media(videoFile(), MediaKind.VIDEO)
+        val players = mutableListOf<ExoPlayer>()
         var visible by mutableStateOf(true)
         var displayedItem by mutableStateOf(item)
         lateinit var owner: TestLifecycleOwner
         compose.runOnUiThread { owner = TestLifecycleOwner() }
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                GalliPickTheme { if (visible) VideoPreview(displayedItem, createView = { CountingVideoView(it).also(views::add) }) }
+                GalliPickTheme {
+                    if (visible) VideoPreview(displayedItem, createPlayer = { ExoPlayer.Builder(it).build().also(players::add) })
+                }
             }
         }
-        compose.runOnIdle { assertEquals(1, views.size); assertEquals(0, views.single().starts) }
+        compose.runOnIdle {
+            assertEquals(1, players.size)
+            assertTrue(!players.single().playWhenReady)
+        }
         compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.CREATED }
-        compose.runOnIdle { assertEquals(1, views.first().stops) }
+        compose.runOnIdle { assertTrue(players.first().isReleased) }
         compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
-        compose.runOnIdle { assertEquals(2, views.size); assertEquals(0, views.last().starts) }
+        compose.runOnIdle {
+            assertEquals(2, players.size)
+            assertTrue(!players.last().playWhenReady)
+        }
         compose.runOnUiThread {
             owner.registry.currentState = Lifecycle.State.CREATED
             owner.registry.currentState = Lifecycle.State.RESUMED
         }
-        compose.runOnIdle { assertEquals(1, views[1].stops); assertEquals(3, views.size); assertEquals(0, views.last().starts) }
-        compose.runOnIdle { displayedItem = item.copy(uri = "file:///changed-preview.mp4", generationModified = 1) }
-        compose.runOnIdle { assertEquals(1, views[2].stops); assertEquals(4, views.size); assertEquals(0, views.last().starts) }
+        compose.runOnIdle {
+            assertTrue(players[1].isReleased)
+            assertEquals(3, players.size)
+            assertTrue(!players.last().playWhenReady)
+            displayedItem = item.copy(generationModified = 1)
+        }
+        compose.runOnIdle {
+            assertTrue(players[2].isReleased)
+            assertEquals(4, players.size)
+            assertTrue(!players.last().playWhenReady)
+        }
         compose.runOnIdle { visible = false }
-        compose.runOnIdle { assertEquals(1, views.last().stops) }
+        compose.runOnIdle { assertTrue(players.all { it.isReleased }) }
     }
 
-    @Test fun nativeVideoPreparesPlaysAndPausesAnActualBaselineClip() {
-        val file = File(compose.activity.cacheDir, "preview-clip.mp4").also { files += it }
-        InstrumentationRegistry.getInstrumentation().context.assets.open("preview-baseline.mp4").use { input ->
-            file.outputStream().use { output -> input.copyTo(output) }
-        }
-        lateinit var view: VideoView
+    @Test fun media3PreparesPlaysAndPausesAnActualBaselineClip() {
+        val file = videoFile()
+        lateinit var player: ExoPlayer
         compose.setContent { GalliPickTheme {
-            VideoPreview(media(file, MediaKind.VIDEO), createView = { VideoView(it).also { native -> view = native } })
+            VideoPreview(media(file, MediaKind.VIDEO), createPlayer = { ExoPlayer.Builder(it).build().also { player = it } })
         } }
         compose.waitUntil(30_000) {
             compose.onAllNodesWithText("재생").fetchSemanticsNodes().any { !it.config.contains(SemanticsProperties.Disabled) }
         }
+        compose.runOnIdle { assertTrue(!player.playWhenReady) }
         compose.onNodeWithText("재생").assertIsEnabled().performClick()
         compose.waitUntil(20_000) {
             var advanced = false
-            compose.runOnUiThread { advanced = view.currentPosition > 0 }
+            compose.runOnUiThread { advanced = player.currentPosition > 0 }
             advanced
         }
         compose.onNodeWithText("일시정지").performClick()
-        compose.runOnIdle { assertTrue(!view.isPlaying); assertTrue(view.duration > 0) }
+        compose.runOnIdle {
+            assertTrue(!player.playWhenReady)
+            assertTrue(player.duration > 0)
+        }
     }
 
     private fun waitForPhoto(item: MediaItem) {
@@ -300,6 +319,13 @@ class MediaPreviewTest {
 
     private fun imageFile(width: Int, height: Int): File =
         File(compose.activity.cacheDir, "preview-${System.nanoTime()}.jpg").also { files += it; writeImage(it, width, height) }
+
+    private fun videoFile(): File = File(compose.activity.cacheDir, "preview-${System.nanoTime()}.mp4").also { file ->
+        files += file
+        InstrumentationRegistry.getInstrumentation().context.assets.open("preview-baseline.mp4").use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        }
+    }
 
     private fun writeImage(file: File, width: Int, height: Int) {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -320,12 +346,4 @@ class MediaPreviewTest {
         override val lifecycle: Lifecycle get() = registry
     }
 
-    /** Checks lifecycle ownership separately from codec/device playback support. */
-    private class CountingVideoView(context: Context) : VideoView(context) {
-        var starts = 0
-        var stops = 0
-        override fun setVideoURI(uri: Uri?) = Unit
-        override fun start() { starts++ }
-        override fun stopPlayback() { stops++; super.stopPlayback() }
-    }
 }

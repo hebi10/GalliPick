@@ -1,11 +1,8 @@
 package com.hebi.gallipick.ui
 
-import android.media.AudioAttributes
-import android.media.MediaDataSource
-import android.media.MediaPlayer
 import android.os.SystemClock
-import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +28,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,11 +43,20 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudOriginal
-import com.hebi.gallipick.data.cloud.CloudVideoRangeSource
+import com.hebi.gallipick.data.cloud.CloudVideoDataSourceFactory
 import com.hebi.gallipick.data.cloud.CloudVideoStreamCapability
 import com.hebi.gallipick.data.cloud.safeCloudVideoPosition
 import kotlinx.coroutines.CancellationException
@@ -90,6 +97,7 @@ internal fun CloudVideoViewer(
 }
 
 @Composable
+@OptIn(UnstableApi::class)
 internal fun CloudVideoViewerContent(
     uid: String,
     original: CloudOriginal,
@@ -102,7 +110,7 @@ internal fun CloudVideoViewerContent(
     var capability by remember(uid, original.uploadId) { mutableStateOf<CloudVideoStreamCapability?>(null) }
     var loading by remember(uid, original.uploadId) { mutableStateOf(true) }
     var message by remember(uid, original.uploadId) { mutableStateOf<String?>(null) }
-    var player by remember(uid, original.uploadId) { mutableStateOf<MediaPlayer?>(null) }
+    var player by remember(uid, original.uploadId) { mutableStateOf<ExoPlayer?>(null) }
     var ready by remember(uid, original.uploadId) { mutableStateOf(false) }
     var playing by remember(uid, original.uploadId) { mutableStateOf(false) }
     var buffering by remember(uid, original.uploadId) { mutableStateOf(false) }
@@ -111,14 +119,14 @@ internal fun CloudVideoViewerContent(
     var scrubbing by remember(uid, original.uploadId) { mutableStateOf(false) }
     var scrubPosition by remember(uid, original.uploadId) { mutableFloatStateOf(0f) }
     var pausedByLifecycle by remember(uid, original.uploadId) { mutableStateOf(false) }
+    var resumeAfterRenewal by remember(uid, original.uploadId) { mutableStateOf(false) }
 
     fun disconnect() {
         player?.let { active ->
-            if (runCatching { active.isPlaying }.getOrDefault(false)) {
-                positionMs = runCatching { active.currentPosition }.getOrDefault(positionMs)
-                    .coerceAtLeast(0)
+            if (active.playWhenReady) {
+                positionMs = active.currentPosition.videoMillis()
             }
-            runCatching { active.pause() }
+            active.pause()
         }
         ready = false
         playing = false
@@ -131,7 +139,8 @@ internal fun CloudVideoViewerContent(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (ready) runCatching { player?.pause() }
+                    resumeAfterRenewal = false
+                    player?.pause()
                     playing = false
                 }
                 Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
@@ -150,6 +159,7 @@ internal fun CloudVideoViewerContent(
 
     LaunchedEffect(offline) {
         if (offline) {
+            resumeAfterRenewal = false
             disconnect()
             loading = false
             message = "인터넷 연결이 필요합니다."
@@ -197,17 +207,32 @@ internal fun CloudVideoViewerContent(
         }
     }
 
-    LaunchedEffect(player, ready, playing) {
-        while (ready) {
-            val active = player ?: break
-            positionMs = runCatching { active.currentPosition }.getOrDefault(positionMs)
-                .coerceAtLeast(0)
-            playing = runCatching { active.isPlaying }.getOrDefault(false)
-            delay(300)
+    LaunchedEffect(capability, player) {
+        val stream = capability ?: return@LaunchedEffect
+        val active = player ?: return@LaunchedEffect
+        while (true) {
+            if (!stream.mayRead()) {
+                resumeAfterRenewal = false
+                disconnect()
+                message = "해당 클라우드 계정의 이용 권한을 확인해 주세요."
+                break
+            }
+            val wantsPlayback = active.playWhenReady && active.playbackState != Player.STATE_ENDED
+            if (ready && !scrubbing) positionMs = active.currentPosition.videoMillis()
+            playing = wantsPlayback
+            if (wantsPlayback && stream.shouldRenew(SystemClock.elapsedRealtime() + 2_000L)) {
+                // Renew before the old reader refuses another range, then resume at the same position.
+                resumeAfterRenewal = true
+                disconnect()
+                refresh++
+                break
+            }
+            delay(250)
         }
     }
 
     fun reconnect() {
+        resumeAfterRenewal = false
         disconnect()
         pausedByLifecycle = false
         refresh++
@@ -220,7 +245,7 @@ internal fun CloudVideoViewerContent(
         active.pause()
         playing = false
         if (stream.shouldRenew(SystemClock.elapsedRealtime())) reconnect()
-        else active.seekTo(positionMs)
+        else active.seekTo(positionMs.toLong())
     }
 
     Column(modifier.fillMaxWidth()) {
@@ -232,7 +257,9 @@ internal fun CloudVideoViewerContent(
                     CloudVideoSurface(
                         stream = activeCapability,
                         sizeBytes = original.sizeBytes,
-                        initialPositionMs = positionMs,
+                        mimeType = original.mimeType,
+                        initialPositionMs = if (durationMs > 0) safeCloudVideoPosition(positionMs, durationMs) else positionMs,
+                        playWhenReady = resumeAfterRenewal,
                         onView = { view -> player = view },
                         onReady = { length ->
                             durationMs = length
@@ -246,6 +273,7 @@ internal fun CloudVideoViewerContent(
                             positionMs = durationMs
                         },
                         onFailed = {
+                            resumeAfterRenewal = false
                             disconnect()
                             message = "재생 연결이 중단됐습니다. 다시 시도하면 새 인증으로 연결합니다."
                         },
@@ -277,17 +305,17 @@ internal fun CloudVideoViewerContent(
                     val active = player
                     val stream = capability
                     if (active != null && stream != null) {
-                        if (active.isPlaying) {
+                        if (active.playWhenReady && active.playbackState != Player.STATE_ENDED) {
                             active.pause()
                             playing = false
                         } else if (stream.shouldRenew(SystemClock.elapsedRealtime())) {
                             reconnect()
                         } else {
                             if (positionMs >= durationMs && durationMs > 0) {
-                                active.seekTo(0)
+                                active.seekTo(0L)
                                 positionMs = 0
                             }
-                            active.start()
+                            active.play()
                             playing = true
                         }
                     }
@@ -326,75 +354,83 @@ internal fun CloudVideoViewerContent(
 
 /** The streaming view owns exactly one private playback session. */
 @Composable
+@OptIn(UnstableApi::class)
 private fun CloudVideoSurface(
     stream: CloudVideoStreamCapability,
     sizeBytes: Long,
+    mimeType: String,
     initialPositionMs: Int,
-    onView: (MediaPlayer?) -> Unit,
+    playWhenReady: Boolean,
+    onView: (ExoPlayer?) -> Unit,
     onReady: (Int) -> Unit,
     onBuffering: (Boolean) -> Unit,
     onCompleted: () -> Unit,
     onFailed: () -> Unit,
 ) {
-    var holder by remember { mutableStateOf<SurfaceHolder?>(null) }
+    var surface by remember { mutableStateOf<SurfaceView?>(null) }
     var ratio by remember { mutableStateOf<Float?>(null) }
-    DisposableEffect(holder, stream) {
-        val display = holder ?: return@DisposableEffect onDispose {}
-        val range = CloudVideoRangeSource(stream, sizeBytes)
-        val source = object : MediaDataSource() {
-            override fun getSize(): Long = range.sizeBytes
-            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
-                range.readAt(position, buffer, offset, size)
-            override fun close() = range.close()
-        }
-        val media = MediaPlayer()
-        try {
-            media.setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
-            media.setOnVideoSizeChangedListener { _, width, height ->
-                if (width > 0 && height > 0) ratio = width.toFloat() / height
-            }
-            media.setOnPreparedListener { player ->
-                val length = player.duration.coerceAtLeast(0)
-                if (initialPositionMs > 0 && length > 0) player.seekTo(safeCloudVideoPosition(initialPositionMs, length))
-                onReady(length)
-            }
-            media.setOnInfoListener { _, what, _ ->
-                when (what) {
-                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> onBuffering(true)
-                    MediaPlayer.MEDIA_INFO_BUFFERING_END,
-                    MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> onBuffering(false)
-                }
-                true
-            }
-            media.setOnCompletionListener { onCompleted() }
-            media.setOnErrorListener { _, _, _ ->
-                onFailed()
-                true
-            }
-            media.setDataSource(source)
-            media.setDisplay(display)
-            media.setScreenOnWhilePlaying(true)
-            onView(media)
-            media.prepareAsync()
+    val reportView by rememberUpdatedState(onView)
+    val reportReady by rememberUpdatedState(onReady)
+    val reportBuffering by rememberUpdatedState(onBuffering)
+    val reportCompleted by rememberUpdatedState(onCompleted)
+    val reportFailure by rememberUpdatedState(onFailed)
+    DisposableEffect(surface, stream) {
+        val display = surface ?: return@DisposableEffect onDispose {}
+        val dataSource = CloudVideoDataSourceFactory(stream, sizeBytes)
+        val media = try {
+            ExoPlayer.Builder(display.context).build()
         } catch (_: Exception) {
-            onFailed()
+            dataSource.close()
+            reportFailure()
+            return@DisposableEffect onDispose {}
+        }
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    ratio = (videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
+                        .takeIf { it.isFinite() && it > 0f }
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> reportBuffering(true)
+                    Player.STATE_READY -> reportReady(media.duration.videoMillis())
+                    Player.STATE_ENDED -> reportCompleted()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) { display.keepScreenOn = isPlaying }
+
+            override fun onPlayerError(error: PlaybackException) { reportFailure() }
+        }
+        try {
+            val item = MediaItem.Builder().setUri(dataSource.playbackUri).setMimeType(mimeType).build()
+            media.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            media.addListener(listener)
+            media.setVideoSurfaceView(display)
+            media.setMediaSource(ProgressiveMediaSource.Factory(dataSource).createMediaSource(item), initialPositionMs.toLong())
+            media.playWhenReady = playWhenReady
+            reportView(media)
+            media.prepare()
+        } catch (_: Exception) {
+            reportFailure()
         }
         onDispose {
-            range.close()
-            onView(null)
-            runCatching { media.release() }
+            // Disconnect first so releasing the player cannot wait on a signed network read.
+            dataSource.close()
+            reportView(null)
+            display.keepScreenOn = false
+            media.removeListener(listener)
+            media.clearVideoSurfaceView(display)
+            media.release()
         }
     }
     AndroidView(factory = { context ->
-        SurfaceView(context).apply {
-            this.holder.addCallback(object : SurfaceHolder.Callback {
-                override fun surfaceCreated(surface: SurfaceHolder) { holder = surface }
-                override fun surfaceChanged(surface: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-                override fun surfaceDestroyed(surface: SurfaceHolder) { holder = null }
-            })
-        }
+        SurfaceView(context).also { surface = it }
     }, modifier = (ratio?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize())
         .semantics { contentDescription = "클라우드 동영상 재생 화면" })
 }
+
+private fun Long.videoMillis(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()

@@ -23,13 +23,14 @@ internal class CloudVideoRangeSource(
     private var nextPosition = -1L
     private var rangeEnd = -1L
 
-    fun readAt(position: Long, bytes: ByteArray, offset: Int, size: Int): Int = readLock.withLock {
+    fun readAt(position: Long, bytes: ByteArray, offset: Int, size: Int, through: Long = sizeBytes - 1L): Int = readLock.withLock {
         try {
             checkReadable()
             if (position < 0 || offset !in 0..bytes.size || size !in 0..(bytes.size - offset)) throw readFailure()
             if (size == 0) return@withLock 0
-            if (position >= sizeBytes) return@withLock -1
-            if (nextPosition != position || position > rangeEnd || input == null) openRange(position)
+            if (through >= sizeBytes) throw readFailure()
+            if (position > through) return@withLock -1
+            if (nextPosition != position || position > rangeEnd || rangeEnd > through || input == null) openRange(position, through)
             val count = checkNotNull(input).read(bytes, offset, minOf(size.toLong(), rangeEnd - position + 1L).toInt())
             checkReadable()
             if (count <= 0) throw readFailure()
@@ -46,7 +47,7 @@ internal class CloudVideoRangeSource(
         }
     }
 
-    private fun openRange(position: Long) {
+    private fun openRange(position: Long, through: Long) {
         releaseRange()
         val next = openConnection()
         connection = next
@@ -56,7 +57,7 @@ internal class CloudVideoRangeSource(
         next.instanceFollowRedirects = false
         next.useCaches = false
         next.requestMethod = "GET"
-        val rangeLength = minOf(sizeBytes - position, maximumRangeBytes?.toLong() ?: sizeBytes)
+        val rangeLength = minOf(through - position + 1L, maximumRangeBytes?.toLong() ?: sizeBytes)
         val last = position + rangeLength - 1L
         next.setRequestProperty("Range", "bytes=$position-$last")
         next.setRequestProperty("Accept-Encoding", "identity")

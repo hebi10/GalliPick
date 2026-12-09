@@ -37,6 +37,7 @@ import com.hebi.gallipick.domain.DateField
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoOcrIndexPolicy
+import com.hebi.gallipick.data.decodePhotoBitmap
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupResult
@@ -60,7 +61,8 @@ internal fun MediaThumbnail(
     contentScale: ContentScale = ContentScale.Crop,
     contentDescription: String? = item.displayName,
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     val key = "${item.uri}:${item.fingerprint}:${item.volumeVersion}"
     var bitmap by remember(key) { mutableStateOf(ThumbnailCache.bitmaps.get(key)) }
     var loading by remember(key) { mutableStateOf(bitmap == null) }
@@ -70,9 +72,12 @@ internal fun MediaThumbnail(
                 ThumbnailCache.bitmaps.get(key) ?: run {
                     val uri = Uri.parse(item.uri)
                     val thumbnail = try {
-                        resolver.loadThumbnail(uri, Size(384, 384), null)
+                        if (item.kind == MediaKind.PHOTO) decodePhotoBitmap(context, uri, 384)
+                        else resolver.loadThumbnail(uri, Size(384, 384), null)
                     } catch (error: CancellationException) {
                         throw error
+                    } catch (_: OutOfMemoryError) {
+                        null
                     } catch (_: Exception) {
                         if (item.kind == MediaKind.VIDEO) {
                             runCatching {
@@ -111,7 +116,7 @@ internal fun MediaThumbnail(
 
 @Composable
 private fun DetailPhoto(item: MediaItem, modifier: Modifier = Modifier) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
     val key = "${item.uri}:${item.fingerprint}:${item.volumeVersion}"
     var bitmap by remember(key) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(key) { mutableStateOf(false) }
@@ -121,7 +126,7 @@ private fun DetailPhoto(item: MediaItem, modifier: Modifier = Modifier) {
         failed = false
         bitmap = null
         try {
-            bitmap = withContext(Dispatchers.IO) { decodePreviewBitmap(resolver, Uri.parse(item.uri)) }
+            bitmap = decodePreviewBitmap(context, Uri.parse(item.uri))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: OutOfMemoryError) {

@@ -1,12 +1,8 @@
 package com.hebi.gallipick.ui
 
-import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.ColorSpace
-import android.graphics.ImageDecoder
 import android.net.Uri
-import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -18,13 +14,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,60 +38,26 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.hebi.gallipick.data.PHOTO_PREVIEW_MAX_EDGE
+import com.hebi.gallipick.data.decodePhotoBitmap
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-internal const val PREVIEW_MAX_EDGE = 2048
-private val photoDecodePermit = Semaphore(1)
+internal const val PREVIEW_MAX_EDGE = PHOTO_PREVIEW_MAX_EDGE
 
-/** ImageDecoder applies encoded orientation; only a bounded, software sRGB bitmap is retained. */
-internal suspend fun decodePreviewBitmap(resolver: ContentResolver, uri: Uri): Bitmap {
-    var ownedBitmap: Bitmap? = null
-    try {
-        val decoded = withContext(Dispatchers.IO) {
-            photoDecodePermit.withPermit {
-                val decodingContext = currentCoroutineContext()
-                decodingContext.ensureActive()
-                // A URI source lets the decoder read the file without copying encoded bytes into RAM.
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
-                    decodingContext.ensureActive()
-                    val ratio = min(1.0, PREVIEW_MAX_EDGE.toDouble() / max(info.size.width, info.size.height))
-                    decoder.setTargetSize(max(1, (info.size.width * ratio).roundToInt()), max(1, (info.size.height * ratio).roundToInt()))
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-                    decoder.setOnPartialImageListener { false }
-                }.also {
-                    ownedBitmap = it
-                    decodingContext.ensureActive()
-                }
-            }
-        }
-        ownedBitmap = null
-        return decoded
-    } finally {
-        // A synchronous native decode can finish after cancellation. Never publish that result.
-        ownedBitmap?.recycle()
-    }
-}
+internal suspend fun decodePreviewBitmap(context: Context, uri: Uri): Bitmap =
+    decodePhotoBitmap(context, uri, PREVIEW_MAX_EDGE)
 
 @Composable
 internal fun MediaPreviewDialog(item: MediaItem, onDismiss: () -> Unit, onOpen: (MediaItem) -> Unit) {
@@ -127,7 +86,7 @@ internal fun MediaPreviewDialog(item: MediaItem, onDismiss: () -> Unit, onOpen: 
 }
 
 @Composable
-private fun rememberPreviewStarted(): Boolean {
+internal fun rememberPreviewStarted(): Boolean {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var started by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
@@ -151,16 +110,16 @@ internal fun PhotoPreview(
     compact: Boolean = false,
     pagingGestures: Boolean = false,
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val started = rememberPreviewStarted()
     var attempt by remember { mutableIntStateOf(0) }
     var state by remember(item.uri, item.fingerprint, item.volumeVersion) { mutableStateOf<PhotoState>(PhotoState.Loading) }
-    LaunchedEffect(resolver, lifecycle, item.uri, item.fingerprint, item.volumeVersion, attempt) {
+    LaunchedEffect(context, lifecycle, item.uri, item.fingerprint, item.volumeVersion, attempt) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             state = PhotoState.Loading
             try {
-                state = PhotoState.Ready(decodePreviewBitmap(resolver, Uri.parse(item.uri)))
+                state = PhotoState.Ready(decodePreviewBitmap(context, Uri.parse(item.uri)))
                 awaitCancellation()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -245,179 +204,8 @@ internal fun ZoomablePhoto(
     }
 }
 
-/** A session is never resumed automatically after the app leaves the foreground. */
-private class VideoSession(val view: VideoView) {
-    var released = false
-        private set
-
-    fun release(): Int {
-        if (released) return 0
-        val position = runCatching { view.currentPosition }.getOrDefault(0)
-        released = true
-        view.setOnPreparedListener(null)
-        view.setOnCompletionListener(null)
-        view.setOnErrorListener(null)
-        view.setMediaController(null)
-        // Some platform players reject stop while still preparing; suspend releases that state.
-        runCatching { view.stopPlayback() }.onFailure { runCatching { view.suspend() } }
-        return position.coerceAtLeast(0)
-    }
-}
-
-internal class PreviewPlaybackCoordinator {
-    private var owner: Any? = null
-    private var pause: (() -> Unit)? = null
-
-    fun requestPlayback(owner: Any, onPause: () -> Unit) {
-        if (this.owner !== owner) pause?.invoke()
-        this.owner = owner
-        pause = onPause
-    }
-
-    fun release(owner: Any) {
-        if (this.owner === owner) { this.owner = null; pause = null }
-    }
-
-    fun pauseActive() {
-        val active = pause
-        owner = null
-        pause = null
-        active?.invoke()
-    }
-}
-
 @Composable
-internal fun VideoPreview(
-    item: MediaItem,
-    modifier: Modifier = Modifier,
-    createView: (Context) -> VideoView = { VideoView(it) },
-    coordinator: PreviewPlaybackCoordinator? = null,
-    controlLabel: String? = null,
-) {
-    key(item.uri, item.fingerprint, item.volumeVersion) { VideoPreviewContent(item, modifier, createView, coordinator, controlLabel) }
-}
-
-@Composable
-private fun VideoPreviewContent(item: MediaItem, modifier: Modifier, createView: (Context) -> VideoView, coordinator: PreviewPlaybackCoordinator?, controlLabel: String?) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val started = rememberPreviewStarted()
-    var attempt by remember { mutableIntStateOf(0) }
-    var playbackEpoch by remember { mutableIntStateOf(0) }
-    var position by remember(item.uri, item.fingerprint, item.volumeVersion) { mutableIntStateOf(0) }
-    var duration by remember(item.uri, item.fingerprint, item.volumeVersion) { mutableIntStateOf(0) }
-    var failed by remember(item.uri, item.fingerprint, item.volumeVersion, attempt) { mutableStateOf(false) }
-    var prepared by remember(item.uri, item.fingerprint, item.volumeVersion, attempt) { mutableStateOf(false) }
-    var playing by remember(item.uri, item.fingerprint, item.volumeVersion, attempt) { mutableStateOf(false) }
-    var scrubbing by remember { mutableStateOf(false) }
-    var scrubPosition by remember { mutableFloatStateOf(0f) }
-    var session by remember { mutableStateOf<VideoSession?>(null) }
-    val playbackOwner = remember { Any() }
-
-    fun stopSession() {
-        session?.takeUnless { it.released }?.let { position = it.release() }
-        playing = false
-        prepared = false
-        scrubbing = false
-        coordinator?.release(playbackOwner)
-    }
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            // Stop immediately on ON_STOP, including before a deferred recomposition can run.
-            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
-                stopSession()
-                // A stop/start can happen before Compose draws the stopped state. Recreate anyway.
-                playbackEpoch++
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); stopSession() }
-    }
-    LaunchedEffect(session, prepared, started) {
-        while (started && prepared) {
-            val current = session?.takeUnless { it.released } ?: break
-            position = current.view.currentPosition.coerceAtLeast(0)
-            playing = current.view.isPlaying
-            delay(250)
-        }
-    }
-    Column(modifier.fillMaxWidth()) {
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).then(
-            if (controlLabel != null) Modifier.semantics { contentDescription = "$controlLabel 영상 표시 영역" } else Modifier,
-        ), contentAlignment = Alignment.Center) {
-            if (!started) Text("앱으로 돌아온 뒤 재생 버튼을 눌러 주세요.", Modifier.padding(24.dp), color = Color.White)
-            else if (failed) PreviewError("영상을 재생할 수 없습니다. 파일과 접근 권한을 확인해 주세요.") { attempt++ }
-            else key(item.uri, item.fingerprint, item.volumeVersion, attempt, playbackEpoch) {
-                DisposableEffect(Unit) {
-                    onDispose { stopSession(); session = null }
-                }
-                AndroidView(
-                    factory = { context ->
-                        createView(context).also { view ->
-                            val current = VideoSession(view)
-                            session = current
-                            // Use the same Compose playback controls in standalone and comparison previews.
-                            view.setMediaController(null)
-                            view.setOnPreparedListener { player ->
-                                if (!current.released && started) {
-                                    duration = player.duration.coerceAtLeast(0)
-                                    prepared = true
-                                    // Explicit user action starts playback, also after returning from background.
-                                    view.seekTo(position.coerceIn(0, max(0, duration - 1)))
-                                    playing = false
-                                }
-                            }
-                            view.setOnCompletionListener { if (!current.released) { playing = false; position = duration } }
-                            view.setOnErrorListener { _, _, _ ->
-                                if (!current.released) { failed = true; stopSession() }
-                                true // Handle errors here instead of opening the platform's modal error dialog.
-                            }
-                            try { view.setVideoURI(Uri.parse(item.uri)) }
-                            catch (_: Exception) { failed = true; stopSession() }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize().semantics { contentDescription = "영상 미리보기: ${item.displayName}" },
-                )
-                if (!prepared) CircularProgressIndicator(Modifier.semantics { contentDescription = "영상을 여는 중" })
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = started && prepared && !failed, modifier = Modifier.then(
-                if (controlLabel != null) Modifier.semantics { contentDescription = "$controlLabel 영상 ${if (playing) "일시정지" else "재생"}" } else Modifier,
-            ), onClick = {
-                session?.takeUnless { it.released }?.let { current ->
-                    if (current.view.isPlaying) current.view.pause()
-                    else {
-                        coordinator?.requestPlayback(playbackOwner) {
-                            session?.takeUnless { it.released }?.view?.pause()
-                            playing = false
-                        }
-                        if (position >= duration) { current.view.seekTo(0); position = 0 }
-                        current.view.start()
-                    }
-                    playing = current.view.isPlaying
-                }
-            }) {
-                GalliIcon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, Modifier.size(20.dp))
-                Text(if (playing) "일시정지" else "재생")
-            }
-            Slider(value = (if (scrubbing) scrubPosition else position.toFloat()).coerceIn(0f, max(1, duration).toFloat()),
-                onValueChange = {
-                    if (!scrubbing) { session?.takeUnless { it.released }?.view?.pause(); playing = false }
-                    scrubbing = true; scrubPosition = it
-                },
-                onValueChangeFinished = {
-                    session?.takeUnless { it.released }?.view?.seekTo(scrubPosition.roundToInt())
-                    position = scrubPosition.roundToInt(); scrubbing = false
-                }, valueRange = 0f..max(1, duration).toFloat(), enabled = started && prepared && duration > 0 && !failed,
-                modifier = Modifier.weight(1f).semantics { contentDescription = if (controlLabel == null) "영상 재생 위치" else "$controlLabel 영상 재생 위치" })
-        }
-        Text("${durationLabel(position.toLong())} / ${durationLabel(duration.toLong())}", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
-            style = MaterialTheme.typography.bodySmall, color = Muted)
-    }
-}
-
-@Composable
-private fun PreviewError(message: String, onRetry: () -> Unit) {
+internal fun PreviewError(message: String, onRetry: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).heightIn(max = 300.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(message, style = MaterialTheme.typography.bodyMedium)

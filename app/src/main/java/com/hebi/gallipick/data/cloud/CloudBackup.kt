@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.os.SystemClock
 import com.hebi.gallipick.data.MediaStoreReader
+import com.hebi.gallipick.data.decodePhotoBitmap
 import com.hebi.gallipick.domain.MediaHasher
 import com.hebi.gallipick.domain.MediaItem
 import java.io.File
@@ -234,19 +235,28 @@ internal class CloudBackup(
         if (transport.isPrivateVault) failBackup(CloudBackupResult.UNSUPPORTED_MEDIA)
         val namespace = requireAccess(expectedUid).namespace
         if (!canStreamVideo(original, expectedUid)) failBackup(CloudBackupResult.UNSUPPORTED_MEDIA)
+        val mayRead = {
+            accessFor(expectedUid)?.namespace == namespace &&
+                productionAccess?.observations?.value?.mayReadCatalog != false
+        }
         return forAccount(expectedUid, 40_000L, namespace) { check ->
+            val checkStreamAccess = {
+                check()
+                if (!mayRead()) failBackup(CloudBackupResult.TEST_ACCESS_REQUIRED)
+            }
+            checkStreamAccess()
             val token = tokenFor(expectedUid)
-            check()
+            checkStreamAccess()
             val requestedAt = SystemClock.elapsedRealtime()
             val target = transport.getDownload(expectedUid, token, original, namespace)
-            check()
-            transport.verifyVideoRange(target, original, check)
-            check()
+            checkStreamAccess()
+            transport.verifyVideoRange(target, original, checkStreamAccess)
+            checkStreamAccess()
             CloudVideoStreamCapability(
                 signedUrl = target.url,
                 generation = target.generation,
                 obtainedAtElapsedMs = requestedAt,
-                mayRead = { accessFor(expectedUid)?.namespace == namespace },
+                mayRead = mayRead,
             )
         }
     }
@@ -353,8 +363,7 @@ internal class CloudBackup(
                             transport.download(target, original, output, check)
                         }
                         check()
-                        val source = ImageDecoder.createSource(temporary)
-                        val result = decodeCloudPhoto(source, maxEdgePx)
+                        val result = decodePhotoBitmap(appContext, Uri.fromFile(temporary), maxEdgePx)
                         check()
                         result
                     } finally {

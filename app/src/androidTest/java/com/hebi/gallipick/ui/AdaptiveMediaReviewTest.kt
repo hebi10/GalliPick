@@ -4,9 +4,7 @@ import android.content.ContentUris
 import android.graphics.Bitmap
 import android.provider.MediaStore
 import android.net.Uri
-import android.view.View
-import android.view.ViewGroup
-import android.widget.VideoView
+import androidx.annotation.OptIn
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +24,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.AppThemeMode
@@ -560,50 +560,56 @@ class AdaptiveMediaReviewTest {
         }
     }
 
+    @OptIn(UnstableApi::class)
     @Test fun startingAPeerVideoPausesTheFirstAndLifecycleNeverAutoplays() {
         val clips = clips()
         val first = media(1, "first.mp4").copy(uri = Uri.fromFile(clips[0]).toString())
         val second = media(2, "second.mp4").copy(uri = Uri.fromFile(clips[1]).toString())
         val coordinator = PreviewPlaybackCoordinator()
-        val views = mutableMapOf<String, VideoView>()
-        val created = mutableListOf<VideoView>()
+        val players = mutableMapOf<String, ExoPlayer>()
+        val created = mutableListOf<ExoPlayer>()
         lateinit var owner: TestOwner
         compose.runOnUiThread { owner = TestOwner() }
         try {
             compose.setContent { GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(.6f), LocalLifecycleOwner provides owner) {
                     Row(Modifier.requiredSize(1000.dp, 500.dp)) {
-                        VideoPreview(first, Modifier.weight(1f), createView = { VideoView(it).also { view -> views["A"] = view; created += view } }, coordinator = coordinator, controlLabel = "A")
-                        VideoPreview(second, Modifier.weight(1f), createView = { VideoView(it).also { view -> views["B"] = view; created += view } }, coordinator = coordinator, controlLabel = "B")
+                        VideoPreview(first, Modifier.weight(1f), createPlayer = {
+                            ExoPlayer.Builder(it).build().also { player -> players["A"] = player; created += player }
+                        }, coordinator = coordinator, controlLabel = "A")
+                        VideoPreview(second, Modifier.weight(1f), createPlayer = {
+                            ExoPlayer.Builder(it).build().also { player -> players["B"] = player; created += player }
+                        }, coordinator = coordinator, controlLabel = "B")
                     }
                 }
             } }
             waitForPlayers()
-            compose.runOnIdle { assertTrue(views.values.none { it.isPlaying }) }
+            compose.runOnIdle { assertTrue(players.values.none { it.playWhenReady }) }
             compose.onNodeWithContentDescription("A 영상 재생").performClick()
-            compose.waitUntil(20_000) { var playing = false; compose.runOnUiThread { playing = views["A"]?.isPlaying == true }; playing }
+            compose.waitUntil(20_000) { compose.runOnUiThread { players.getValue("A").isPlaying } }
             compose.onNodeWithContentDescription("B 영상 재생").performClick()
-            compose.runOnIdle { assertFalse(views.getValue("A").isPlaying); assertTrue(views.getValue("B").isPlaying) }
+            compose.waitUntil(20_000) { compose.runOnUiThread { players.getValue("B").isPlaying } }
+            compose.runOnIdle { assertFalse(players.getValue("A").playWhenReady) }
             compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.CREATED }
-            compose.runOnIdle { assertTrue(created.none { it.isPlaying }) }
+            compose.runOnIdle { assertTrue(created.all { it.isReleased }) }
             compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
-            compose.waitUntil(30_000) { created.size == 4 }
-            compose.runOnIdle { assertTrue(created.none { it.isPlaying }) }
+            compose.waitUntil(30_000) { compose.runOnUiThread { created.size == 4 } }
+            compose.runOnIdle {
+                assertTrue(created.take(2).all { it.isReleased })
+                assertTrue(players.values.none { it.playWhenReady })
+            }
         } finally { clips.forEach(File::delete) }
     }
 
-    @Test fun externalFileOpenPausesTheFocusedVideoBeforeCallingTheResolver() {
+    @Test fun externalFileOpenPausesTheFocusedVideoAndUsesItsUri() {
         val clips = clips()
         val group = DuplicateGroup("external", clips.mapIndexed { i, f -> media(i.toLong(), "copy-$i.mp4").copy(uri = Uri.fromFile(f).toString()) })
-        var pausedBeforeOpen = false
         var openedUri: String? = null
         try {
             compose.setContent { GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(.6f)) {
                     Surface(Modifier.requiredSize(1000.dp, 640.dp)) {
                         DuplicateCompareContent(group, group.items.first().uri, emptySet(), emptySet(), {}, { item ->
-                            val players = videoViews(compose.activity.window.decorView)
-                            pausedBeforeOpen = players.isNotEmpty() && players.none { it.isPlaying }
                             openedUri = item.uri
                         }, { _, _ -> }, {}, { _, _ -> })
                     }
@@ -611,8 +617,17 @@ class AdaptiveMediaReviewTest {
             } }
             compose.onNodeWithContentDescription("선택 파일 영상 재생").assertExists()
             focusComparisonFile("copy-1.mp4")
+            val play = "선택 파일 영상 재생"
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithContentDescription(play).fetchSemanticsNodes().any {
+                    !it.config.contains(SemanticsProperties.Disabled)
+                }
+            }
+            scrollComparisonControlIntoView(play).performClick()
+            compose.onNodeWithContentDescription("선택 파일 영상 일시정지").assertExists()
             scrollComparisonControlIntoView("선택 파일 외부 앱에서 파일 열기").performClick()
-            compose.runOnIdle { assertTrue(pausedBeforeOpen); assertEquals(group.items[1].uri, openedUri) }
+            compose.onNodeWithContentDescription(play).assertExists()
+            compose.runOnIdle { assertEquals(group.items[1].uri, openedUri) }
         } finally { clips.forEach(File::delete) }
     }
 
@@ -628,7 +643,6 @@ class AdaptiveMediaReviewTest {
     }
     private fun media(id: Long, name: String) = MediaItem("file:///missing-compare-$id.mp4", id, "test", name, MediaKind.VIDEO, "video/mp4", "Download/", 1_234_567, 1920, 1080, 65_000, id, id, id)
     private class TestOwner : LifecycleOwner { val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }; override val lifecycle get() = registry }
-    private fun videoViews(view: View): List<VideoView> = when (view) { is VideoView -> listOf(view); is ViewGroup -> (0 until view.childCount).flatMap { videoViews(view.getChildAt(it)) }; else -> emptyList() }
     private fun scrollComparisonControlIntoView(description: String): SemanticsNodeInteraction {
         val control = compose.onNodeWithContentDescription(description)
         if (runCatching { control.assertIsDisplayed() }.isSuccess) return control

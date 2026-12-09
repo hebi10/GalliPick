@@ -82,17 +82,17 @@ private fun ABPhotoCanvas(
     gesturesEnabled: Boolean,
     modifier: Modifier,
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var attempt by remember(item.uri) { mutableIntStateOf(0) }
     var state by remember(item.uri, item.fingerprint, item.volumeVersion) {
         mutableStateOf<ABPhotoState>(ABPhotoState.Loading)
     }
-    LaunchedEffect(resolver, lifecycle, item.uri, item.fingerprint, item.volumeVersion, attempt) {
+    LaunchedEffect(context, lifecycle, item.uri, item.fingerprint, item.volumeVersion, attempt) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             state = ABPhotoState.Loading
             try {
-                state = ABPhotoState.Ready(decodePreviewBitmap(resolver, Uri.parse(item.uri)))
+                state = ABPhotoState.Ready(decodePreviewBitmap(context, Uri.parse(item.uri)))
                 awaitCancellation()
             } catch (cancelled: CancellationException) {
                 throw cancelled
