@@ -1,26 +1,17 @@
 package com.hebi.gallipick.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,11 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.data.cloud.CloudBackup
@@ -48,90 +37,64 @@ internal fun CloudFileDetailDialog(
     backup: CloudBackup?,
     offline: Boolean,
     onDismiss: () -> Unit,
-    onPreview: () -> Unit,
     onRestored: () -> Unit = {},
-    autoLoadThumbnails: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var saving by remember(original.uploadId, uid) { mutableStateOf(false) }
     var message by remember(original.uploadId, uid) { mutableStateOf<String?>(null) }
-    MediaViewerDialog(onDismiss) { contentModifier ->
-        Box(contentModifier, contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight()) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 6.dp, end = 4.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("파일 상세", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                    IconAction("닫기", Icons.Outlined.Close, onClick = onDismiss)
-                }
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.fillMaxWidth().height(220.dp).background(Panel),
-                        contentAlignment = Alignment.Center) {
-                        if (original.mimeType.startsWith("image/")) {
-                            CloudPhotoThumbnail(original, uid, backup, Modifier.fillMaxSize(),
-                                open = onPreview, autoLoad = !offline && autoLoadThumbnails,
-                                contentScale = ContentScale.Fit)
-                        } else {
-                            GalliIcon(Icons.Outlined.Movie, "클라우드 동영상", tint = Muted)
-                        }
-                    }
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val narrow = maxWidth < 272.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-                        if (narrow) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ActionButton("미리보기", onPreview, Modifier.fillMaxWidth(), filled = true,
-                                    enabled = !offline && uid != null && backup != null,
-                                    icon = Icons.Outlined.PlayArrow)
-                                ActionButton("보관 완료", {}, Modifier.fillMaxWidth(), enabled = false,
-                                    icon = Icons.Outlined.CloudDone)
-                            }
-                        } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ActionButton("미리보기", onPreview, Modifier.weight(1f), filled = true,
-                                    enabled = !offline && uid != null && backup != null,
-                                    icon = Icons.Outlined.PlayArrow)
-                                ActionButton("보관 완료", {}, Modifier.weight(1f), enabled = false,
-                                    icon = Icons.Outlined.CloudDone)
-                            }
-                        }
-                    }
-                    Text(original.displayName, style = MaterialTheme.typography.titleMedium)
-                    Text("클라우드에 보관됨", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    CloudFileInfoRow("용량", bytesLabel(original.sizeBytes))
-                    CloudFileInfoRow("파일 형식", original.mimeType)
-                    CloudFileInfoRow("촬영일", original.capturedAtMs?.let(::dateLabel) ?: "정보 없음")
-                    CloudFileInfoRow("원본 폴더", original.sourceFolders.joinToString(", ").ifBlank { "미분류" })
-                    CloudFileInfoRow("저장 위치", "클라우드")
-                    ActionButton(if (saving) "기기에 저장 중" else "기기에 저장", {
-                        if (uid != null && backup != null && !offline && !saving) {
-                            saving = true
-                            message = null
-                            scope.launch {
-                                try {
-                                    backup.restore(original, uid)
-                                    onRestored()
-                                    message = "원본 파일을 기기에 저장했습니다."
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    message = "기기에 저장하지 못했습니다. 연결과 저장 공간을 확인해 주세요."
-                                } finally {
-                                    saving = false
-                                }
-                            }
-                        }
-                    }, Modifier.fillMaxWidth(), enabled = !offline && uid != null && backup != null && !saving,
-                        icon = Icons.Outlined.Download)
-                    if (offline) Text("인터넷 연결 후 미리보기 또는 기기에 저장할 수 있습니다.",
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppSurface,
+        title = { Text("파일 상세") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(original.displayName, style = MaterialTheme.typography.titleMedium)
+                Text("보관 완료", color = Muted, style = MaterialTheme.typography.bodySmall)
+                CloudFileInfoRow("용량", bytesLabel(original.sizeBytes))
+                CloudFileInfoRow("파일 형식", original.mimeType)
+                CloudFileInfoRow("촬영일", original.capturedAtMs?.let(::dateLabel) ?: "정보 없음")
+                CloudFileInfoRow("원본 폴더", original.sourceFolders.joinToString(", ").ifBlank { "미분류" })
+                CloudFileInfoRow("저장 위치", "클라우드")
+                if (offline) Text("인터넷에 연결하면 원본을 기기에 저장할 수 있습니다.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                message?.let {
+                    Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         color = Muted, style = MaterialTheme.typography.bodySmall)
-                    message?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
                 }
             }
-        }
-    }
+        },
+        confirmButton = {
+            ActionButton(
+                if (saving) "기기에 저장 중" else "기기에 저장",
+                {
+                    if (uid != null && backup != null && !offline && !saving) {
+                        saving = true
+                        message = null
+                        scope.launch {
+                            try {
+                                backup.restore(original, uid)
+                                onRestored()
+                                message = "원본 파일을 기기에 저장했습니다."
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                message = "기기에 저장하지 못했습니다. 연결과 저장 공간을 확인해 주세요."
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    }
+                },
+                enabled = !offline && uid != null && backup != null && !saving,
+                icon = Icons.Outlined.Download,
+            )
+        },
+        dismissButton = { TextAction("닫기", onDismiss) },
+    )
 }
 
 @Composable

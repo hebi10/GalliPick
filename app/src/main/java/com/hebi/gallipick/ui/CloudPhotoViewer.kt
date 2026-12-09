@@ -96,7 +96,7 @@ internal fun CloudPhotoThumbnail(
     uid: String?,
     backup: CloudBackup?,
     modifier: Modifier = Modifier,
-    open: () -> Unit,
+    open: (() -> Unit)? = null,
     autoLoad: Boolean = true,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
@@ -115,8 +115,9 @@ internal fun CloudPhotoThumbnail(
             bitmap = null
         }
     }
-    Box(modifier.background(Panel).plainClick(action = open)
-        .semantics { contentDescription = "클라우드 사진: ${original.displayName}" }) {
+    val action = if (open == null) Modifier else Modifier.plainClick(action = open)
+        .semantics { contentDescription = "클라우드 사진: ${original.displayName}" }
+    Box(modifier.background(Panel).then(action)) {
         val loaded = bitmap
         if (loaded == null) {
             GalliIcon(Icons.Outlined.Image, null, Modifier.align(Alignment.Center).size(32.dp), tint = Muted)
@@ -137,13 +138,61 @@ internal fun CloudPhotoViewer(
     dismiss: () -> Unit,
     offline: Boolean = false,
 ) {
+    val position = cloudPhotoPosition(photos, original)
+
+    Dialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = if (backup.isPrivateVault) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+        ),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = AppSurface) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(original.displayName, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("클라우드 원본 · ${bytesLabel(original.sizeBytes)} · 기기에 저장하지 않음",
+                            style = MaterialTheme.typography.bodySmall, color = Muted)
+                    }
+                    TextAction("닫기", dismiss)
+                }
+                CloudPhotoViewerContent(uid, original, backup, Modifier.weight(1f), offline = offline)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextAction("이전", { if (position > 0) choose(photos[position - 1]) })
+                    Text("${(position + 1).coerceAtLeast(1)} / ${photos.size}",
+                        style = MaterialTheme.typography.labelMedium, color = Muted)
+                    TextAction("다음", { if (position in 0 until photos.lastIndex) choose(photos[position + 1]) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CloudPhotoViewerContent(
+    uid: String,
+    original: CloudOriginal,
+    backup: CloudBackup,
+    modifier: Modifier = Modifier,
+    offline: Boolean = false,
+    compact: Boolean = false,
+    pagingGestures: Boolean = false,
+) {
     var retry by remember(uid, original.uploadId) { mutableIntStateOf(0) }
     var bitmap by remember(uid, original.uploadId) { mutableStateOf<Bitmap?>(null) }
     var loading by remember(uid, original.uploadId) { mutableStateOf(true) }
     var error by remember(uid, original.uploadId) { mutableStateOf<String?>(null) }
-    val position = cloudPhotoPosition(photos, original)
 
-    LaunchedEffect(uid, original.uploadId, retry, offline) {
+    LaunchedEffect(uid, original.uploadId, backup, retry, offline) {
         if (offline) {
             bitmap = null
             loading = false
@@ -176,49 +225,15 @@ internal fun CloudPhotoViewer(
         }
     }
 
-    Dialog(
-        onDismissRequest = dismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            securePolicy = if (backup.isPrivateVault) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
-        ),
-    ) {
-        Surface(Modifier.fillMaxSize(), color = AppSurface) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(original.displayName, style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("클라우드 원본 · ${bytesLabel(original.sizeBytes)} · 기기에 저장하지 않음",
-                            style = MaterialTheme.typography.bodySmall, color = Muted)
-                    }
-                    TextAction("닫기", dismiss)
-                }
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val loaded = bitmap
-                    when {
-                        loaded != null -> ZoomablePhoto(loaded, original.displayName)
-                        loading -> CircularProgressIndicator(
-                            Modifier.semantics { contentDescription = "클라우드 사진을 불러오는 중" })
-                        error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(checkNotNull(error), color = Muted)
-                            if (!offline) TextAction("다시 시도", { retry++ })
-                        }
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextAction("이전", { if (position > 0) choose(photos[position - 1]) })
-                    Text("${(position + 1).coerceAtLeast(1)} / ${photos.size}",
-                        style = MaterialTheme.typography.labelMedium, color = Muted)
-                    TextAction("다음", { if (position in 0 until photos.lastIndex) choose(photos[position + 1]) })
-                }
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val loaded = bitmap
+        when {
+            loaded != null -> ZoomablePhoto(loaded, original.displayName, compact, pagingGestures)
+            loading -> CircularProgressIndicator(
+                Modifier.semantics { contentDescription = "클라우드 사진을 불러오는 중" })
+            error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(checkNotNull(error), color = Muted)
+                if (!offline) TextAction("다시 시도", { retry++ })
             }
         }
     }

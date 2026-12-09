@@ -68,6 +68,35 @@ internal fun CloudVideoViewer(
     dismiss: () -> Unit,
     offline: Boolean = false,
 ) {
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = AppSurface) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(original.displayName, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("클라우드 스트리밍 · ${bytesLabel(original.sizeBytes)} · 기기에 저장하지 않음",
+                            style = MaterialTheme.typography.bodySmall, color = Muted)
+                    }
+                    TextAction("닫기", dismiss)
+                }
+                CloudVideoViewerContent(uid, original, backup, Modifier.weight(1f), offline = offline)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CloudVideoViewerContent(
+    uid: String,
+    original: CloudOriginal,
+    backup: CloudBackup,
+    modifier: Modifier = Modifier,
+    offline: Boolean = false,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var refresh by remember(uid, original.uploadId) { mutableIntStateOf(0) }
     var capability by remember(uid, original.uploadId) { mutableStateOf<CloudVideoStreamCapability?>(null) }
@@ -194,119 +223,103 @@ internal fun CloudVideoViewer(
         else active.seekTo(positionMs)
     }
 
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = AppSurface) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(original.displayName, style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("클라우드 스트리밍 · ${bytesLabel(original.sizeBytes)} · 기기에 저장하지 않음",
-                            style = MaterialTheme.typography.bodySmall, color = Muted)
-                    }
-                    TextAction("닫기", dismiss)
-                }
-                Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black),
-                    contentAlignment = Alignment.Center) {
-                    val activeCapability = capability
-                    if (activeCapability != null && !pausedByLifecycle) {
-                        key(uid, original.uploadId, refresh) {
-                            CloudVideoSurface(
-                                stream = activeCapability,
-                                sizeBytes = original.sizeBytes,
-                                initialPositionMs = positionMs,
-                                onView = { view -> player = view },
-                                onReady = { length ->
-                                    durationMs = length
-                                    ready = true
-                                    buffering = false
-                                },
-                                onBuffering = { buffering = it },
-                                onCompleted = {
-                                    playing = false
-                                    buffering = false
-                                    positionMs = durationMs
-                                },
-                                onFailed = {
-                                    disconnect()
-                                    message = "재생 연결이 중단됐습니다. 다시 시도하면 새 인증으로 연결합니다."
-                                },
-                            )
-                        }
-                    }
-                    if (!ready || buffering || loading) {
-                        CircularProgressIndicator(
-                            Modifier.semantics { contentDescription = "클라우드 동영상 버퍼링 또는 연결 중" })
-                    }
-                    if (capability == null || pausedByLifecycle) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!loading) {
-                                Text(if (pausedByLifecycle) "앱 복귀 후 다시 연결해 주세요."
-                                    else message ?: "스트리밍 연결을 확인 중입니다.",
-                                    color = Color.White)
-                                TextButton(onClick = ::reconnect, enabled = !offline) {
-                                    Text("다시 연결", color = Color.White)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (ready) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextAction(if (playing) "일시정지" else "재생", {
-                            val active = player
-                            val stream = capability
-                            if (active != null && stream != null) {
-                                if (active.isPlaying) {
-                                    active.pause()
-                                    playing = false
-                                } else if (stream.shouldRenew(SystemClock.elapsedRealtime())) {
-                                    reconnect()
-                                } else {
-                                    if (positionMs >= durationMs && durationMs > 0) {
-                                        active.seekTo(0)
-                                        positionMs = 0
-                                    }
-                                    active.start()
-                                    playing = true
-                                }
-                            }
-                        })
-                        Slider(
-                            value = if (scrubbing) scrubPosition else positionMs.toFloat()
-                                .coerceIn(0f, max(1, durationMs).toFloat()),
-                            onValueChange = {
-                                if (!scrubbing) {
-                                    player?.pause()
-                                    playing = false
-                                }
-                                scrubbing = true
-                                scrubPosition = it
-                            },
-                            onValueChangeFinished = {
-                                updatePosition(scrubPosition.roundToInt())
-                                scrubbing = false
-                            },
-                            valueRange = 0f..max(1, durationMs).toFloat(),
-                            enabled = durationMs > 0,
-                            modifier = Modifier.weight(1f)
-                                .semantics { contentDescription = "클라우드 동영상 재생 위치" },
-                        )
-                    }
-                    Text("${durationLabel(positionMs.toLong())} / ${durationLabel(durationMs.toLong())}",
-                        Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
-                        style = MaterialTheme.typography.bodySmall, color = Muted)
-                } else {
-                    Text("영상 재생은 사용자가 재생 버튼을 누르면 시작됩니다.",
-                        Modifier.align(Alignment.CenterHorizontally).padding(10.dp),
-                        style = MaterialTheme.typography.bodySmall, color = Muted)
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black),
+            contentAlignment = Alignment.Center) {
+            val activeCapability = capability
+            if (activeCapability != null && !pausedByLifecycle) {
+                key(uid, original.uploadId, refresh) {
+                    CloudVideoSurface(
+                        stream = activeCapability,
+                        sizeBytes = original.sizeBytes,
+                        initialPositionMs = positionMs,
+                        onView = { view -> player = view },
+                        onReady = { length ->
+                            durationMs = length
+                            ready = true
+                            buffering = false
+                        },
+                        onBuffering = { buffering = it },
+                        onCompleted = {
+                            playing = false
+                            buffering = false
+                            positionMs = durationMs
+                        },
+                        onFailed = {
+                            disconnect()
+                            message = "재생 연결이 중단됐습니다. 다시 시도하면 새 인증으로 연결합니다."
+                        },
+                    )
                 }
             }
+            if (loading || (activeCapability != null && !pausedByLifecycle && (!ready || buffering))) {
+                CircularProgressIndicator(
+                    Modifier.semantics { contentDescription = "클라우드 동영상 버퍼링 또는 연결 중" })
+            }
+            if (capability == null || pausedByLifecycle) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!loading) {
+                        Text(if (pausedByLifecycle) "앱 복귀 후 다시 연결해 주세요."
+                            else message ?: "스트리밍 연결을 확인 중입니다.",
+                            color = Color.White)
+                        TextButton(onClick = ::reconnect, enabled = !offline) {
+                            Text("다시 연결", color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+        if (ready) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextAction(if (playing) "일시정지" else "재생", {
+                    val active = player
+                    val stream = capability
+                    if (active != null && stream != null) {
+                        if (active.isPlaying) {
+                            active.pause()
+                            playing = false
+                        } else if (stream.shouldRenew(SystemClock.elapsedRealtime())) {
+                            reconnect()
+                        } else {
+                            if (positionMs >= durationMs && durationMs > 0) {
+                                active.seekTo(0)
+                                positionMs = 0
+                            }
+                            active.start()
+                            playing = true
+                        }
+                    }
+                })
+                Slider(
+                    value = if (scrubbing) scrubPosition else positionMs.toFloat()
+                        .coerceIn(0f, max(1, durationMs).toFloat()),
+                    onValueChange = {
+                        if (!scrubbing) {
+                            player?.pause()
+                            playing = false
+                        }
+                        scrubbing = true
+                        scrubPosition = it
+                    },
+                    onValueChangeFinished = {
+                        updatePosition(scrubPosition.roundToInt())
+                        scrubbing = false
+                    },
+                    valueRange = 0f..max(1, durationMs).toFloat(),
+                    enabled = durationMs > 0,
+                    modifier = Modifier.weight(1f)
+                        .semantics { contentDescription = "클라우드 동영상 재생 위치" },
+                )
+            }
+            Text("${durationLabel(positionMs.toLong())} / ${durationLabel(durationMs.toLong())}",
+                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = Muted)
+        } else {
+            Text("영상 재생은 사용자가 재생 버튼을 누르면 시작됩니다.",
+                Modifier.align(Alignment.CenterHorizontally).padding(10.dp),
+                style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
 }

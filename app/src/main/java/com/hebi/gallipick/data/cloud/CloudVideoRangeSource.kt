@@ -11,6 +11,7 @@ import kotlin.concurrent.withLock
 internal class CloudVideoRangeSource(
     private val stream: CloudVideoStreamCapability,
     val sizeBytes: Long,
+    private val maximumRangeBytes: Int? = null,
     private val openConnection: () -> HttpsURLConnection = {
         openCloudBackupConnection(stream.signedUrl.toURL(), null)
     },
@@ -20,6 +21,7 @@ internal class CloudVideoRangeSource(
     @Volatile private var connection: HttpsURLConnection? = null
     private var input: InputStream? = null
     private var nextPosition = -1L
+    private var rangeEnd = -1L
 
     fun readAt(position: Long, bytes: ByteArray, offset: Int, size: Int): Int = readLock.withLock {
         try {
@@ -27,8 +29,8 @@ internal class CloudVideoRangeSource(
             if (position < 0 || offset !in 0..bytes.size || size !in 0..(bytes.size - offset)) throw readFailure()
             if (size == 0) return@withLock 0
             if (position >= sizeBytes) return@withLock -1
-            if (nextPosition != position || input == null) openRange(position)
-            val count = checkNotNull(input).read(bytes, offset, minOf(size.toLong(), sizeBytes - position).toInt())
+            if (nextPosition != position || position > rangeEnd || input == null) openRange(position)
+            val count = checkNotNull(input).read(bytes, offset, minOf(size.toLong(), rangeEnd - position + 1L).toInt())
             checkReadable()
             if (count <= 0) throw readFailure()
             nextPosition = position + count
@@ -54,7 +56,8 @@ internal class CloudVideoRangeSource(
         next.instanceFollowRedirects = false
         next.useCaches = false
         next.requestMethod = "GET"
-        val last = sizeBytes - 1
+        val rangeLength = minOf(sizeBytes - position, maximumRangeBytes?.toLong() ?: sizeBytes)
+        val last = position + rangeLength - 1L
         next.setRequestProperty("Range", "bytes=$position-$last")
         next.setRequestProperty("Accept-Encoding", "identity")
         if (!validCloudVideoRange(
@@ -64,6 +67,7 @@ internal class CloudVideoRangeSource(
             )
         ) throw readFailure()
         input = next.inputStream
+        rangeEnd = last
         checkReadable()
     }
 

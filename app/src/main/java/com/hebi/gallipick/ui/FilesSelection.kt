@@ -2,6 +2,7 @@ package com.hebi.gallipick.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +50,8 @@ internal fun SelectionBar(
     clear: () -> Unit,
     trash: () -> Unit,
     clearOnSearchChange: Boolean = false,
+    uploadToCloud: (() -> Unit)? = null,
+    cloudUploadEnabled: Boolean = true,
 ) {
     if (selected.isEmpty()) return
     Column(Modifier.fillMaxWidth().galliCardSurface(backgroundColor = Panel).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -59,9 +62,13 @@ internal fun SelectionBar(
                 Text(bytesLabel(selected.sumOf { it.sizeBytes }), style = MaterialTheme.typography.bodySmall, color = Muted)
             }
             TextAction("해제", clear, Modifier.align(Alignment.CenterVertically))
+            if (uploadToCloud != null) ActionButton(
+                "클라우드에 보관", uploadToCloud, Modifier.align(Alignment.CenterVertically),
+                enabled = cloudUploadEnabled, icon = Icons.Outlined.CloudUpload,
+            )
             ActionButton("휴지통으로", trash, Modifier.align(Alignment.CenterVertically), filled = true, icon = Icons.Outlined.DeleteOutline)
         }
-        Text("즐겨찾기·보호 파일 제외 · 이동 전 Android 확인", color = Muted, style = MaterialTheme.typography.labelSmall)
+        Text("즐겨찾기·보호 파일 제외 · 휴지통 이동 전 Android 확인", color = Muted, style = MaterialTheme.typography.labelSmall)
         if (clearOnSearchChange) Text("검색 조건이나 저장 위치를 바꾸면 해제됩니다.",
             color = Muted, style = MaterialTheme.typography.labelSmall)
     }

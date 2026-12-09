@@ -14,10 +14,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -28,12 +30,13 @@ import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.*
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
-import com.hebi.gallipick.data.cloud.CloudOriginal
+import com.hebi.gallipick.data.cloud.CloudBackupResult
+import com.hebi.gallipick.data.cloud.GalleryEntry
+import com.hebi.gallipick.data.cloud.GalleryEntryKey
 import com.hebi.gallipick.data.cloud.CloudGalleryPerformancePolicy
 import com.hebi.gallipick.data.cloud.GalleryFileQuery
 import com.hebi.gallipick.data.cloud.GallerySourceFilter
 import com.hebi.gallipick.data.cloud.combineGalleryCatalog
-import com.hebi.gallipick.data.cloud.cloudGalleryPhotos
 
 private val fileFilterSaver = Saver<MediaFilter, String>(
     save = { AppSettings.encodeFilter(it).toString() },
@@ -70,6 +73,7 @@ internal fun FilesScreen(
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
     openedFromCloudLibrary: Boolean = false,
+    onGalleryVisibilityChange: (Boolean) -> Unit = {},
 ) {
     FilesScreenContent(state, wide, trash, open, requestAccess, FilesScreenActions(
         vm::setFilter, vm::selectVisibleFiles, vm::toggleSelection, vm::clearSelection,
@@ -81,7 +85,8 @@ internal fun FilesScreen(
     ), cloudFiles = cloudFiles, openCloud = openCloud, openCloudPlans = openCloudPlans,
         resumeDetailVersion = resumeDetailVersion, onDetailResumed = onDetailResumed,
         onCloudAccessFromDetail = onCloudAccessFromDetail, onKeepOnlyCloud = onKeepOnlyCloud, showSearch = showSearch,
-        onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary)
+        onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary,
+        onGalleryVisibilityChange = onGalleryVisibilityChange)
 }
 
 @Composable
@@ -102,6 +107,7 @@ internal fun FilesScreenContent(
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
     openedFromCloudLibrary: Boolean = false,
+    onGalleryVisibilityChange: (Boolean) -> Unit = {},
 ) {
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
@@ -143,8 +149,16 @@ internal fun FilesScreenContent(
         mutableIntStateOf(1)
     }
     var allowMeteredThumbnails by rememberSaveable { mutableStateOf(false) }
-    var chosenCloud by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
-        mutableStateOf<CloudOriginal?>(null)
+    var galleryKey by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
+        mutableStateOf<GalleryEntryKey?>(null)
+    }
+    var galleryLocalDetails by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
+        mutableStateOf<Triple<String, String, String>?>(null)
+    }
+    val closeGallery = {
+        galleryKey = null
+        detailCloudId = null
+        galleryLocalDetails = null
     }
     var pendingCloudSource by remember(cloudFiles.accountUid) { mutableStateOf(false) }
     val changeSource: (GallerySourceFilter) -> Unit = { option ->
@@ -156,7 +170,7 @@ internal fun FilesScreenContent(
             sourceFilter = option
             detailVersion = null
             detailCloudId = null
-            chosenCloud = null
+            closeGallery()
         }
     }
     LaunchedEffect(pendingCloudSource, cloudFiles.checkingCatalogAccess) {
@@ -256,6 +270,27 @@ internal fun FilesScreenContent(
     val fileSections = remember(filtered, activeFilter) {
         FileSections.local(filtered, activeFilter)
     }
+    val viewerEntries = remember(useUnified, orderedGallery, filtered, fileSections) {
+        if (useUnified) orderedGallery
+        else (if (fileSections.isEmpty()) filtered else fileSections.flatMap { it.items })
+            .map { GalleryEntry(GalleryEntryKey.Device(it.uri), device = it) }
+    }
+    val openDevicePreview: (MediaItem) -> Unit = { item ->
+        viewerEntries.firstOrNull { it.device?.uri == item.uri }?.let {
+            detailVersion = null
+            galleryKey = it.key
+        }
+    }
+    val selectedGalleryKey = galleryKey?.takeIf { key -> viewerEntries.any { it.key == key } }
+    val showGallery = selectedGalleryKey != null
+    val galleryVisibilityChanged by rememberUpdatedState(onGalleryVisibilityChange)
+    DisposableEffect(showGallery) {
+        if (showGallery) galleryVisibilityChanged(true)
+        onDispose { if (showGallery) galleryVisibilityChanged(false) }
+    }
+    LaunchedEffect(galleryKey, showGallery) {
+        if (galleryKey != null && !showGallery) closeGallery()
+    }
     val visibleDeviceItems = remember(resultsPending, useUnified, sourceFilter, visibleGallery, filtered, fileSections) {
         when {
             resultsPending -> emptyList()
@@ -284,11 +319,30 @@ internal fun FilesScreenContent(
             detailCloudId = null
         }
     }
+    val listStateHolder = rememberSaveableStateHolder()
+    val uploader = LocalCloudManualUpload.current ?: rememberCloudManualUpload()
+    val uploadOwner = if (cloudOwner != null && cloudNamespace != null) {
+        CloudManualUploadOwner(cloudOwner, cloudNamespace)
+    } else null
+    val batch = uploadOwner?.let(uploader::batchStateFor)
+    val busyUploading = batch?.running == true || uploadOwner?.let(uploader::stateFor)?.phase != null
+    var batchSelection by remember(uploadOwner) { mutableStateOf<List<MediaItem>?>(null) }
+    val openBatch: () -> Unit = {
+        when (cloudFiles.detailAccess) {
+            DetailCloudAccess.READY -> batchSelection = selected
+            DetailCloudAccess.PLAN_REQUIRED -> openCloudPlans()
+            DetailCloudAccess.CHECKING -> Unit
+            else -> openCloud()
+        }
+    }
     val verifiedSelected = if (useUnified && cloudFiles.online && cloudFiles.catalogIssue == null) {
         selected.count { it.uri in backedUpDeviceUris }
     } else 0
-    Box(Modifier.fillMaxSize()) {
+    val listContent: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            if (batch != null) BatchCloudUploadStatus(batch) {
+                uploader.stopBatch(batch.owner)
+            }
             ScrollAwayHeaderLayout(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 resetKey = (Triple(activeFilter, searchMode, ocrQuery) to showSearch) to
@@ -308,7 +362,7 @@ internal fun FilesScreenContent(
                                     searchMode = mode
                                     detailVersion = null
                                     detailCloudId = null
-                                    chosenCloud = null
+                                    closeGallery()
                                 }
                             },
                             onOcrQueryChange = { query ->
@@ -325,7 +379,7 @@ internal fun FilesScreenContent(
                             } else null,
                         )
                         if (searchMode == FileSearchMode.FILES && sourceFilter == GallerySourceFilter.CLOUD &&
-                            cloudFiles.mayReadCatalog && cloudOwner != null && cloudNamespace != null
+                            cloudFiles.mayReadCatalog && cloudOwner != null && cloudNamespace != null && batch?.running != true
                         ) {
                             val upload = LocalCloudManualUpload.current?.stateFor(
                                 CloudManualUploadOwner(cloudOwner, cloudNamespace),
@@ -403,7 +457,7 @@ internal fun FilesScreenContent(
                             }
                             if (pendingCloudSource || (cloudFiles.canOpenCatalog && cloudFiles.loading &&
                                 searchMode == FileSearchMode.FILES && sourceFilter == GallerySourceFilter.ALL)) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                                CloudCatalogLoading(Modifier.fillMaxWidth(), compact = true)
                             }
                             when {
                                 useUnified -> {
@@ -419,11 +473,8 @@ internal fun FilesScreenContent(
                                                     })
                                             }
                                         galleryFiltered.isEmpty() && sourceFilter == GallerySourceFilter.CLOUD && cloudFiles.loading ->
-                                            Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                                                EmptyState("클라우드 파일을 불러오는 중입니다",
-                                                    "기기 파일은 별도로 확인할 수 있습니다.", action = {
-                                                        ActionButton("기기 파일 보기", { changeSource(GallerySourceFilter.DEVICE) })
-                                                    })
+                                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                                CloudCatalogLoading(Modifier.padding(16.dp))
                                             }
                                         galleryFiltered.isEmpty() && sourceFilter == GallerySourceFilter.CLOUD &&
                                             subscriptionCatalogIssue != null ->
@@ -482,7 +533,7 @@ internal fun FilesScreenContent(
                                             else screenWidth
                                             Column(Modifier.weight(1f).fillMaxWidth()) {
                                                 if (cloudFiles.loading && sourceFilter == GallerySourceFilter.CLOUD) {
-                                                    LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                                                    CloudCatalogLoading(Modifier.fillMaxWidth(), compact = true)
                                                 }
                                                 if (sourceFilter == GallerySourceFilter.CLOUD && !cloudFiles.online &&
                                                     cloudFiles.cachedCatalog) {
@@ -528,7 +579,10 @@ internal fun FilesScreenContent(
                                                     toggleDevice = actions.toggleSelection, openDevice = { uri ->
                                                         detailVersion = visibleItems.find { it.uri == uri }?.detailVersion()
                                                     },
-                                                    openCloud = { detailCloudId = it.uploadId },
+                                                    openCloud = { original ->
+                                                        orderedGallery.firstOrNull { it.cloud?.uploadId == original.uploadId }
+                                                            ?.let { galleryKey = it.key }
+                                                    },
                                                     backup = cloudFiles.backup, accountUid = cloudFiles.accountUid,
                                                     autoLoadThumbnails = autoLoadThumbnails,
                                                     modifier = Modifier.weight(1f),
@@ -629,6 +683,7 @@ internal fun FilesScreenContent(
                                     cloudAccountEmail = cloudFiles.accountEmail,
                                     cloudNotice = cloudFiles.detailNotice,
                                     onKeepOnlyCloud = keepOnlyCloud,
+                                    onPreviewInGallery = openDevicePreview,
                                     onRequestCloud = {
                                         onCloudAccessFromDetail(detail)
                                     })
@@ -648,6 +703,7 @@ internal fun FilesScreenContent(
                         cloudAccountEmail = cloudFiles.accountEmail,
                         cloudNotice = cloudFiles.detailNotice,
                         onKeepOnlyCloud = keepOnlyCloud,
+                        onPreviewInGallery = openDevicePreview,
                         onRequestCloud = {
                             onCloudAccessFromDetail(detail)
                         },
@@ -685,7 +741,58 @@ internal fun FilesScreenContent(
                     TextAction("선택 닫기", clearSelection)
                 }
             }
-            SelectionBar(selected, clearSelection, { trash(selected) }, clearOnSearchChange = true)
+            SelectionBar(
+                selected, clearSelection, { trash(selected) }, clearOnSearchChange = true,
+                uploadToCloud = openBatch.takeIf { cloudFiles.enabled && sourceFilter != GallerySourceFilter.CLOUD },
+                cloudUploadEnabled = !busyUploading && cloudFiles.detailAccess != DetailCloudAccess.CHECKING,
+            )
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (selectedGalleryKey != null) {
+            MediaGalleryViewer(
+                entries = viewerEntries,
+                selectedKey = selectedGalleryKey,
+                backup = cloudFiles.backup.takeIf { cloudFiles.mayReadCatalog && !restrictedCloud },
+                accountUid = cloudFiles.accountUid.takeIf { cloudFiles.mayReadCatalog && !restrictedCloud },
+                onDismiss = closeGallery,
+                onShowDetails = { entry ->
+                    if (entry.cloud != null && (sourceFilter == GallerySourceFilter.CLOUD || entry.device == null)) {
+                        detailCloudId = entry.cloud.uploadId
+                    } else {
+                        galleryLocalDetails = entry.device?.detailVersion()
+                    }
+                },
+                preferCloud = sourceFilter == GallerySourceFilter.CLOUD,
+                offline = !cloudFiles.online,
+                autoLoadCloudThumbnails = autoLoadThumbnails,
+                mediaActive = detailCloud == null && galleryLocalDetails == null,
+            )
+        } else {
+            listStateHolder.SaveableStateProvider("files-list", listContent)
+        }
+        batchSelection?.let { originals ->
+            val backup = cloudFiles.backup
+            val remainsSelected = SelectionPolicy.retain(originals, selected).size == originals.size
+            val canStart = !busyUploading && remainsSelected && uploadOwner != null && backup != null &&
+                cloudFiles.detailAccess == DetailCloudAccess.READY
+            BatchCloudUploadConfirmation(
+                originals.size, canStart, cloudFiles.online,
+                onCancel = { batchSelection = null },
+                onStart = {
+                    if (canStart && uploader.startBatch(uploadOwner, originals) { item, onProgress, onPhase ->
+                            if (backup.accessFor(uploadOwner.uid)?.namespace != uploadOwner.namespace) {
+                                CloudBackupResult.ACCOUNT_CHANGED
+                            } else {
+                                backup.upload(item, uploadOwner.uid, onProgress = onProgress, onPhase = onPhase)
+                            }
+                        }
+                    ) {
+                        batchSelection = null
+                        clearSelection()
+                    }
+                },
+            )
         }
         if (showFilter) FilterDialog(activeFilter, visibleItems, {
             updateFilter(MediaFilterActions.sort(it, it.sortField, it.sortDirection)); showFilter = false
@@ -706,40 +813,26 @@ internal fun FilesScreenContent(
             CloudFileDetailDialog(
                 original = original, uid = cloudFiles.accountUid, backup = cloudFiles.backup,
                 offline = !cloudFiles.online, onDismiss = { detailCloudId = null },
-                onPreview = { detailCloudId = null; chosenCloud = original },
-                onRestored = actions.refresh, autoLoadThumbnails = autoLoadThumbnails,
+                onRestored = actions.refresh,
             )
         }
-        chosenCloud?.let { original ->
-            val uid = cloudFiles.accountUid
-            val backup = cloudFiles.backup
-            if (original.mimeType.startsWith("image/") && uid != null && backup != null) {
-                val photos = cloudGalleryPhotos(galleryFiltered, original)
-                CloudPhotoViewer(
-                    uid = uid, original = original,
-                    photos = photos,
-                    backup = backup, choose = { chosenCloud = it }, dismiss = { chosenCloud = null },
-                    offline = !cloudFiles.online,
+        if (showGallery) {
+            galleryLocalDetails?.let { version ->
+                visibleItems.find { it.matchesDetailVersion(version) }
+            }?.let { item ->
+                MediaDetailDialog(
+                    item, { galleryLocalDetails = null }, open,
+                    { actions.setProtected(item, it) }, item.hasFolderProtection(state.protectedFolders),
+                    cloudBackup = cloudFiles.backup,
+                    accountUid = cloudOwner,
+                    cloudVerified = item.uri in backedUpDeviceUris,
+                    cloudDetailAccess = cloudFiles.detailAccess,
+                    cloudAccountEmail = cloudFiles.accountEmail,
+                    cloudNotice = cloudFiles.detailNotice,
+                    onRequestCloud = { closeGallery(); onCloudAccessFromDetail(item) },
+                    onPreviewInGallery = { galleryLocalDetails = null },
                 )
-            } else if (original.mimeType.startsWith("video/") && uid != null && backup != null) {
-                CloudVideoViewer(
-                    uid = uid, original = original, backup = backup,
-                    dismiss = { chosenCloud = null }, offline = !cloudFiles.online,
-                )
-            } else AlertDialog(
-                onDismissRequest = { chosenCloud = null },
-                containerColor = AppSurface,
-                title = { Text(original.displayName) },
-                text = { Text("클라우드에 보관된 원본입니다. 현재 보관함에서 확인하거나 기기에 복원할 수 있습니다.",
-                    color = Muted) },
-                confirmButton = {
-                    ActionButton("클라우드 보관함 열기", {
-                        chosenCloud = null
-                        openCloud()
-                    }, filled = true)
-                },
-                dismissButton = { TextAction("닫기", { chosenCloud = null }) },
-            )
+            }
         }
         cloudFiles.accountUid?.let { uid ->
             key(uid) {
@@ -748,7 +841,7 @@ internal fun FilesScreenContent(
                 if (cloudFiles.enabled && issue != null && !cloudFiles.loading && !catalogErrorAcknowledged &&
                     searchMode == FileSearchMode.FILES && sourceFilter != GallerySourceFilter.DEVICE &&
                     !showFilter && !showSave && !selectionMode && detail == null &&
-                    detailCloud == null && chosenCloud == null) {
+                    detailCloud == null && !showGallery) {
                     FileCloudCatalogErrorDialog(
                         issue = issue,
                         dismiss = { catalogErrorAcknowledged = true },
@@ -760,6 +853,22 @@ internal fun FilesScreenContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CloudCatalogLoading(modifier: Modifier, compact: Boolean = false) {
+    Row(
+        modifier.testTag("cloud-catalog-loading").padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            Modifier.size(if (compact) 20.dp else 28.dp),
+            color = Primary,
+            strokeWidth = 2.dp,
+        )
+        Text("클라우드 파일을 불러오는 중", style = MaterialTheme.typography.bodyMedium)
     }
 }
 

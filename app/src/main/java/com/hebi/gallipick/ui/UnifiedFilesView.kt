@@ -24,7 +24,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -254,13 +254,16 @@ private fun CloudThumbnail(
     backup: CloudBackup?, accountUid: String?, autoLoadThumbnails: Boolean, open: () -> Unit,
 ) {
     Box(modifier) {
-        if (original.mimeType.startsWith("image/")) {
-            CloudPhotoThumbnail(original, accountUid, backup, Modifier.fillMaxSize(), open,
-                autoLoad = autoLoadThumbnails)
-        } else {
-            Box(Modifier.fillMaxSize().background(Panel).plainClick(action = open)
-                .semantics { contentDescription = "클라우드 동영상: ${original.displayName}" }) {
-                GalliIcon(Icons.Outlined.Movie, null, Modifier.align(Alignment.Center).size(32.dp), tint = Muted)
+        when {
+            original.mimeType.startsWith("image/") ->
+                CloudPhotoThumbnail(original, accountUid, backup, Modifier.fillMaxSize(), open,
+                    autoLoad = autoLoadThumbnails)
+            original.mimeType.startsWith("video/") ->
+                CloudVideoThumbnail(original, accountUid, backup, Modifier.fillMaxSize(), open,
+                    autoLoad = autoLoadThumbnails)
+            else -> Box(Modifier.fillMaxSize().background(Panel).plainClick(action = open)
+                .semantics { contentDescription = "클라우드 파일: ${original.displayName}" }) {
+                GalliIcon(Icons.Outlined.InsertDriveFile, null, Modifier.align(Alignment.Center).size(32.dp), tint = Muted)
             }
         }
         CloudFileBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))

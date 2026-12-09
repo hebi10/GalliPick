@@ -129,7 +129,10 @@ internal fun rememberCloudFilesState(
                 retryAccess = false
             }
         }
-        LaunchedEffect(uid, status.operation) { CloudPhotoThumbnailStore.activate(null) }
+        LaunchedEffect(uid, status.operation) {
+            CloudPhotoThumbnailStore.activate(null)
+            CloudVideoThumbnailStore.activate(null)
+        }
         return CloudFilesUiState(
             enabled = configuredBackup != null || backup != null || connection.billing != null,
             accountUid = uid,
@@ -181,6 +184,7 @@ internal fun rememberCloudFilesState(
                 if (issue.blocksCachedCatalog) {
                     snapshot = null
                     CloudPhotoThumbnailStore.activate(null)
+                    CloudVideoThumbnailStore.activate(null)
                 }
                 catalogIssue = issue
                 lastAttempt = catalogRequest
@@ -191,7 +195,10 @@ internal fun rememberCloudFilesState(
     }
 
     LaunchedEffect(uid, namespace, catalogIssue) {
-        if (catalogIssue?.blocksCachedCatalog != true) CloudPhotoThumbnailStore.activate(uid)
+        if (catalogIssue?.blocksCachedCatalog != true) {
+            CloudPhotoThumbnailStore.activate(uid)
+            CloudVideoThumbnailStore.activate(uid, namespace)
+        }
     }
 
     // SHA-256 comparison is bounded: one short batch starts automatically.
