@@ -269,7 +269,14 @@ internal fun GalliPickApp(
                         when {
                             destination == Destination.HOME && !secondaryScreenVisible -> GalliAppHeader(state.loading)
                             destination == Destination.FILES && !secondaryScreenVisible -> {
-                                GalliFilesHeader(state.loading, vm::refresh, filesSearchVisible) {
+                                GalliFilesHeader(
+                                    loading = state.loading,
+                                    onRefresh = {
+                                        vm.refresh()
+                                        if (cloudFiles.mayReadCatalog) cloudFiles.retry()
+                                    },
+                                    searchVisible = filesSearchVisible,
+                                ) {
                                     if (filesSearchVisible) closeFilesSearch() else filesSearchVisible = true
                                 }
                             }

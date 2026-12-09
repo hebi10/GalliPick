@@ -356,12 +356,27 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     TextAction("클라우드에만 보관", onClick = { reviewDeviceCopy = true })
                 }
                 if (uploadPhase != null) {
-                    TextAction("보관 중지", { owner?.let(upload::pause) })
-                    Text(when (uploadPhase) {
-                        CloudBackupPhase.READING_ORIGINAL -> "원본 확인 중"
-                        CloudBackupPhase.UPLOADING -> "클라우드 업로드 중"
-                        CloudBackupPhase.VERIFYING -> "서버에서 원본 검증 중"
-                    }, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            when (uploadPhase) {
+                                CloudBackupPhase.READING_ORIGINAL -> "원본 확인 중"
+                                CloudBackupPhase.UPLOADING -> "클라우드 업로드 중"
+                                CloudBackupPhase.VERIFYING -> "서버에서 원본 검증 중"
+                            },
+                            Modifier.weight(1f),
+                            color = Muted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        ActionButton(
+                            "보관 중지",
+                            { owner?.let(upload::pause) },
+                            Modifier.widthIn(min = GalliUiMetrics.touchTarget),
+                        )
+                    }
                     itemUpload?.progress?.let { progress ->
                         Text("${bytesLabel(progress.uploadedBytes)} / ${bytesLabel(progress.totalBytes)}",
                             color = Muted, style = MaterialTheme.typography.bodySmall)
