@@ -43,8 +43,10 @@ import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupProgress
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
-import com.hebi.gallipick.data.cloud.GalleryEntry
-import com.hebi.gallipick.data.cloud.GalleryEntryKey
+import com.hebi.gallipick.data.cloud.CloudGallerySnapshot
+import com.hebi.gallipick.data.cloud.CloudOriginal
+import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
+import com.hebi.gallipick.domain.MediaHasher
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -334,9 +336,10 @@ class ReferenceNavigationFlowTest {
             compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
             tab("파일").assertDoesNotExist()
             compose.onNodeWithText("파일 상세").assertDoesNotExist()
-            compose.onNodeWithContentDescription("파일 정보").performClick()
+            compose.onNodeWithText("세부정보").assertIsDisplayed().performClick()
             compose.onNodeWithText("파일 상세").assertIsDisplayed()
             compose.onNodeWithText("닫기").performClick()
+            compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
 
             val videoThumb = compose.onNodeWithContentDescription("축소판: $refreshedVideo")
             val photoThumb = compose.onNodeWithContentDescription("축소판: library-photo.jpg")
@@ -355,6 +358,16 @@ class ReferenceNavigationFlowTest {
 
             compose.onNodeWithContentDescription("뒤로").performClick()
             location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "클라우드"))
+            compose.onNodeWithText("library-photo.jpg").performClick()
+            compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+            photoThumb.assertIsSelected()
+            compose.onNodeWithText("파일 상세").assertDoesNotExist()
+            compose.onNodeWithText("세부정보").performClick()
+            compose.onNodeWithText("파일 상세").assertIsDisplayed()
+            compose.onNodeWithText("저장 위치").assertIsDisplayed()
+            compose.onNodeWithText("닫기").performClick()
+            photoThumb.assertIsSelected()
+            compose.onNodeWithContentDescription("뒤로").performClick()
 
             tab("홈").performClick()
             tab("파일").performClick()
@@ -366,7 +379,7 @@ class ReferenceNavigationFlowTest {
         }
     }
 
-    @Test fun localGalleryDecodesPhotoAndPlaysVideoInline() {
+    @Test fun tappingDevicePhotoAndVideoOpensTheGalleryAndDetailsAreOptional() {
         val photoFile = File.createTempFile("gallery-photo-", ".jpg", compose.activity.cacheDir)
         val videoFile = File.createTempFile("gallery-video-", ".mp4", compose.activity.cacheDir)
         try {
@@ -381,27 +394,48 @@ class ReferenceNavigationFlowTest {
                 videoFile.outputStream().use { output -> input.copyTo(output) }
             }
 
-            fun entry(file: File, name: String, id: Long, kind: MediaKind, mimeType: String): GalleryEntry {
-                val uri = Uri.fromFile(file).toString()
-                val item = MediaItem(uri, id, "viewer-test", name, kind, mimeType, "Pictures/",
+            fun item(file: File, name: String, id: Long, kind: MediaKind, mimeType: String): MediaItem =
+                MediaItem(Uri.fromFile(file).toString(), id, "viewer-test", name, kind, mimeType, "Pictures/",
                     file.length(), 160, 90, 0L, 0L, 0L, 0L)
-                return GalleryEntry(GalleryEntryKey.Device(uri), device = item)
-            }
-            val photo = entry(photoFile, "gallery-photo.jpg", 1L, MediaKind.PHOTO, "image/jpeg")
-            val video = entry(videoFile, "gallery-video.mp4", 2L, MediaKind.VIDEO, "video/mp4")
+            val photo = item(photoFile, "gallery-photo.jpg", 1L, MediaKind.PHOTO, "image/jpeg")
+            val video = item(videoFile, "gallery-video.mp4", 2L, MediaKind.VIDEO, "video/mp4")
+            val items = listOf(photo, video)
             compose.setContent {
                 GalliPickTheme {
-                    MediaGalleryViewer(listOf(photo, video), photo.key, backup = null, accountUid = null,
-                        onDismiss = {}, onShowDetails = {})
+                    FilesScreenContent(
+                        state = AppUiState(access = MediaAccess.FULL, items = items,
+                            filtered = items, catalogReady = true),
+                        wide = false, trash = {}, open = {}, requestAccess = {},
+                        actions = FilesScreenActions(
+                            setFilter = {}, selectAll = {}, toggleSelection = {}, clearSelection = {},
+                            savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
+                        ),
+                    )
                 }
             }
 
+            compose.onNodeWithText(photo.displayName).performClick()
+            val gallery = compose.onNodeWithTag("media-gallery-pager")
+            gallery.assertIsDisplayed()
+            compose.onNodeWithText("파일 상세").assertDoesNotExist()
             val photoContent = "사진 미리보기: ${photo.displayName}"
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithContentDescription(photoContent).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithContentDescription(photoContent).assertIsDisplayed()
-            compose.onNodeWithContentDescription("축소판: ${video.displayName}").performClick()
+            val photoThumbnail = compose.onNodeWithContentDescription("축소판: ${photo.displayName}")
+            photoThumbnail.assertIsSelected()
+            compose.onNodeWithText("세부정보").assertIsDisplayed().performClick()
+            compose.onNodeWithText("파일 상세").assertIsDisplayed()
+            compose.onNodeWithContentDescription("닫기").performClick()
+            gallery.assertIsDisplayed()
+            photoThumbnail.assertIsSelected()
+            compose.onNodeWithContentDescription("뒤로").performClick()
+
+            compose.onNodeWithText(video.displayName).performClick()
+            gallery.assertIsDisplayed()
+            compose.onNodeWithText("파일 상세").assertDoesNotExist()
+            compose.onNodeWithContentDescription("축소판: ${video.displayName}").assertIsSelected()
             val play = hasText("재생") and isEnabled()
             compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(play).assertIsDisplayed().performClick()
@@ -409,10 +443,65 @@ class ReferenceNavigationFlowTest {
             compose.waitUntil(5_000) { compose.onAllNodes(pause).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(pause).performClick()
             compose.onNode(play).assertIsDisplayed()
-            compose.onNodeWithContentDescription("축소판: ${photo.displayName}").performClick()
-            compose.onNodeWithContentDescription("축소판: ${photo.displayName}").assertIsSelected()
+            photoThumbnail.performClick().assertIsSelected()
         } finally {
             photoFile.delete()
+            videoFile.delete()
+        }
+    }
+
+    @Test fun cloudTabPlaysAVerifiedPairFromThePhoneByDefault() {
+        val videoFile = File.createTempFile("paired-gallery-video-", ".mp4", compose.activity.cacheDir)
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("preview-baseline.mp4").use { input ->
+                videoFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            val uid = "paired-library-test"
+            val video = MediaItem(Uri.fromFile(videoFile).toString(), 22L, "viewer-test", "paired.mp4",
+                MediaKind.VIDEO, "video/mp4", "Movies/", videoFile.length(), 160, 90, 0L, 0L, 0L, 0L,
+                generationModified = 1, volumeVersion = "paired-library-version")
+            val sha256 = videoFile.inputStream().use { MediaHasher.sha256(it) }
+            val cloud = CloudOriginal("$sha256-${video.sizeBytes}", video.displayName,
+                video.mimeType, video.sizeBytes, sha256, 1730000000000)
+            val proof = VerifiedGalleryMatch(uid, video.uri, video.fingerprint, video.volumeVersion, cloud.uploadId, sha256)
+            val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity(uid, null, null))
+            val backup = CloudBackup(compose.activity, account, { uid }, { error("The account is offline") },
+                CloudBackupTransport("https://fixture.invalid", emptySet()))
+            compose.setContent {
+                GalliPickTheme {
+                    FilesScreenContent(
+                        state = AppUiState(access = MediaAccess.FULL, items = listOf(video),
+                            filtered = listOf(video), catalogReady = true),
+                        wide = false, trash = {}, open = {}, requestAccess = {},
+                        actions = FilesScreenActions(
+                            setFilter = {}, selectAll = {}, toggleSelection = {}, clearSelection = {},
+                            savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
+                        ),
+                        cloudFiles = CloudFilesUiState(enabled = true, accountUid = uid, backup = backup,
+                            snapshot = CloudGallerySnapshot(uid, listOf(cloud)), online = false,
+                            verifiedMatches = listOf(proof)),
+                        openedFromCloudLibrary = true,
+                    )
+                }
+            }
+            compose.onAllNodesWithText(video.displayName).assertCountEquals(1)
+            compose.onNodeWithContentDescription("클라우드에 보관됨").assertIsDisplayed()
+            compose.onNodeWithText(video.displayName).performClick()
+            compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+            val play = hasText("재생") and isEnabled()
+            compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(play).performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("일시정지").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("일시정지").assertIsDisplayed()
+            compose.onNodeWithText("클라우드 원본").performClick()
+            compose.onNodeWithText("인터넷 연결이 필요합니다.").assertIsDisplayed()
+            compose.onNodeWithText("기기 원본").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(play).assertIsDisplayed()
+            compose.onNodeWithContentDescription("뒤로").performClick()
+        } finally {
             videoFile.delete()
         }
     }
@@ -545,7 +634,8 @@ class ReferenceNavigationFlowTest {
         }
 
         compose.onNodeWithText(first.displayName).performClick()
-        compose.onNodeWithText("미리보기").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithText("파일 상세").assertDoesNotExist()
         val secondThumbnail = compose.onNodeWithContentDescription("축소판: ${second.displayName}")
         secondThumbnail.performClick().assertIsSelected()
 

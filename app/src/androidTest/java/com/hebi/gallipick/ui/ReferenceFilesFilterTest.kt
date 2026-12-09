@@ -179,8 +179,9 @@ class ReferenceFilesFilterTest {
             advanceEventTime(400)
             up()
         }
-        compose.onNodeWithText("파일 상세").assertIsDisplayed()
-        compose.onNodeWithContentDescription("닫기").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithText("파일 상세").assertDoesNotExist()
+        compose.onNodeWithContentDescription("뒤로").performClick()
         checkbox.assertDoesNotExist()
         compose.onNode(hasText(protected.displayName) and hasClickAction())
             .assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick))
@@ -201,6 +202,7 @@ class ReferenceFilesFilterTest {
             glyph.left - hit.left < hit.width / 6f && glyph.top - hit.top < hit.height / 6f)
         secondTile.performTouchInput { click() }
         compose.onNodeWithText("2개 선택").assertIsDisplayed()
+        compose.onNodeWithTag("media-gallery-pager").assertDoesNotExist()
         compose.onNodeWithText("파일 상세").assertDoesNotExist()
         firstTile.performClick()
         secondTile.performClick()
@@ -209,6 +211,9 @@ class ReferenceFilesFilterTest {
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         checkbox.assertDoesNotExist()
         firstTile.performTouchInput { click() }
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithText("파일 상세").assertDoesNotExist()
+        compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
         compose.runOnIdle { assertTrue(selected.value.isEmpty()) }
     }

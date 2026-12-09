@@ -71,8 +71,7 @@ internal fun UnifiedFilesList(
     selected: Set<String>,
     selectionMode: Boolean,
     toggleDevice: (String) -> Unit,
-    openDevice: (String) -> Unit,
-    openCloud: (CloudOriginal) -> Unit,
+    openEntry: (GalleryEntry) -> Unit,
     backup: CloudBackup? = null,
     accountUid: String? = null,
     autoLoadThumbnails: Boolean = true,
@@ -121,13 +120,13 @@ internal fun UnifiedFilesList(
                             group.isDate && group.items.any { it.device?.let { media -> media.dateTakenMs <= 0 && media.dateAddedMs > 0 } == true })
                     }
                     items(group.items, key = ::galleryItemKey) { item ->
-                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, false, tabletGrid,
+                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, false, tabletGrid,
                             backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails)
                     }
                 }
             } else {
                 items(entries, key = ::galleryItemKey) { item ->
-                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, false, tabletGrid,
+                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, false, tabletGrid,
                         backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails)
                 }
             }
@@ -152,13 +151,13 @@ internal fun UnifiedFilesList(
                             group.isDate && group.items.any { it.device?.let { media -> media.dateTakenMs <= 0 && media.dateAddedMs > 0 } == true })
                     }
                     listItems(group.items, key = ::galleryItemKey) { item ->
-                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, true, false, dateField,
+                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, true, false, dateField,
                             backup, accountUid, autoLoadThumbnails)
                     }
                 }
             } else {
                 listItems(entries, key = ::galleryItemKey) { item ->
-                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openDevice, openCloud, true, false, dateField,
+                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, true, false, dateField,
                         backup, accountUid, autoLoadThumbnails)
                 }
             }
@@ -176,8 +175,7 @@ private fun UnifiedMediaTile(
     selected: Set<String>,
     selectionMode: Boolean,
     toggleDevice: (String) -> Unit,
-    openDevice: (String) -> Unit,
-    openCloud: (CloudOriginal) -> Unit,
+    openEntry: (GalleryEntry) -> Unit,
     listView: Boolean,
     tabletGrid: Boolean,
     dateField: DateField = DateField.CAPTURED,
@@ -191,13 +189,7 @@ private fun UnifiedMediaTile(
             item = local,
             selected = local.uri in selected && sourceFilter != GallerySourceFilter.CLOUD,
             toggle = { toggleDevice(local.uri) },
-            detail = {
-                if (sourceFilter == GallerySourceFilter.CLOUD && entry.cloud != null) {
-                    openCloud(entry.cloud)
-                } else {
-                    openDevice(local.uri)
-                }
-            },
+            onOpen = { openEntry(entry) },
             sortField = SortField.CAPTURED,
             listView = listView,
             dateMs = GalleryFileQuery.dateOf(entry, dateField) ?: 0L,
@@ -209,7 +201,7 @@ private fun UnifiedMediaTile(
     } else {
         val original = checkNotNull(entry.cloud)
         CloudOnlyTile(original, listView, tabletGrid, backup, accountUid, autoLoadThumbnails) {
-            openCloud(original)
+            openEntry(entry)
         }
     }
 }

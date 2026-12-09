@@ -3,6 +3,7 @@ package com.hebi.gallipick.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
@@ -24,7 +25,7 @@ import org.junit.runner.RunWith
 class AdaptiveFilesTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun wideFilesUseFullListUntilOpenedAndAllowClosingDetails() {
+    @Test fun wideFilesOpenFullscreenGalleryAndReturnToTheFullList() {
         val items = (1L..8L).map(::media)
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(.6f)) {
@@ -36,26 +37,33 @@ class AdaptiveFilesTest {
         compose.onNodeWithContentDescription("파일 상세 패널").assertDoesNotExist()
         val original = compose.onNodeWithContentDescription("미디어 파일 목록").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithText(items.first().displayName).performClick()
-        compose.onNodeWithContentDescription("파일 상세 패널").assertIsDisplayed()
-        val opened = compose.onNodeWithContentDescription("미디어 파일 목록").fetchSemanticsNode().boundsInRoot
-        assertTrue("Opening details should share the list width", opened.width < original.width)
-        compose.onNodeWithContentDescription("파일 상세 닫기").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithContentDescription("미디어 파일 목록").assertDoesNotExist()
+        compose.onNodeWithText("파일 상세").assertDoesNotExist()
+
+        compose.onNodeWithText("세부정보").performClick()
+        compose.onNodeWithText("파일 상세").assertIsDisplayed()
         compose.onNodeWithContentDescription("파일 상세 패널").assertDoesNotExist()
+        compose.onNodeWithContentDescription("닫기").performClick()
+        compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
         val closed = compose.onNodeWithContentDescription("미디어 파일 목록").fetchSemanticsNode().boundsInRoot
-        assertTrue("Closing details restores the list", closed.width >= original.width - 1f)
+        assertTrue("Closing the gallery restores the full list", closed.width >= original.width - 1f)
     }
 
-    @Test fun tabletGridShowsFiveReadableColumnsAndReflowsWhenDetailsOpen() {
+    @Test fun tabletGridShowsFiveReadableColumnsAndReflowsWhenReturningFromPlans() {
         assertEquals(5, tabletMediaGridColumns(1600.dp, 1f))
         assertEquals(3, tabletMediaGridColumns(750.dp, 1f))
         assertEquals(2, tabletMediaGridColumns(800.dp, 1.6f))
 
         val items = (1L..12L).map(::media)
+        val resumedDetail = mutableStateOf<Triple<String, String, String>?>(null)
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(.6f)) {
                 Box(Modifier.requiredSize(1100.dp, 700.dp)) {
-                    FilesScreenContent(AppUiState(access = MediaAccess.FULL, items = items, filtered = items),
-                        true, {}, {}, {}, actions())
+                    FilesScreenContent(AppUiState(access = MediaAccess.FULL, items = items, filtered = items, catalogReady = true),
+                        true, {}, {}, {}, actions(), resumeDetailVersion = resumedDetail.value)
                 }
             }
         } }
@@ -66,7 +74,7 @@ class AdaptiveFilesTest {
             kotlin.math.abs(first.top - fifth.top) < 4f)
         assertTrue("Sixth card should wrap to the next row", sixth.top > first.top + 20f)
 
-        compose.onNodeWithText("file-1.jpg").performClick()
+        compose.runOnIdle { resumedDetail.value = items.first().detailVersion() }
         compose.onNodeWithContentDescription("파일 상세 패널").assertIsDisplayed()
         val reopenedFirst = compose.onNodeWithTag("tablet-media-1")
             .fetchSemanticsNode().boundsInRoot

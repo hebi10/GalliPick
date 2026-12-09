@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -147,7 +148,7 @@ internal fun rememberCloudFilesState(
     }
     val network = rememberCloudNetworkStatus(enabled = true)
     val revision by backup.catalogRevision.collectAsStateWithLifecycle()
-    val recentUpload by backup.recentVerifiedUpload.collectAsStateWithLifecycle()
+    val verifiedUploads by backup.verifiedGalleryUploads.collectAsStateWithLifecycle()
     var retryKey by remember(uid, namespace) { mutableIntStateOf(0) }
     var seenOffline by remember(uid, namespace) { mutableStateOf(false) }
     LaunchedEffect(uid, namespace, network.online) {
@@ -201,52 +202,65 @@ internal fun rememberCloudFilesState(
         }
     }
 
-    // SHA-256 comparison is bounded: one short batch starts automatically.
-    // The user explicitly requests subsequent batches to limit IO/battery usage.
     val analyzer = remember(repository) {
         repository?.let { CloudSpaceAnalysis(it.appContext, it) }
     }
-    val candidates = remember(snapshot, deviceItems, uid, recentUpload) {
-        if (snapshot?.accountUid != uid) emptyList()
-        else CloudGalleryMatchPolicy.prioritizeRecentUpload(
-            CloudGalleryMatchPolicy.candidates(deviceItems, snapshot?.originals.orEmpty()),
-            recentUpload, uid,
+    val uploadedMatches = remember(snapshot, deviceItems, uid, namespace, verifiedUploads) {
+        val catalog = snapshot?.takeIf { it.accountUid == uid }
+        if (catalog == null || namespace == null) emptyList()
+        else CloudGalleryMatchPolicy.currentMatches(
+            deviceItems, catalog, verifiedUploads.filter { it.namespace == namespace }.map { it.match },
         )
     }
-    var verifiedMatches by remember(uid, namespace, snapshot, deviceItems) {
-        mutableStateOf(emptyList<VerifiedGalleryMatch>())
+    val candidates = remember(snapshot, deviceItems, uid, uploadedMatches) {
+        val catalog = snapshot?.takeIf { it.accountUid == uid }
+        if (catalog == null) emptyList()
+        else {
+            val knownUris = uploadedMatches.mapTo(hashSetOf(), VerifiedGalleryMatch::localUri)
+            CloudGalleryMatchPolicy.candidates(deviceItems, catalog.originals).filterNot { it.uri in knownUris }
+        }
     }
-    var matchChecked by remember(uid, namespace, snapshot, deviceItems) { mutableIntStateOf(0) }
-    var completedBatches by remember(uid, namespace, snapshot, deviceItems) { mutableIntStateOf(0) }
-    var requestedBatches by remember(uid, namespace, snapshot, deviceItems) {
-        mutableIntStateOf(CloudGalleryMatchPolicy.INITIAL_BATCHES)
+    val scanMatches = remember(uid, backup, namespace) {
+        mutableStateMapOf<String, VerifiedGalleryMatch>()
     }
-    var matchChecking by remember(uid, namespace, snapshot, deviceItems) { mutableStateOf(false) }
-    var matchFailed by remember(uid, namespace, snapshot, deviceItems) { mutableStateOf(false) }
+    val scanned = scanMatches.toMap()
+    val verifiedMatches = remember(uploadedMatches, scanned) {
+        (uploadedMatches + scanned.values).distinctBy(VerifiedGalleryMatch::localUri)
+    }
+    var matchChecked by remember(uid, namespace, snapshot, candidates) { mutableIntStateOf(0) }
+    var matchRetryKey by remember(uid, namespace, snapshot) { mutableIntStateOf(0) }
+    var matchChecking by remember(uid, namespace, snapshot, candidates) { mutableStateOf(false) }
+    var matchFailed by remember(uid, namespace, snapshot, candidates) { mutableStateOf(false) }
 
-    LaunchedEffect(uid, namespace, active, snapshot, candidates, requestedBatches, analyzer, network.online, catalogIssue, loading) {
+    LaunchedEffect(uid, namespace, active, snapshot, candidates, matchRetryKey, analyzer, network.online, catalogIssue, loading) {
         val owner = uid ?: return@LaunchedEffect
+        val ownerNamespace = namespace ?: return@LaunchedEffect
         val catalog = snapshot?.takeIf { it.accountUid == owner } ?: return@LaunchedEffect
         val verifier = analyzer ?: return@LaunchedEffect
-        if (!active || !network.online || catalogIssue != null || loading || completedBatches >= requestedBatches ||
-            matchChecked >= candidates.size
-        ) return@LaunchedEffect
+        if (!active || !network.online || catalogIssue != null || loading || matchChecked >= candidates.size) {
+            return@LaunchedEffect
+        }
 
         matchChecking = true
         matchFailed = false
         try {
-            while (completedBatches < requestedBatches && matchChecked < candidates.size) {
+            val knownUris = CloudGalleryMatchPolicy.currentMatches(
+                deviceItems, catalog, scanMatches.values.toList(),
+            ).mapTo(hashSetOf(), VerifiedGalleryMatch::localUri)
+            val cloudBySize = catalog.originals.groupBy(CloudOriginal::sizeBytes)
+            while (matchChecked < candidates.size) {
                 val batch = CloudGalleryMatchPolicy.nextBatch(candidates, matchChecked)
-                if (batch.isEmpty()) break
-                val matches = verifier.matchGalleryBatch(batch, catalog.originals, owner) {
-                    connection.session.account.value?.uid == owner
+                val unverified = batch.filterNot { it.uri in knownUris }
+                if (unverified.isNotEmpty()) {
+                    val originals = unverified.map(MediaItem::sizeBytes).distinct().flatMap { cloudBySize[it].orEmpty() }
+                    val matches = verifier.matchGalleryBatch(unverified, originals, owner) {
+                        connection.session.account.value?.uid == owner && backup.accessFor(owner)?.namespace == ownerNamespace
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (connection.session.account.value?.uid != owner || snapshot !== catalog) break
+                    scanMatches.putAll(matches.associateBy(VerifiedGalleryMatch::localUri))
                 }
-                currentCoroutineContext().ensureActive()
-                if (connection.session.account.value?.uid != owner || snapshot !== catalog) break
-                verifiedMatches = (verifiedMatches + matches)
-                    .distinctBy { it.localUri }
                 matchChecked += batch.size
-                completedBatches++
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -279,9 +293,8 @@ internal fun rememberCloudFilesState(
         matchTotal = candidates.size,
         matchFailed = matchFailed,
         matchNext = {
-            if (catalogIssue == null && network.online && !matchChecking && matchChecked < candidates.size) {
-                matchFailed = false
-                requestedBatches++
+            if (catalogIssue == null && network.online && matchFailed && !matchChecking) {
+                matchRetryKey++
             }
         },
         detailAccess = if (catalogIssue?.blocksCachedCatalog == true && detailAccess == DetailCloudAccess.READY)

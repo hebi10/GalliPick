@@ -47,13 +47,16 @@ class CloudGalleryMatchPolicyTest {
             listOf(local), listOf(original().copy(sha256 = "invalid"))).isEmpty())
     }
 
-    @Test fun explicitRemovalVerificationCanMatchAResumableVideoWithoutWideningGalleryScans() {
+    @Test fun existingResumableVideoIsComparedInItsOwnBatch() {
         val bytes = 1_200_000_000L
         val cloud = original(mime = "video/mp4", bytes = bytes)
             .copy(transferProtocolVersion = CLOUD_RESUMABLE_PROTOCOL_VERSION)
         val local = device(bytes = bytes, mime = "video/mp4").copy(kind = MediaKind.VIDEO)
 
-        assertTrue(CloudGalleryMatchPolicy.candidates(listOf(local), listOf(cloud)).isEmpty())
+        assertEquals(listOf(local), CloudGalleryMatchPolicy.candidates(listOf(local), listOf(cloud)))
+        val smaller = device(id = 43)
+        assertEquals(listOf(smaller), CloudGalleryMatchPolicy.nextBatch(listOf(smaller, local), 0))
+        assertEquals(listOf(local), CloudGalleryMatchPolicy.nextBatch(listOf(smaller, local), 1))
         assertEquals(listOf(cloud), CloudGalleryMatchPolicy.validOriginals(
             listOf(cloud), maximumBytes = CLOUD_RESUMABLE_ORIGINAL_MAX_BYTES,
         ))
@@ -90,19 +93,32 @@ class CloudGalleryMatchPolicyTest {
         assertTrue(CloudGalleryMatchPolicy.nextBatch(candidates, -1).isEmpty())
     }
 
-    @Test fun recentlyUploadedItemIsComparedFirstButRequiresMatchingOwnerAndFingerprint() {
-        val original = original()
-        val first = device(id = 1)
-        val latest = device(id = 2)
-        val candidates = CloudGalleryMatchPolicy.candidates(listOf(first, latest), listOf(original))
-        val fresh = RecentVerifiedCloudUpload("owner", latest.uri, latest.fingerprint, latest.volumeVersion)
-        assertEquals(listOf(latest, first),
-            CloudGalleryMatchPolicy.prioritizeRecentUpload(candidates, fresh, "owner"))
-        assertEquals(candidates, CloudGalleryMatchPolicy.prioritizeRecentUpload(candidates, fresh, "another"))
-        assertEquals(candidates, CloudGalleryMatchPolicy.prioritizeRecentUpload(
-            candidates, fresh.copy(fingerprint = "changed"), "owner"))
-        assertEquals(candidates, CloudGalleryMatchPolicy.prioritizeRecentUpload(
-            candidates, fresh.copy(volumeVersion = "different"), "owner"))
+    @Test fun moreThanOneUploadProofCanPairWithTheActiveCatalogWithoutReadingTheDeviceAgain() {
+        val small = device(id = 1)
+        val bytes = 1_300_000_000L
+        val large = device(id = 2, bytes = bytes, mime = "video/mp4").copy(kind = MediaKind.VIDEO)
+        val photo = original()
+        val video = original("video/mp4", bytes, "b".repeat(64))
+            .copy(transferProtocolVersion = CLOUD_RESUMABLE_PROTOCOL_VERSION)
+        val snapshot = CloudGallerySnapshot("owner", listOf(photo, video))
+        val smallProof = VerifiedGalleryMatch("owner", small.uri, small.fingerprint, small.volumeVersion,
+            photo.uploadId, photo.sha256)
+        val largeProof = VerifiedGalleryMatch("owner", large.uri, large.fingerprint, large.volumeVersion,
+            video.uploadId, video.sha256)
+        val proofs = listOf(smallProof, largeProof)
+        val matches = CloudGalleryMatchPolicy.currentMatches(listOf(small, large), snapshot, proofs)
+        assertEquals(proofs, matches)
+        val gallery = combineGalleryCatalog(listOf(small, large), snapshot, "owner", matches)
+        assertEquals(listOf(GallerySource.BOTH, GallerySource.BOTH), gallery.map(GalleryEntry::source))
+
+        assertEquals(listOf(smallProof), CloudGalleryMatchPolicy.currentMatches(
+            listOf(small, large.copy(generationModified = 2)), snapshot, proofs,
+        ))
+        assertEquals(listOf(smallProof), CloudGalleryMatchPolicy.currentMatches(
+            listOf(small, large), snapshot.copy(originals = listOf(photo)), proofs,
+        ))
+        assertTrue(CloudGalleryMatchPolicy.currentMatches(listOf(small, large),
+            snapshot.copy(accountUid = "another"), proofs).isEmpty())
     }
 
     @Test fun localMetadataChangesInvalidateAPreviouslyVerifiedLink() {
