@@ -383,6 +383,46 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithText("2개 선택").assertIsDisplayed()
     }
 
+    @Test fun localGalleryReturnsToTheCurrentFileAfterCatalogRefresh() {
+        val first = MediaItem(
+            "content://media/external/images/media/19101", 19101L, "external_primary",
+            "refresh-first.jpg", MediaKind.PHOTO, "image/jpeg", "Pictures/",
+            1024L, 100, 100, 0L, 1730000000000, 1730000000000, 1730000000000,
+        )
+        val second = first.copy(uri = "content://media/external/images/media/19102",
+            id = 19102L, displayName = "refresh-second.jpg")
+        val items = listOf(first, second)
+        val ready = AppUiState(access = MediaAccess.FULL, items = items, filtered = items, catalogReady = true)
+        val state = mutableStateOf(ready)
+        val loading = ready.copy(items = emptyList(), filtered = emptyList(), loading = true, catalogReady = false)
+        compose.setContent {
+            GalliPickTheme {
+                FilesScreenContent(
+                    state = state.value, wide = false, trash = {}, open = {}, requestAccess = {},
+                    actions = FilesScreenActions(
+                        setFilter = {}, selectAll = {}, toggleSelection = {}, clearSelection = {},
+                        savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
+                    ),
+                )
+            }
+        }
+
+        compose.onNodeWithText(first.displayName).performClick()
+        compose.onNodeWithText("미리보기").performClick()
+        val secondThumbnail = compose.onNodeWithContentDescription("축소판: ${second.displayName}")
+        secondThumbnail.performClick().assertIsSelected()
+
+        compose.runOnIdle { state.value = loading }
+        secondThumbnail.assertDoesNotExist()
+        compose.runOnIdle { state.value = ready }
+        secondThumbnail.assertIsSelected()
+
+        compose.runOnIdle { state.value = loading }
+        secondThumbnail.assertDoesNotExist()
+        compose.runOnIdle { state.value = ready.copy(items = listOf(first), filtered = listOf(first)) }
+        compose.onNodeWithTag("media-gallery-pager").assertDoesNotExist()
+    }
+
     @Test fun fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect() {
         val vm = AppViewModel(compose.activity.application)
         compose.setContent {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppSettings
+import com.hebi.gallipick.AppThemeMode
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.*
@@ -41,6 +43,11 @@ import com.hebi.gallipick.data.cloud.combineGalleryCatalog
 private val fileFilterSaver = Saver<MediaFilter, String>(
     save = { AppSettings.encodeFilter(it).toString() },
     restore = { AppSettings.decodeFilter(org.json.JSONObject(it)) },
+)
+
+private data class FileGallerySelection(
+    val key: GalleryEntryKey,
+    val deviceVersion: Triple<String, String, String>?,
 )
 
 internal data class FilesScreenActions(
@@ -149,14 +156,14 @@ internal fun FilesScreenContent(
         mutableIntStateOf(1)
     }
     var allowMeteredThumbnails by rememberSaveable { mutableStateOf(false) }
-    var galleryKey by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
-        mutableStateOf<GalleryEntryKey?>(null)
+    var gallerySelection by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
+        mutableStateOf<FileGallerySelection?>(null)
     }
     var galleryLocalDetails by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
         mutableStateOf<Triple<String, String, String>?>(null)
     }
     val closeGallery = {
-        galleryKey = null
+        gallerySelection = null
         detailCloudId = null
         galleryLocalDetails = null
     }
@@ -275,21 +282,36 @@ internal fun FilesScreenContent(
         else (if (fileSections.isEmpty()) filtered else fileSections.flatMap { it.items })
             .map { GalleryEntry(GalleryEntryKey.Device(it.uri), device = it) }
     }
+    val selectGalleryEntry: (GalleryEntry) -> Unit = { entry ->
+        val localVersion = entry.device
+            ?.takeUnless { sourceFilter == GallerySourceFilter.CLOUD && entry.cloud != null }
+            ?.detailVersion()
+        gallerySelection = FileGallerySelection(entry.key, localVersion)
+    }
     val openDevicePreview: (MediaItem) -> Unit = { item ->
         viewerEntries.firstOrNull { it.device?.uri == item.uri }?.let {
             detailVersion = null
-            galleryKey = it.key
+            selectGalleryEntry(it)
         }
     }
-    val selectedGalleryKey = galleryKey?.takeIf { key -> viewerEntries.any { it.key == key } }
-    val showGallery = selectedGalleryKey != null
+    val selectedGalleryKey = gallerySelection?.let { selection ->
+        viewerEntries.firstOrNull { entry ->
+            val version = selection.deviceVersion
+            if (version == null) entry.key == selection.key
+            else entry.device?.matchesDetailVersion(version) == true
+        }?.key
+    }
+    // The verified catalog can temporarily hide a file during refresh.
+    val galleryWaitingForCatalog = selectedGalleryKey == null && gallerySelection?.deviceVersion != null &&
+        (deviceCatalogPending || (catalogVisible && resultsPending))
+    val showGallery = selectedGalleryKey != null || galleryWaitingForCatalog
     val galleryVisibilityChanged by rememberUpdatedState(onGalleryVisibilityChange)
     DisposableEffect(showGallery) {
         if (showGallery) galleryVisibilityChanged(true)
         onDispose { if (showGallery) galleryVisibilityChanged(false) }
     }
-    LaunchedEffect(galleryKey, showGallery) {
-        if (galleryKey != null && !showGallery) closeGallery()
+    LaunchedEffect(gallerySelection, showGallery) {
+        if (gallerySelection != null && !showGallery) closeGallery()
     }
     val visibleDeviceItems = remember(resultsPending, useUnified, sourceFilter, visibleGallery, filtered, fileSections) {
         when {
@@ -581,7 +603,7 @@ internal fun FilesScreenContent(
                                                     },
                                                     openCloud = { original ->
                                                         orderedGallery.firstOrNull { it.cloud?.uploadId == original.uploadId }
-                                                            ?.let { galleryKey = it.key }
+                                                            ?.let(selectGalleryEntry)
                                                     },
                                                     backup = cloudFiles.backup, accountUid = cloudFiles.accountUid,
                                                     autoLoadThumbnails = autoLoadThumbnails,
@@ -767,7 +789,25 @@ internal fun FilesScreenContent(
                 offline = !cloudFiles.online,
                 autoLoadCloudThumbnails = autoLoadThumbnails,
                 mediaActive = detailCloud == null && galleryLocalDetails == null,
+                onCurrentEntryChange = selectGalleryEntry,
             )
+        } else if (galleryWaitingForCatalog) {
+            BackHandler(onBack = closeGallery)
+            GalliPickTheme(AppThemeMode.DARK) {
+                Surface(Modifier.fillMaxSize(), color = AppBackground) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        IconAction("뒤로", Icons.AutoMirrored.Outlined.ArrowBack, onClick = closeGallery)
+                        Column(
+                            Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator()
+                            Text("기기 파일을 확인하는 중입니다.")
+                        }
+                    }
+                }
+            }
         } else {
             listStateHolder.SaveableStateProvider("files-list", listContent)
         }
