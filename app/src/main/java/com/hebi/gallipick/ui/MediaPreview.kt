@@ -29,6 +29,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -109,6 +113,7 @@ internal fun PhotoPreview(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     pagingGestures: Boolean = false,
+    scrollingGestures: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -140,7 +145,7 @@ internal fun PhotoPreview(
         else when (val current = state) {
             PhotoState.Loading -> CircularProgressIndicator(Modifier.semantics { contentDescription = "사진을 불러오는 중" })
             is PhotoState.Failed -> PreviewError(current.message) { attempt++ }
-            is PhotoState.Ready -> ZoomablePhoto(current.bitmap, item.displayName, compact, pagingGestures)
+            is PhotoState.Ready -> ZoomablePhoto(current.bitmap, item.displayName, compact, pagingGestures, scrollingGestures)
         }
     }
 }
@@ -151,6 +156,7 @@ internal fun ZoomablePhoto(
     name: String,
     compact: Boolean = false,
     pagingGestures: Boolean = false,
+    scrollingGestures: Boolean = false,
 ) {
     var scale by remember(bitmap) { mutableFloatStateOf(1f) }
     var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
@@ -163,7 +169,21 @@ internal fun ZoomablePhoto(
         val limitY = max(0f, (bitmap.height * fit * zoom - viewport.height) / 2f)
         return Offset(candidate.x.coerceIn(-limitX, limitX), candidate.y.coerceIn(-limitY, limitY))
     }
-    val gestures = if (pagingGestures) {
+    val gestures = if (scrollingGestures) {
+        Modifier.scrollFriendlyPhotoTransform(
+            canPan = { pan ->
+                val applied = boundedOffset(offset + pan, scale) - offset
+                photoPanUsesDrag(pan, applied)
+            },
+            onTransform = { zoom, pan ->
+                val before = offset
+                val nextScale = (scale * zoom).coerceIn(1f, 6f)
+                offset = boundedOffset(offset * (nextScale / scale) + pan, nextScale)
+                scale = nextScale
+                offset - before
+            },
+        )
+    } else if (pagingGestures) {
         val transform = rememberTransformableState { zoom, pan, _ ->
             val nextScale = (scale * zoom).coerceIn(1f, 6f)
             offset = boundedOffset(offset * (nextScale / scale) + pan, nextScale)
@@ -202,6 +222,26 @@ internal fun ZoomablePhoto(
                 style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
+}
+
+internal fun photoPanUsesDrag(drag: Offset, applied: Offset): Boolean =
+    if (kotlin.math.abs(drag.y) >= kotlin.math.abs(drag.x)) applied.y != 0f else applied.x != 0f
+
+@Composable
+internal fun Modifier.scrollFriendlyPhotoTransform(
+    canPan: (Offset) -> Boolean,
+    onTransform: (zoom: Float, pan: Offset) -> Offset,
+): Modifier {
+    val dispatcher = remember { NestedScrollDispatcher() }
+    val connection = remember { object : NestedScrollConnection {} }
+    val transform = rememberTransformableState { zoom, pan, _ ->
+        val applied = onTransform(zoom, pan)
+        // Continue the same drag in the parent when the photo reaches its vertical edge.
+        if (zoom == 1f && pan.y != applied.y) {
+            dispatcher.dispatchPostScroll(applied, Offset(0f, pan.y - applied.y), NestedScrollSource.UserInput)
+        }
+    }
+    return nestedScroll(connection, dispatcher).transformable(transform, canPan = canPan, lockRotationOnZoomPan = true)
 }
 
 @Composable

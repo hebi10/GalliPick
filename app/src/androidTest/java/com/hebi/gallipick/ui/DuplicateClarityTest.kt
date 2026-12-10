@@ -1,20 +1,25 @@
 package com.hebi.gallipick.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.Stage7aFixtureMedia
 import com.hebi.gallipick.domain.*
+import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -324,6 +329,160 @@ class DuplicateClarityTest {
         compose.onNodeWithText(group.hash).assertExists()
     }
 
+    @Test fun singlePhotoAtFitLetsSwipeScrollComparison() = withLocalComparisonPhotos { group ->
+        val original = group.items.first()
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    Box(Modifier.requiredSize(360.dp, 560.dp)) {
+                        DuplicateCompareContent(group, original.uri, emptySet(), emptySet(),
+                            {}, {}, { _, _ -> }, {}, { _, _ -> })
+                    }
+                }
+            }
+        }
+        val preview = waitForComparisonPhoto("사진 미리보기: ${original.displayName}")
+        preview.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "100%"))
+        assertSwipeUpScrollsComparison(preview)
+
+        compose.onNodeWithContentDescription("사진 확대").performScrollTo().performClick()
+        preview.performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "150%"))
+        val beforePan = comparisonScrollPosition()
+        preview.performTouchInput { swipeUp(startY = centerY + 16f, endY = centerY - 16f) }
+        assertEquals("A short drag at 150% should pan within the photo",
+            beforePan, comparisonScrollPosition(), .5f)
+        assertSwipeUpScrollsComparison(preview)
+    }
+
+    @Test fun abPhotosAtFitLetSwipeScrollComparison() = withLocalComparisonPhotos { group ->
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    Box(Modifier.requiredSize(360.dp, 560.dp)) {
+                        DuplicateCompareContent(group, group.items.first().uri, emptySet(), emptySet(),
+                            {}, {}, { _, _ -> }, {}, { _, _ -> })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("두 장 비교").performClick()
+        waitForComparisonPhoto("A 사진: ${group.items[0].displayName}")
+        waitForComparisonPhoto("B 사진: ${group.items[1].displayName}")
+        val preview = compose.onNodeWithTag("AB-A-preview")
+        preview.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "100% 확대"))
+        assertSwipeUpScrollsComparison(preview)
+
+        compose.onNodeWithContentDescription("겹쳐 보기 비교 모드").performScrollTo().performClick()
+        val sliderPreview = compose.onNodeWithTag("AB-slider-preview")
+        val divider = compose.onNodeWithContentDescription("A/B 슬라이더 위치")
+        sliderPreview.performScrollTo().assertIsDisplayed()
+        val startDivider = divider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        val beforeSwipe = comparisonScrollPosition()
+        sliderPreview.performTouchInput { swipeRight() }
+        val movedDivider = divider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        assertTrue("A horizontal swipe should move the comparison divider", movedDivider > startDivider)
+        assertEquals("A horizontal swipe should leave the outer viewport in place",
+            beforeSwipe, comparisonScrollPosition(), .5f)
+        assertSwipeUpScrollsComparison(sliderPreview)
+        assertEquals("A vertical swipe should leave the divider in place", movedDivider,
+            divider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .01f)
+
+        val link = compose.onNodeWithContentDescription("함께 확대·이동")
+        link.performScrollTo().assertIsOn()
+        val zoom = compose.onNodeWithContentDescription("A/B 확대")
+        zoom.performScrollTo().performClick()
+        val zoomed = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "150% 확대")
+        compose.onNodeWithTag("AB-A-preview").assert(zoomed)
+        compose.onNodeWithTag("AB-B-preview").assert(zoomed)
+        link.performScrollTo().performClick().assertIsOff()
+        compose.onNodeWithContentDescription("B 확대 대상").performScrollTo().performClick()
+        zoom.performScrollTo().performClick()
+        compose.onNodeWithTag("AB-A-preview").assert(zoomed)
+        compose.onNodeWithTag("AB-B-preview")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "225% 확대"))
+    }
+
+    @Test fun twoPhotoComparisonKeepsDefaultPairAndOmitsPicker() {
+        val keeper = photo(1, "original.jpg")
+        val candidate = photo(2, "copy.jpg")
+        val group = DuplicateGroup("two-photo-comparison", listOf(keeper, candidate))
+        var selectionToggles = 0
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    Box(Modifier.requiredSize(360.dp, 570.dp)) {
+                        DuplicateCompareContent(group, keeper.uri, emptySet(), emptySet(),
+                            {}, {}, { _, _ -> }, { selectionToggles++ }, { _, _ -> }, initialItemUri = candidate.uri)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("두 장 비교").performClick()
+        compose.onAllNodesWithText("A · ${keeper.displayName}").onFirst().assertExists()
+        compose.onAllNodesWithText("B · ${candidate.displayName}").onFirst().assertExists()
+        compose.onNodeWithText("비교할 사진 변경").assertDoesNotExist()
+        compose.onNodeWithContentDescription("A 휴지통 대상에 추가").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, selectionToggles) }
+    }
+
+    @Test fun threePhotoComparisonChangesSlotsWithoutSelectingCleanupCandidates() {
+        val keeper = photo(1, "original.jpg")
+        val candidate = photo(2, "copy-02.jpg")
+        val replacement = photo(3, "copy-03.jpg")
+        val group = DuplicateGroup("three-photo-comparison", listOf(keeper, candidate, replacement))
+        val selected = mutableStateOf(emptySet<String>())
+        var opened: MediaItem? = null
+        var excluded: Pair<MediaItem, Boolean>? = null
+        var selectionToggles = 0
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.6f)) {
+                    Box(Modifier.requiredSize(340.dp, 600.dp)) {
+                        DuplicateCompareContent(group, keeper.uri, selected.value, emptySet(), {},
+                            { opened = it }, { _, _ -> }, { uri ->
+                                selectionToggles++
+                                selected.value = if (uri in selected.value) selected.value - uri else selected.value + uri
+                            }, { item, protect -> excluded = item to protect })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("두 장 비교").performClick()
+        compose.onNodeWithText("비교할 사진 변경").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("왼쪽 사진").assertIsDisplayed()
+        compose.onNodeWithText("오른쪽 사진").assertIsDisplayed().performClick()
+        compose.onNodeWithText(replacement.displayName).performScrollTo().performClick()
+        compose.onNodeWithText("오른쪽 사진").assertDoesNotExist()
+        compose.onAllNodesWithText("A · ${keeper.displayName}").onFirst().assertExists()
+        compose.onAllNodesWithText("B · ${replacement.displayName}").onFirst().assertExists()
+        compose.onAllNodesWithText("B · ${candidate.displayName}").assertCountEquals(0)
+
+        compose.onNodeWithText("비교할 사진 변경").performScrollTo().performClick()
+        compose.onNodeWithText("왼쪽 사진").assertIsSelected()
+        compose.onNodeWithText(candidate.displayName).performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .performClick()
+        compose.onAllNodesWithText("A · ${candidate.displayName}").onFirst().assertExists()
+        compose.onAllNodesWithText("B · ${replacement.displayName}").onFirst().assertExists()
+        compose.runOnIdle {
+            assertEquals(0, selectionToggles)
+            assertTrue(selected.value.isEmpty())
+            assertNull(excluded)
+            assertNull(opened)
+        }
+        compose.onNodeWithContentDescription("B 휴지통 대상에 추가").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(setOf(replacement.uri), selected.value) }
+        compose.onNodeWithContentDescription("B 선택 해제").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(selected.value.isEmpty()) }
+        compose.onNodeWithContentDescription("B 정리에서 제외").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("B 다른 앱에서 열기").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(replacement to true, excluded)
+            assertEquals(replacement, opened)
+        }
+    }
+
     @Test fun deepGroupPositionSurvivesCatalogRevalidation() {
         val groups = (0 until 40).map { index -> DuplicateGroup("group-$index", listOf(media(index * 2L, "keep-$index.mp4"), media(index * 2L + 1, "copy-$index.mp4"))) }
         val populated = AppUiState(access = MediaAccess.FULL, catalogReady = true, items = groups.flatMap { it.items }, duplicates = groups)
@@ -357,15 +516,15 @@ class DuplicateClarityTest {
         compose.onNodeWithContentDescription("중복 묶음 1 비교").performClick()
         compose.onNodeWithContentDescription("중복 파일 가로 비교 목록").performScrollToNode(hasContentDescription("second.mp4 비교 대상"))
         compose.onNodeWithContentDescription("second.mp4 비교 대상").performClick()
-        scrollComparisonControlIntoView("선택 파일 보호").assertIsEnabled().performClick()
+        scrollComparisonControlIntoView("선택 파일 정리에서 제외").assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(state.value.items.first { it.uri == copy.uri }.isProtected) }
         compose.onNodeWithContentDescription("비교 닫기").assertIsDisplayed()
         compose.onNodeWithContentDescription("중복 결과 확인 중").assertIsDisplayed()
-        scrollComparisonControlIntoView("선택 파일 보호 해제").assertIsNotEnabled()
+        scrollComparisonControlIntoView("선택 파일 제외 해제").assertIsNotEnabled()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(duplicates = listOf(group.copy(items = state.value.items))) }
         compose.onNodeWithContentDescription("중복 결과 확인 중").assertDoesNotExist()
-        compose.onNodeWithContentDescription("선택 파일 보호 해제").assertIsEnabled()
+        compose.onNodeWithContentDescription("선택 파일 제외 해제").assertIsEnabled()
     }
 
     @Test fun changedFileIdentityClosesAnUnverifiedComparison() {
@@ -389,7 +548,7 @@ class DuplicateClarityTest {
         compose.onNodeWithContentDescription("중복 묶음 36 비교").performClick()
         compose.onNodeWithContentDescription("중복 파일 가로 비교 목록").performScrollToNode(hasContentDescription("copy-35.mp4 비교 대상"))
         compose.onNodeWithContentDescription("copy-35.mp4 비교 대상").performClick()
-        scrollComparisonControlIntoView("선택 파일 보호").assertIsEnabled().performClick()
+        scrollComparisonControlIntoView("선택 파일 정리에서 제외").assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(state.value.items.any { it.isProtected && it.uri in groups[35].items.map { file -> file.uri } }) }
         compose.onNodeWithContentDescription("중복 결과 확인 중").assertIsDisplayed()
         compose.onNodeWithContentDescription("비교 닫기").performClick()
@@ -411,6 +570,45 @@ class DuplicateClarityTest {
         }
         return control.assertIsDisplayed()
     }
+
+    private fun waitForComparisonPhoto(description: String): SemanticsNodeInteraction {
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+        }
+        return compose.onNodeWithContentDescription(description)
+    }
+
+    private fun comparisonScrollPosition(): Float =
+        compose.onNodeWithTag("duplicate-comparison-content")
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+    private fun assertSwipeUpScrollsComparison(preview: SemanticsNodeInteraction) {
+        preview.performScrollTo().assertIsDisplayed()
+        val beforeSwipe = comparisonScrollPosition()
+        preview.performTouchInput { swipeUp() }
+        assertTrue("An upward gesture on the preview should scroll the comparison viewport",
+            comparisonScrollPosition() > beforeSwipe)
+    }
+
+    private fun withLocalComparisonPhotos(block: (DuplicateGroup) -> Unit) {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val jpeg = Stage7aFixtureMedia.sceneJpeg(3)
+        val files = mutableListOf<File>()
+        try {
+            val items = (1L..2L).map { index ->
+                val file = File.createTempFile("compare-gesture-", ".jpg", cache)
+                files += file
+                file.writeBytes(jpeg)
+                photo(index, "fixture-$index.jpg").copy(uri = Uri.fromFile(file).toString(), sizeBytes = file.length())
+            }
+            block(DuplicateGroup("comparison-gesture-fixture", items))
+        } finally {
+            files.forEach(File::delete)
+        }
+    }
+
+    private fun photo(id: Long, name: String) =
+        media(id, name).copy(uri = "file:///missing-duplicate-$id.jpg", kind = MediaKind.PHOTO, mimeType = "image/jpeg")
 
     private fun actions(recommended: () -> Unit = {}, toggle: (String) -> Unit = {}, clear: () -> Unit = {}, protect: (MediaItem, Boolean) -> Unit = { _, _ -> }) =
         DuplicatesScreenActions({}, {}, {}, recommended, toggle, clear, { _, _ -> }, protect, {})

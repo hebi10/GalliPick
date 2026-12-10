@@ -7,10 +7,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.*
@@ -81,6 +83,7 @@ private fun ABPhotoCanvas(
     onTransform: (ABPhotoTransform) -> Unit,
     gesturesEnabled: Boolean,
     modifier: Modifier,
+    withinScrollableCompare: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -110,14 +113,34 @@ private fun ABPhotoCanvas(
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val currentTransform by rememberUpdatedState(transform)
     val sendTransform by rememberUpdatedState(onTransform)
+    val gestures = when {
+        !gesturesEnabled -> Modifier
+        withinScrollableCompare -> Modifier.scrollFriendlyPhotoTransform(
+            canPan = { pan ->
+                val bitmap = (state as? ABPhotoState.Ready)?.bitmap
+                bitmap != null && currentTransform.draggable(pan, viewport, bitmap)
+            },
+            onTransform = { zoom, pan ->
+                val bitmap = (state as? ABPhotoState.Ready)?.bitmap
+                if (bitmap == null) Offset.Zero
+                else {
+                    val current = currentTransform.panBy(Offset.Zero, viewport, bitmap, 1f)
+                    val next = current.panBy(pan, viewport, bitmap, zoom)
+                    if (next != current) sendTransform(next)
+                    Offset((next.x - current.x) * viewport.width, (next.y - current.y) * viewport.height)
+                }
+            },
+        )
+        else -> Modifier.pointerInput(item.uri) {
+            detectTransformGestures { _, pan, zoom, _ ->
+                val bitmap = (state as? ABPhotoState.Ready)?.bitmap ?: return@detectTransformGestures
+                sendTransform(currentTransform.panBy(pan, viewport, bitmap, zoom))
+            }
+        }
+    }
     Box(
         modifier.clipToBounds().background(Panel).onSizeChanged { viewport = it }
-            .pointerInput(item.uri, gesturesEnabled) {
-                if (gesturesEnabled) detectTransformGestures { _, pan, zoom, _ ->
-                    val bitmap = (state as? ABPhotoState.Ready)?.bitmap ?: return@detectTransformGestures
-                    sendTransform(currentTransform.panBy(pan, viewport, bitmap, zoom))
-                }
-            }.semantics {
+            .then(gestures).semantics {
                 contentDescription = "$slot 사진 미리보기"
                 stateDescription = "${(transform.zoom * 100).roundToInt()}% 확대"
             }.testTag("AB-$slot-preview"),
@@ -151,6 +174,14 @@ private fun ABPhotoCanvas(
     }
 }
 
+private fun ABPhotoTransform.draggable(pan: Offset, viewport: IntSize, bitmap: Bitmap): Boolean {
+    val current = panBy(Offset.Zero, viewport, bitmap, 1f)
+    val next = current.panBy(pan, viewport, bitmap, 1f)
+    return photoPanUsesDrag(
+        pan, Offset((next.x - current.x) * viewport.width, (next.y - current.y) * viewport.height),
+    )
+}
+
 /** Explicit candidate selection delegates to the existing screen's file-protection policy. */
 @Composable
 internal fun ABPhotoComparison(
@@ -168,6 +199,7 @@ internal fun ABPhotoComparison(
     canProtect: (MediaItem) -> Boolean = { true },
     statusLabel: ((MediaItem) -> String)? = null,
     previewMaxHeight: Dp? = null,
+    duplicateControls: Boolean = false,
 ) {
     var mode by rememberSaveable { mutableStateOf("side") }
     var fullscreen by rememberSaveable(a.uri, b.uri) { mutableStateOf(false) }
@@ -182,6 +214,11 @@ internal fun ABPhotoComparison(
         if (synchronized) shared = next
         else if (slot == "A") first = next else second = next
     }
+    fun setZoomLink(enabled: Boolean) {
+        if (enabled) shared = zoomFor(activeSlot)
+        else { first = shared; second = shared }
+        synchronized = enabled
+    }
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val availableWidth = maxWidth
@@ -189,7 +226,9 @@ internal fun ABPhotoComparison(
         val defaultPreviewHeight = if (tablet) 340.dp else 270.dp
         val previewHeight = minOf(defaultPreviewHeight, previewMaxHeight ?: defaultPreviewHeight)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (duplicateControls) {
+                DuplicateCompareModes(mode, onModeChange = { mode = it })
+            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { mode = "side" },
                     modifier = Modifier.semantics { contentDescription = "나란히 비교 모드" }) {
@@ -201,13 +240,10 @@ internal fun ABPhotoComparison(
                 }
                 Spacer(Modifier.weight(1f))
                 Text("동기화", style = MaterialTheme.typography.labelSmall, color = Muted)
-                Switch(checked = synchronized, onCheckedChange = { enabled ->
-                    if (enabled) shared = if (activeSlot == "A") first else second
-                    else { first = shared; second = shared }
-                    synchronized = enabled
-                }, modifier = Modifier.semantics { contentDescription = "A/B 확대 동기화" })
+                Switch(checked = synchronized, onCheckedChange = ::setZoomLink,
+                    modifier = Modifier.semantics { contentDescription = "A/B 확대 동기화" })
             }
-            if (!synchronized) {
+            if (!duplicateControls && !synchronized) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("A", "B").forEach { slot ->
                         TextButton(
@@ -228,7 +264,8 @@ internal fun ABPhotoComparison(
                                 style = MaterialTheme.typography.labelMedium)
                             ABPhotoCanvas(item, slot, zoomFor(slot), { next ->
                                 activeSlot = slot; change(slot, next)
-                            }, true, Modifier.fillMaxWidth().height(previewHeight))
+                            }, true, Modifier.fillMaxWidth().height(previewHeight),
+                                withinScrollableCompare = duplicateControls)
                         }
                     }
                 }
@@ -251,6 +288,7 @@ internal fun ABPhotoComparison(
                     Box(Modifier.align(Alignment.CenterStart)
                         .offset(x = maxWidth * divider - 1.dp)
                         .width(2.dp).fillMaxHeight().background(Primary))
+                    if (duplicateControls) DuplicateSliderHandle(divider, maxWidth)
                     Text("A", Modifier.align(Alignment.TopStart).padding(8.dp),
                         color = Ink, style = MaterialTheme.typography.titleSmall)
                     Text("B", Modifier.align(Alignment.TopEnd).padding(8.dp),
@@ -259,7 +297,19 @@ internal fun ABPhotoComparison(
                 Slider(value = divider, onValueChange = { divider = it },
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "A/B 슬라이더 위치" })
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
+            if (duplicateControls) {
+                DuplicateCompareZoomControls(
+                    percent = (zoomFor(activeSlot).zoom * 100).roundToInt(),
+                    linked = synchronized,
+                    activeSlot = activeSlot,
+                    onLinkChange = ::setZoomLink,
+                    onSlotChange = { activeSlot = it },
+                    zoomOut = { change(activeSlot, zoomFor(activeSlot).zoomBy(1f / 1.5f)) },
+                    zoomIn = { change(activeSlot, zoomFor(activeSlot).zoomBy(1.5f)) },
+                    reset = { change(activeSlot, ABPhotoTransform()) },
+                    openFullscreen = { fullscreen = true },
+                )
+            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
                 if (availableWidth < 400.dp * fontScale) 2.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconAction("A/B 축소", Icons.Outlined.ZoomOut) {
@@ -283,7 +333,7 @@ internal fun ABPhotoComparison(
                 }
             }
             val comparisonInfo = "비교 정보 · 미리보기는 긴 변 최대 2,048px"
-            if (previewMaxHeight != null && availableWidth >= 360.dp * fontScale) {
+            if (!duplicateControls && previewMaxHeight != null && availableWidth >= 360.dp * fontScale) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -294,49 +344,80 @@ internal fun ABPhotoComparison(
                     Text(if (synchronized) "양쪽 동기화" else "$activeSlot 조절",
                         color = Muted, style = MaterialTheme.typography.labelSmall)
                 }
-            } else {
+            } else if (!duplicateControls) {
                 Text(comparisonInfo, color = Muted, style = MaterialTheme.typography.bodySmall)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("A" to a, "B" to b).forEach { (slot, item) ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        val selected = item.uri in selectedUris
                         Text("$slot · ${item.displayName}", maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall)
+                        if (duplicateControls) {
+                            Text(item.relativePath.trimEnd('/').ifBlank { "기본 폴더" },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall, color = Muted)
+                            statusLabel?.invoke(item)?.let { status ->
+                                Text(status, style = MaterialTheme.typography.labelMedium, color = Ink)
+                            }
+                        }
                         Text("${item.width} × ${item.height}", style = MaterialTheme.typography.bodySmall)
                         Text(bytesLabel(item.sizeBytes), style = MaterialTheme.typography.bodySmall)
                         Text("${if (item.dateTakenMs > 0) "촬영일" else "저장일"} ${dateLabel(item.capturedAt)}",
                             style = MaterialTheme.typography.bodySmall, color = Muted)
                         HorizontalDivider(color = Line)
-                        val selected = item.uri in selectedUris
-                        Text(statusLabel?.invoke(item) ?: if (selected) "정리 후보 · 선택됨" else "남길 사진 · 유지",
-                            style = MaterialTheme.typography.labelMedium, color = Ink)
-                        ActionButton(
-                            if (selected) "$slot 후보 해제·남기기" else "$slot 정리 후보 선택",
-                            { onToggleCandidate(item) }, Modifier.fillMaxWidth(),
-                            filled = !selected, enabled = allowEditing && (selected || canSelect(item)),
-                        )
-                        if (!selected && !canSelect(item)) {
+                        if (!duplicateControls) {
+                            Text(statusLabel?.invoke(item) ?: if (selected) "정리 후보 · 선택됨" else "남길 사진 · 유지",
+                                style = MaterialTheme.typography.labelMedium, color = Ink)
+                        }
+                        val candidate = selected || canSelect(item)
+                        if (candidate || !duplicateControls) {
+                            val label = if (duplicateControls) {
+                                if (selected) "선택 해제" else "휴지통 대상에 추가"
+                            } else {
+                                if (selected) "$slot 후보 해제·남기기" else "$slot 정리 후보 선택"
+                            }
+                            val button = Modifier.fillMaxWidth()
+                            ActionButton(label, { onToggleCandidate(item) },
+                                if (duplicateControls) button.semantics { contentDescription = "$slot $label" } else button,
+                                filled = !selected, enabled = allowEditing && candidate)
+                        }
+                        if (!duplicateControls && !candidate) {
                             Text("보존 규칙에 따라 정리 후보로 선택할 수 없습니다.",
                                 style = MaterialTheme.typography.bodySmall, color = Muted)
                         }
                         if (onChooseKeeper != null && keeperUri != null && item.uri != keeperUri) {
+                            val button = Modifier.fillMaxWidth()
                             TextButton(onClick = { onChooseKeeper(item) }, enabled = allowEditing,
-                                modifier = Modifier.fillMaxWidth()) { Text("$slot 남길 기준 파일로 지정") }
-                        }
-                        if (onProtect != null) {
-                            TextButton(onClick = { onProtect(item) }, enabled = allowEditing && canProtect(item),
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text(if (item.isProtected) "$slot 보호 해제" else "$slot 파일 보호")
+                                modifier = if (duplicateControls) button.semantics {
+                                    contentDescription = "$slot 이 파일 남기기"
+                                } else button) {
+                                Text(if (duplicateControls) "이 파일 남기기" else "$slot 남길 기준 파일로 지정")
                             }
                         }
-                        TextButton(onClick = { onOpenMedia(item) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("$slot 원본 열기")
+                        if (duplicateControls && onProtect != null) {
+                            DuplicateFileActions(
+                                item = item, folderProtected = !canProtect(item),
+                                actionsEnabled = allowEditing, onExclude = { onProtect(item) },
+                                onOpen = { onOpenMedia(item) }, actionContext = slot,
+                            )
+                        } else {
+                            if (onProtect != null) {
+                                TextButton(onClick = { onProtect(item) }, enabled = allowEditing && canProtect(item),
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (item.isProtected) "$slot 보호 해제" else "$slot 파일 보호")
+                                }
+                            }
+                            TextButton(onClick = { onOpenMedia(item) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (duplicateControls) "다른 앱에서 열기" else "$slot 원본 열기")
+                            }
                         }
                     }
                 }
             }
-            Text("사진을 보는 것만으로 정리 후보가 선택되지 않습니다. 실제 이동은 Android 확인창에서 승인합니다.",
+            Text(if (duplicateControls) "휴지통 이동은 결과 화면에서 한 번 더 확인합니다."
+                else "사진을 보는 것만으로 정리 후보가 선택되지 않습니다. 실제 이동은 Android 확인창에서 승인합니다.",
                 style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
@@ -355,7 +436,9 @@ internal fun ABPhotoComparison(
                         Text("전체 화면 비교", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         IconAction("A/B 전체 화면 닫기", Icons.Outlined.Close) { fullscreen = false }
                     }
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (duplicateControls) {
+                        DuplicateCompareModes(mode, onModeChange = { mode = it }, fullscreen = true)
+                    } else BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val controlsWidth = maxWidth
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -371,14 +454,11 @@ internal fun ABPhotoComparison(
                             if (controlsWidth >= 430.dp * fontScale) {
                                 Text("동기화", style = MaterialTheme.typography.labelSmall, color = Muted)
                             }
-                            Switch(checked = synchronized, onCheckedChange = { enabled ->
-                                if (enabled) shared = if (activeSlot == "A") first else second
-                                else { first = shared; second = shared }
-                                synchronized = enabled
-                            }, modifier = Modifier.semantics { contentDescription = "전체 화면 A/B 확대 동기화" })
+                            Switch(checked = synchronized, onCheckedChange = ::setZoomLink,
+                                modifier = Modifier.semantics { contentDescription = "전체 화면 A/B 확대 동기화" })
                         }
                     }
-                    if (!synchronized) {
+                    if (!duplicateControls && !synchronized) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("A", "B").forEach { slot ->
                                 TextButton(onClick = { activeSlot = slot },
@@ -422,6 +502,7 @@ internal fun ABPhotoComparison(
                             Box(Modifier.align(Alignment.CenterStart)
                                 .offset(x = maxWidth * divider - 1.dp)
                                 .width(2.dp).fillMaxHeight().background(Primary))
+                            if (duplicateControls) DuplicateSliderHandle(divider, maxWidth)
                             Text("A", Modifier.align(Alignment.TopStart).padding(8.dp),
                                 color = Ink, style = MaterialTheme.typography.titleSmall)
                             Text("B", Modifier.align(Alignment.TopEnd).padding(8.dp),
@@ -432,7 +513,18 @@ internal fun ABPhotoComparison(
                                 contentDescription = "A/B 슬라이더 위치"
                             })
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    if (duplicateControls) {
+                        DuplicateCompareZoomControls(
+                            percent = (zoomFor(activeSlot).zoom * 100).roundToInt(),
+                            linked = synchronized,
+                            activeSlot = activeSlot,
+                            onLinkChange = ::setZoomLink,
+                            onSlotChange = { activeSlot = it },
+                            zoomOut = { change(activeSlot, zoomFor(activeSlot).zoomBy(1f / 1.5f)) },
+                            zoomIn = { change(activeSlot, zoomFor(activeSlot).zoomBy(1.5f)) },
+                            reset = { change(activeSlot, ABPhotoTransform()) },
+                        )
+                    } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center) {
                         IconAction("전체 화면 A/B 축소", Icons.Outlined.ZoomOut) {
                             change(activeSlot, zoomFor(activeSlot).zoomBy(1f / 1.5f))
@@ -448,6 +540,104 @@ internal fun ABPhotoComparison(
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DuplicateCompareModes(mode: String, onModeChange: (String) -> Unit, fullscreen: Boolean = false) {
+    val context = if (fullscreen) "전체 화면 " else ""
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        listOf("side" to "나란히", "slider" to "겹쳐 보기").forEachIndexed { index, (value, label) ->
+            SegmentedButton(
+                selected = mode == value,
+                onClick = { onModeChange(value) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
+                icon = {},
+                modifier = Modifier.semantics { contentDescription = "$context$label 비교 모드" },
+            ) {
+                Text(label)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DuplicateCompareZoomControls(
+    percent: Int,
+    linked: Boolean,
+    activeSlot: String,
+    onLinkChange: (Boolean) -> Unit,
+    onSlotChange: (String) -> Unit,
+    zoomOut: () -> Unit,
+    zoomIn: () -> Unit,
+    reset: () -> Unit,
+    openFullscreen: (() -> Unit)? = null,
+) {
+    val context = if (openFullscreen == null) "전체 화면 " else ""
+    val zoomControls: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconAction("${context}A/B 축소", Icons.Outlined.ZoomOut, onClick = zoomOut)
+            Text("$percent%", style = MaterialTheme.typography.labelLarge)
+            IconAction("${context}A/B 확대", Icons.Outlined.ZoomIn, onClick = zoomIn)
+            IconAction("${context}A/B 화면 맞춤", Icons.Outlined.CenterFocusStrong, onClick = reset)
+            if (openFullscreen != null) {
+                IconAction("A/B 전체 화면", Icons.Outlined.Fullscreen, onClick = openFullscreen)
+            }
+        }
+    }
+    val linkControl: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Text("함께 확대·이동", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            Switch(checked = linked, onCheckedChange = onLinkChange, modifier = Modifier.semantics {
+                contentDescription = "${context}함께 확대·이동"
+            })
+        }
+    }
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val controlsFitOnOneLine = maxWidth >= 465.dp * fontScale
+        Column(Modifier.fillMaxWidth()) {
+            if (controlsFitOnOneLine) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    zoomControls()
+                    linkControl(Modifier.weight(1f))
+                }
+            } else {
+                zoomControls()
+                linkControl(Modifier.fillMaxWidth())
+            }
+            if (!linked) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("A", "B").forEach { slot ->
+                        FilterChip(
+                            selected = activeSlot == slot,
+                            onClick = { onSlotChange(slot) },
+                            label = { Text("$slot 조절") },
+                            modifier = Modifier.semantics { contentDescription = "$context$slot 확대 대상" },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.DuplicateSliderHandle(divider: Float, width: Dp) {
+    val size = 36.dp
+    val handleX = (width * divider - size / 2).coerceIn(0.dp, (width - size).coerceAtLeast(0.dp))
+    Surface(
+        modifier = Modifier.align(Alignment.CenterStart).offset(x = handleX).size(size),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.inverseSurface,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            GalliIcon(Icons.Outlined.SwapHoriz, null, Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.inverseOnSurface)
         }
     }
 }

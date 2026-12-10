@@ -4,6 +4,11 @@ on:
     paths:
       - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/AdaptiveMediaReviewTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/DuplicateClarityTest.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/ABPhotoCompare.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/DuplicateCompare.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/MediaPreview.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudCheckoutUiTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudFilesUnifiedTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudScreenNavigationTest.kt'
@@ -21,6 +26,19 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.DuplicateClarityTest#singlePhotoAtFitLetsSwipeScrollComparison,
+        com.hebi.gallipick.ui.DuplicateClarityTest#abPhotosAtFitLetSwipeScrollComparison,
+        com.hebi.gallipick.ui.DuplicateClarityTest#twoPhotoComparisonKeepsDefaultPairAndOmitsPicker,
+        com.hebi.gallipick.ui.DuplicateClarityTest#threePhotoComparisonChangesSlotsWithoutSelectingCleanupCandidates,
+        com.hebi.gallipick.ui.DuplicateClarityTest#keptFilesHaveNoCheckboxAndOnlyCheckedCandidatesReachTheTrashAction,
+        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#exactDuplicatePhotosSupportAbComparisonWithoutAutomaticTrashSelection,
+        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#abRealPhotoCaptureRetainsBothPhotosAndDoesNotSelectTrashCandidates,
+        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#wideComparisonShowsKeeperFirstAndProtectedCopyCannotBeSelectedForTrash,
+        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#tabletDuplicateComparisonShowsLargerPreviewAndGroupedActions,
+        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#protectingAFocusedCandidateRemovesItsTrashCheckbox,
+        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#pendingRevalidationDisablesProtectionWithoutClosingComparison,
+        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#externalFileOpenPausesTheFocusedVideoAndUsesItsUri,
+        com.hebi.gallipick.ui.SimilarPhotoReviewScreenTest#abZoomSyncAndTabletPreviewUseRealDecodableMedia,
         com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
         com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
