@@ -128,6 +128,7 @@ internal fun GalliPickApp(
         deviceItems = if (state.loading || state.catalogError != null || state.access == MediaAccess.NONE)
             emptyList() else state.items,
     )
+    val meteredThumbnailConsent = rememberMeteredThumbnailConsent(cloudFiles.accountUid)
     var subscreen by rememberSaveable(stateSaver = AppSubscreenSaver) {
         mutableStateOf<AppSubscreen>(AppSubscreen.Main)
     }
@@ -468,6 +469,7 @@ internal fun GalliPickApp(
                                             cloudStorage = homeCloudStorage,
                                         )
                                         Destination.FILES -> FilesScreen(state, vm, wide, onTrash, onOpenMedia, onRequestPermission,
+                                             meteredThumbnailConsent = meteredThumbnailConsent,
                                              cloudFiles = cloudFiles, openCloud = { navigate(Destination.CLOUD) },
                                              openCloudPlans = {
                                                  if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
