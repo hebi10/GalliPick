@@ -91,11 +91,12 @@ class ReferenceNavigationFlowTest {
     private fun tab(label: String) = compose.onNode(tabMatcher and hasText(label))
     private fun screenTitle(label: String) = compose.onNode(hasText(label) and !tabMatcher)
 
-    private fun saveRefreshHeaderScreenshot(name: String) {
+    private fun saveRefreshHeaderScreenshot(name: String, refreshLabel: String) {
         val path = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
         val directory = File(path)
         check(directory.isDirectory || directory.mkdirs())
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val screen = compose.onNode(isRoot() and hasAnyDescendant(hasContentDescription(refreshLabel)))
+        val image = screen.captureToImage().asAndroidBitmap()
         try {
             File(directory, "$name.png").outputStream().use { output ->
                 check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
@@ -283,6 +284,11 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
 
+        tab("파일").performClick()
+        val filesRefresh = compose.onNodeWithContentDescription("새로고침")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        tab("홈").performClick()
+
         val checking = compose.onNodeWithText("클라우드 저장공간 확인 중")
         compose.runOnIdle { cloudAccess.beginPlanLookup(owner.uid) }
         checking.performScrollTo().assertIsDisplayed()
@@ -298,17 +304,13 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, storageReads.get()) }
 
-        tab("파일").performClick()
-        val filesRefresh = compose.onNodeWithContentDescription("새로고침")
-            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        saveRefreshHeaderScreenshot("files-refresh-header")
         repeat(3) { visit ->
             tab("클라우드").performClick()
             compose.onNodeWithText("일반 보관함의 검증 항목 2개").performScrollTo().assertIsDisplayed()
             val cloudRefresh = compose.onNodeWithContentDescription("저장공간 사용량 새로고침")
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertEquals(filesRefresh, cloudRefresh)
-            if (visit == 0) saveRefreshHeaderScreenshot("cloud-refresh-header")
+            if (visit == 0) saveRefreshHeaderScreenshot("cloud-refresh-header", "저장공간 사용량 새로고침")
             tab("홈").performClick()
             compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
         }
@@ -497,6 +499,7 @@ class ReferenceNavigationFlowTest {
             val refreshBounds = refresh.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             compose.onNodeWithContentDescription("기기와 클라우드 미디어 파일 목록").performTouchInput { swipeUp() }
             assertEquals(refreshBounds, refresh.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            saveRefreshHeaderScreenshot("files-refresh-header", "새로고침")
             refresh.performClick()
             try {
                 compose.waitUntil(timeoutMillis = 5_000) {
