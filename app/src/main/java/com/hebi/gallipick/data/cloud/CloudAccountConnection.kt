@@ -15,6 +15,7 @@ internal class CloudAccountConnection(
     private val getGoogleIdToken: suspend (Activity) -> String,
 ) {
     val backupAvailability = productionBackupAccess?.observations
+    val backupPlanLookupUid = productionBackupAccess?.planLookupUid
     val storageUsage by lazy {
         CloudStorageUsageRequests(
             session,

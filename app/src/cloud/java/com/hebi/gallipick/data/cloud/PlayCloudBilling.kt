@@ -288,24 +288,29 @@ internal class PlayCloudBilling(
             purchaseToken: String? = null,
             includeVerifiedCount: Boolean = false,
         ): CloudBillingPlan = serverPlanRequests.withLock {
-            val plan = if (purchaseToken != null) {
-                requestServerPlan(purchaseToken, includeVerifiedCount)
-            } else {
-                try {
-                    withTimeoutOrNull(CLOUD_PLAN_TIMEOUT_MS) { requestServerPlan(null, includeVerifiedCount) }
-                        ?: throw cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    currentCoroutineContext().ensureActive()
-                    if ((error as? CloudBackupException)?.result != CloudBackupResult.ACCOUNT_CHANGED) {
-                        backupAccess?.observeReadCheckFailure(uid, error)
+            if (purchaseToken == null) backupAccess?.beginPlanLookup(uid)
+            try {
+                val plan = if (purchaseToken != null) {
+                    requestServerPlan(purchaseToken, includeVerifiedCount)
+                } else {
+                    try {
+                        withTimeoutOrNull(CLOUD_PLAN_TIMEOUT_MS) { requestServerPlan(null, includeVerifiedCount) }
+                            ?: throw cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        if ((error as? CloudBackupException)?.result != CloudBackupResult.ACCOUNT_CHANGED) {
+                            backupAccess?.observeReadCheckFailure(uid, error)
+                        }
+                        throw error
                     }
-                    throw error
                 }
+                backupAccess?.observe(uid, plan, storageDetails = includeVerifiedCount)
+                plan
+            } finally {
+                if (purchaseToken == null) backupAccess?.endPlanLookup(uid)
             }
-            backupAccess?.observe(uid, plan, storageDetails = includeVerifiedCount)
-            plan
         }
 
         private suspend fun requestServerPlan(purchaseToken: String?, includeVerifiedCount: Boolean): CloudBillingPlan {

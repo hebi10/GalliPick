@@ -42,6 +42,7 @@ import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudSubscriptionStorageUsage
+import com.hebi.gallipick.data.cloud.isCloudStorageAccessDenied
 import com.hebi.gallipick.domain.CleanupHistoryAction
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaKind
@@ -62,7 +63,7 @@ internal fun HomeScreen(
     openHistory: (() -> Unit)? = null,
     openTrash: (() -> Unit)? = null,
     openPermissionSettings: (() -> Unit)? = null,
-    cloudStorage: CloudSubscriptionStorageUsage? = null,
+    cloudStorage: HomeCloudStorage = HomeCloudStorage(),
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -217,27 +218,42 @@ private fun HomeWelcome(cleanup: () -> Unit) {
     }
 }
 
+internal data class HomeCloudStorage(
+    val usage: CloudSubscriptionStorageUsage? = null,
+    val checking: Boolean = false,
+)
+
 @Composable
-internal fun rememberHomeCloudStorage(connection: CloudAccountConnection?): CloudSubscriptionStorageUsage? {
-    val observations = connection?.backupAvailability ?: return null
+internal fun rememberHomeCloudStorage(connection: CloudAccountConnection?): HomeCloudStorage {
+    val observations = connection?.backupAvailability ?: return HomeCloudStorage()
+    val planLookups = connection.backupPlanLookupUid ?: return HomeCloudStorage()
+    if (!connection.usesProductionBackupPlan) return HomeCloudStorage()
     val account by connection.session.account.collectAsStateWithLifecycle()
     val status by connection.session.status.collectAsStateWithLifecycle()
     val observation by observations.collectAsStateWithLifecycle()
-    val uid = account?.uid ?: return null
-    if (status.operation != null) return null
-    val storage = observation?.subscriptionStorageFor(uid, System.currentTimeMillis()) ?: return null
-    var expired by remember(uid, storage.expiresAtMillis) { mutableStateOf(false) }
-    LaunchedEffect(uid, storage.expiresAtMillis) {
-        delay((storage.expiresAtMillis - System.currentTimeMillis()).coerceAtLeast(0L))
+    val planLookupUid by planLookups.collectAsStateWithLifecycle()
+    val storageRead by connection.storageUsage.read.collectAsStateWithLifecycle()
+    val uid = account?.uid ?: return HomeCloudStorage()
+    if (status.operation != null) return HomeCloudStorage()
+    val snapshot = observation?.takeIf { it.uid == uid }
+    val usage = snapshot?.subscriptionStorageFor(uid, System.currentTimeMillis())
+    val expiry = usage?.expiresAtMillis
+    var expired by remember(uid, expiry) { mutableStateOf(false) }
+    LaunchedEffect(uid, expiry) {
+        if (expiry == null) return@LaunchedEffect
+        delay((expiry - System.currentTimeMillis()).coerceAtLeast(0L))
         expired = true
     }
-    return storage.takeUnless { expired }
+    val activeUsage = usage.takeUnless { expired }
+    val loading = planLookupUid == uid || storageRead?.let { it.uid == uid && it.refreshing } == true
+    val awaitingFirstPlan = snapshot?.storagePlan == null && snapshot?.storageFailure?.isCloudStorageAccessDenied() != true
+    return HomeCloudStorage(activeUsage, checking = loading && (activeUsage != null || awaitingFirstPlan))
 }
 
 @Composable
 private fun HomeStorageSummary(
     state: AppUiState,
-    cloudStorage: CloudSubscriptionStorageUsage?,
+    cloudStorage: HomeCloudStorage,
     modifier: Modifier = Modifier,
     showBreakdown: Boolean = false,
 ) {
@@ -278,15 +294,22 @@ private fun HomeStorageSummary(
                 Text("동영상 ${videoCount}개", style = MaterialTheme.typography.bodySmall, color = Ink)
             }
         }
-        if (cloudStorage != null && cloudStorage.quotaBytes > 0L) {
-            val context = LocalContext.current
-            val cloudUsed = Formatter.formatShortFileSize(context, cloudStorage.usedBytes)
-            val cloudQuota = Formatter.formatShortFileSize(context, cloudStorage.quotaBytes)
-            val cloudPercent = (cloudStorage.usedBytes.toDouble() * 100 / cloudStorage.quotaBytes).toLong()
-            val cloudFraction = (cloudStorage.usedBytes.toDouble() / cloudStorage.quotaBytes).toFloat()
+        val cloudUsage = cloudStorage.usage?.takeIf { it.quotaBytes > 0L }
+        if (cloudUsage != null || cloudStorage.checking) {
             HorizontalDivider(color = Line)
-            HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", "$cloudUsed / $cloudQuota ($cloudPercent%)")
-            HomeStorageGauge("클라우드 저장공간 사용률", cloudFraction)
+            val checkingLabel = "클라우드 저장공간 확인 중"
+            if (cloudUsage == null) {
+                HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", checkingLabel)
+            } else {
+                val context = LocalContext.current
+                val cloudUsed = Formatter.formatShortFileSize(context, cloudUsage.usedBytes)
+                val cloudQuota = Formatter.formatShortFileSize(context, cloudUsage.quotaBytes)
+                val cloudPercent = (cloudUsage.usedBytes.toDouble() * 100 / cloudUsage.quotaBytes).toLong()
+                val cloudFraction = (cloudUsage.usedBytes.toDouble() / cloudUsage.quotaBytes).toFloat()
+                HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", "$cloudUsed / $cloudQuota ($cloudPercent%)")
+                HomeStorageGauge("클라우드 저장공간 사용률", cloudFraction)
+                if (cloudStorage.checking) Text(checkingLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

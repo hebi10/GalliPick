@@ -90,6 +90,16 @@ internal class CloudBackupAccessState(
 ) {
     private val latest = MutableStateFlow<CloudBackupAccessObservation?>(null)
     val observations = latest.asStateFlow()
+    private val planLookup = MutableStateFlow<String?>(null)
+    val planLookupUid = planLookup.asStateFlow()
+
+    fun beginPlanLookup(uid: String) {
+        if (currentUid() == uid) planLookup.value = uid
+    }
+
+    fun endPlanLookup(uid: String) {
+        planLookup.compareAndSet(uid, null)
+    }
 
     fun observe(uid: String, plan: CloudBillingPlan, storageDetails: Boolean = false) {
         latest.update { current ->

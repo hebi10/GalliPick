@@ -30,11 +30,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -271,25 +273,23 @@ internal fun GalliPickApp(
             val compactBottomNavigation = cloudEnabled && maxWidth < 380.dp * navigationFontScale
             val needsWideCloudLabel = compactBottomNavigation && navigationFontScale >= 1.5f
             Column(Modifier.fillMaxSize()) {
+                if (destination == Destination.FILES && !secondaryScreenVisible && !showFilesGallery) {
+                    GalliFilesHeader(
+                        loading = state.loading,
+                        onRefresh = {
+                            vm.refresh()
+                            if (cloudFiles.mayReadCatalog) cloudFiles.retry()
+                        },
+                        searchVisible = filesSearchVisible,
+                    ) {
+                        if (filesSearchVisible) closeFilesSearch() else filesSearchVisible = true
+                    }
+                }
                 ScrollAwayHeaderLayout(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     resetKey = Triple(destination, subscreen, state.filter),
                     header = {
-                        when {
-                            destination == Destination.HOME && !secondaryScreenVisible -> GalliAppHeader(state.loading)
-                            destination == Destination.FILES && !secondaryScreenVisible && !showFilesGallery -> {
-                                GalliFilesHeader(
-                                    loading = state.loading,
-                                    onRefresh = {
-                                        vm.refresh()
-                                        if (cloudFiles.mayReadCatalog) cloudFiles.retry()
-                                    },
-                                    searchVisible = filesSearchVisible,
-                                ) {
-                                    if (filesSearchVisible) closeFilesSearch() else filesSearchVisible = true
-                                }
-                            }
-                        }
+                        if (destination == Destination.HOME && !secondaryScreenVisible) GalliAppHeader(state.loading)
                     },
                 ) {
                     Column(Modifier.fillMaxSize()) {
@@ -650,20 +650,45 @@ internal fun GalliFilesHeader(
     searchVisible: Boolean,
     onToggleSearch: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.headerHeight)
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("파일", style = MaterialTheme.typography.titleLarge, color = Ink,
-            modifier = Modifier.weight(1f).semantics { heading() })
+    GalliTabHeader(Destination.FILES.title) {
         if (loading) Text("불러오는 중", style = MaterialTheme.typography.labelSmall, color = Muted)
         IconAction(
             if (searchVisible) "파일 검색 닫기" else "파일 검색",
             if (searchVisible) Icons.Outlined.Close else Icons.Outlined.Search,
             onClick = onToggleSearch,
         )
-        IconAction("새로고침", Icons.Outlined.Refresh, onClick = onRefresh)
+        GalliTabRefreshAction("새로고침", onRefresh = onRefresh)
+    }
+}
+
+@Composable
+internal fun GalliTabHeader(title: String, actions: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.headerHeight)
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleLarge, color = Ink,
+            modifier = Modifier.weight(1f).semantics { heading() })
+        actions()
+    }
+}
+
+@Composable
+internal fun GalliTabRefreshAction(label: String, checking: Boolean = false, onRefresh: () -> Unit) {
+    IconButton(
+        onClick = onRefresh,
+        enabled = !checking,
+        modifier = Modifier.size(GalliUiMetrics.touchTarget).semantics {
+            contentDescription = label
+            if (checking) stateDescription = "새로고침 중"
+        },
+    ) {
+        if (checking) {
+            CircularProgressIndicator(Modifier.size(20.dp), color = Muted, strokeWidth = 2.dp)
+        } else {
+            GalliIcon(Icons.Outlined.Refresh, null, Modifier.size(23.dp))
+        }
     }
 }
 

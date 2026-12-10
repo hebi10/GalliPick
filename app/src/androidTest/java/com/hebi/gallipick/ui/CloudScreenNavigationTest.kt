@@ -1,14 +1,24 @@
 package com.hebi.gallipick.ui
 
+import android.app.Activity
+import android.text.format.Formatter
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.data.cloud.CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES
@@ -21,8 +31,10 @@ import com.hebi.gallipick.data.cloud.CloudBackupAccessState
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import com.hebi.gallipick.data.cloud.CloudBilling
+import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingSession
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +52,87 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CloudScreenNavigationTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun storageRefreshStaysInTabHeaderAndKeepsValuesUntilUpdated() {
+        val uid = "storage-owner"
+        val firstBytes = 1_000_000L
+        val updatedBytes = 2_000_000L
+        val initialPlan = CloudBillingPlan(enabled = true, usedBytes = firstBytes)
+        val freshPlan = CompletableDeferred<CloudBillingPlan>()
+        val reads = AtomicInteger()
+        val billing = object : CloudBilling {
+            override fun open(uid: String): CloudBillingSession = object : CloudBillingSession {
+                override suspend fun loadPlan(): CloudBillingPlan = when (reads.incrementAndGet()) {
+                    1 -> initialPlan
+                    2 -> freshPlan.await()
+                    else -> error("Unexpected storage read")
+                }
+
+                override suspend fun load() = error("The storage card does not open checkout")
+                override suspend fun recover() = error("The storage card does not recover purchases")
+                override suspend fun purchase(activity: Activity, offer: CloudBillingOffer) =
+                    error("The storage card does not start purchases")
+                override fun close() = Unit
+            }
+        }
+        val backend = FakeAccountBackend(uid)
+        val connection = CloudAccountConnection(
+            session = CloudAccountSession(backend),
+            billing = billing,
+            getGoogleIdToken = { error("The storage overview does not open sign-in") },
+        )
+        compose.setContent {
+            GalliPickTheme {
+                Box(Modifier.height(500.dp)) {
+                    CloudScreen(connection) { route ->
+                        if (route == CloudRoute.OVERVIEW) Spacer(Modifier.height(300.dp))
+                    }
+                }
+            }
+        }
+
+        try {
+            compose.waitUntil(5_000) { connection.storageUsage.read.value?.refreshing == false }
+            val refresh = compose.onNodeWithContentDescription("저장공간 사용량 새로고침")
+            val refreshBounds = refresh.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
+            val title = compose.onNodeWithText("클라우드").fetchSemanticsNode().boundsInRoot
+            val usageHeading = compose.onNodeWithText("저장공간 사용량")
+            val description = compose.onNodeWithText("사진과 동영상을 기기와 별도로 보관하고 관리합니다.")
+            assertTrue(refreshBounds.center.x > title.center.x)
+            assertEquals(title.center.y, refreshBounds.center.y, 1f)
+            assertTrue(usageHeading.performScrollTo().fetchSemanticsNode().boundsInRoot.top >= refreshBounds.bottom)
+
+            compose.onNodeWithTag("cloud-route-ACCOUNT_MANAGEMENT").performScrollTo().assertIsDisplayed()
+            description.assertIsNotDisplayed()
+            assertEquals(refreshBounds, refresh.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val previousValue = compose.onNodeWithText(Formatter.formatShortFileSize(context, firstBytes))
+            previousValue.performScrollTo().assertIsDisplayed()
+            refresh.performClick()
+
+            compose.waitUntil(5_000) { reads.get() == 2 && connection.storageUsage.read.value?.refreshing == true }
+            refresh.assertIsNotEnabled()
+            previousValue.assertIsDisplayed()
+
+            freshPlan.complete(initialPlan.copy(usedBytes = updatedBytes))
+            compose.waitUntil(5_000) { connection.storageUsage.read.value?.refreshing == false }
+            refresh.assertIsEnabled()
+            compose.onNodeWithText(Formatter.formatShortFileSize(context, updatedBytes)).assertIsDisplayed()
+            previousValue.assertDoesNotExist()
+            assertEquals(2, reads.get())
+
+            compose.onNodeWithTag("cloud-route-ACCOUNT_MANAGEMENT").performScrollTo().performClick()
+            refresh.assertDoesNotExist()
+            compose.onNodeWithContentDescription("뒤로").performClick()
+            refresh.assertIsDisplayed()
+            compose.runOnIdle { backend.active.value = null }
+            refresh.assertDoesNotExist()
+        } finally {
+            freshPlan.cancel()
+        }
+    }
 
     @Test
     fun cloudRouteOpensAndReturnsToAccountOverview() {

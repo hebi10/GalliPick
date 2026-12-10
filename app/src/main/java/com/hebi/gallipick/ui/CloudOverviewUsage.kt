@@ -79,16 +79,22 @@ internal fun cloudOverviewUsage(
         breakdown, quotaLabel, reportBreakdownStatus = true)
 }
 
+internal data class CloudOverviewStorageState(
+    val usage: CloudOverviewUsage?,
+    val checking: Boolean,
+    val error: Exception?,
+    val accessDenied: Boolean,
+    val checkoutPreparing: Boolean,
+) {
+    val canRefresh: Boolean get() = !accessDenied && (checking || usage != null || error != null)
+}
+
 @Composable
-internal fun CloudOverviewStorageCard(
+internal fun observeCloudOverviewStorage(
     connection: CloudAccountConnection,
     uid: String,
-    showLibraryStatus: Boolean,
-) {
-    if (connection.billing == null) {
-        if (showLibraryStatus) CloudAccountCard { CloudStatusMessage("이 빌드에서 보관함 이용 상태를 확인할 수 없습니다.") }
-        return
-    }
+): CloudOverviewStorageState? {
+    if (connection.billing == null) return null
     val storage = connection.storageUsage
     val latestObservation by storage.observations.collectAsStateWithLifecycle()
     val latestRead by storage.read.collectAsStateWithLifecycle()
@@ -105,9 +111,35 @@ internal fun CloudOverviewStorageCard(
     }
     val checking = read?.refreshing == true || read == null && !detailsLoaded && error == null
     val checkoutPreparing = production && plan != null && (!plan.enabled || !plan.cloudCheckoutAllowed)
+    return CloudOverviewStorageState(usage, checking, error, accessDenied, checkoutPreparing)
+}
+
+@Composable
+internal fun CloudOverviewStorageCard(state: CloudOverviewStorageState?, showLibraryStatus: Boolean) {
+    if (state == null) {
+        if (showLibraryStatus) CloudAccountCard { CloudStatusMessage("이 빌드에서 보관함 이용 상태를 확인할 수 없습니다.") }
+        return
+    }
+    val (usage, checking, error, accessDenied, checkoutPreparing) = state
+    val context = LocalContext.current
 
     CloudAccountCard {
-        if (usage == null) CloudOverviewStorageHeading()
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CloudFeatureIcon(Icons.Outlined.Storage)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("저장공간 사용량", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                if (!accessDenied && usage != null) {
+                    usage.quotaBytes?.let { bytes ->
+                        val quota = Formatter.formatShortFileSize(context, bytes)
+                        Text("${usage.quotaLabel} $quota", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         when {
             accessDenied -> CloudStatusMessage(
                 "현재 계정은 클라우드 저장공간 정보를 확인할 수 없습니다. Google 계정을 확인해 주세요.",
@@ -131,14 +163,6 @@ internal fun CloudOverviewStorageCard(
                 if (showLibraryStatus) "현재 계정에서는 저장공간과 보관함 정보를 확인할 수 없습니다."
                 else "저장공간 정보를 사용할 수 없습니다.",
             )
-        }
-        if (!accessDenied && (usage != null || error != null)) {
-            val label = when {
-                error != null -> "다시 확인"
-                detailsLoaded && usage?.reportBreakdownStatus == true && usage.breakdown == null -> "상세 용량 다시 확인"
-                else -> "새로고침"
-            }
-            ActionButton(label, { storage.refreshOverview(uid) }, enabled = !checking)
         }
     }
 }
@@ -171,25 +195,12 @@ internal fun RefreshPendingCloudStorage(connection: CloudAccountConnection?) {
 }
 
 @Composable
-private fun CloudOverviewStorageHeading(summary: String? = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        CloudFeatureIcon(Icons.Outlined.Storage)
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("저장공간 사용량", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-            summary?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
-        }
-    }
-}
-
-@Composable
 private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage) {
     val context = LocalContext.current
     val used = Formatter.formatShortFileSize(context, usage.usedBytes)
-    val quota = usage.quotaBytes?.let { Formatter.formatShortFileSize(context, it) }
     val fraction = usage.usedFraction
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CloudOverviewStorageHeading(if (quota == null) null else "${usage.quotaLabel} $quota")
         if (fraction != null) {
             LinearProgressIndicator(
                 progress = { fraction.coerceIn(0.0, 1.0).toFloat() },

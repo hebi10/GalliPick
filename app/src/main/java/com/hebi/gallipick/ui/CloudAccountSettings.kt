@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -199,22 +198,34 @@ internal fun CloudScreen(
         return
     }
 
+    val overview = route == CloudRoute.OVERVIEW
+    val storageUid = accountUid?.takeIf { overview && access == CloudAccessState.SIGNED_IN }
+    val storageState = storageUid?.let { observeCloudOverviewStorage(connection, it) }
     val routeScroll = key(route) { rememberScrollState() }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (overview) {
+            GalliTabHeader(route.title) {
+                if (storageUid != null && storageState?.canRefresh == true) {
+                    GalliTabRefreshAction("저장공간 사용량 새로고침", checking = storageState.checking) {
+                        connection.storageUsage.refreshOverview(storageUid)
+                    }
+                }
+            }
+        }
         Column(
-            Modifier.fillMaxHeight().widthIn(max = 660.dp).fillMaxWidth()
-                .verticalScroll(routeScroll).padding(12.dp),
+            Modifier.weight(1f).widthIn(max = 660.dp).fillMaxWidth().verticalScroll(routeScroll)
+                .padding(start = 12.dp, top = if (overview) 0.dp else 12.dp, end = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (overview) {
+                Text(
+                    "사진과 동영상을 기기와 별도로 보관하고 관리합니다.",
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
                 CloudHeader(route, onBack)
-                if (route == CloudRoute.OVERVIEW) {
-                    Text(
-                        "사진과 동영상을 기기와 별도로 보관하고 관리합니다.",
-                        color = Muted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
             }
             if ((route == CloudRoute.OVERVIEW || route == CloudRoute.LIBRARY) && access == CloudAccessState.SIGNED_IN) {
                 CloudManualUploadNotice(manualUpload)
@@ -241,9 +252,7 @@ internal fun CloudScreen(
                     val billingAvailable = connection.billing != null
                     if (access == CloudAccessState.SIGNED_IN) {
                         content(CloudRoute.OVERVIEW)
-                        account?.uid?.let { uid ->
-                            CloudOverviewStorageCard(connection, uid, showLibraryStatus = configuredBackup != null && !canReadBackupCatalog)
-                        }
+                        CloudOverviewStorageCard(storageState, showLibraryStatus = configuredBackup != null && !canReadBackupCatalog)
                         if (canReadBackupCatalog) {
                             CloudActionGroup(CloudRoute.LIBRARY) { library ->
                                 if (onOpenLibrary == null) onNavigate(library) else onOpenLibrary()
