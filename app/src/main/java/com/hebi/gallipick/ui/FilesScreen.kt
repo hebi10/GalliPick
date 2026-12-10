@@ -31,6 +31,7 @@ import com.hebi.gallipick.AppThemeMode
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.*
+import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.GalleryEntry
@@ -38,6 +39,7 @@ import com.hebi.gallipick.data.cloud.GalleryEntryKey
 import com.hebi.gallipick.data.cloud.CloudGalleryPerformancePolicy
 import com.hebi.gallipick.data.cloud.GalleryFileQuery
 import com.hebi.gallipick.data.cloud.GallerySourceFilter
+import com.hebi.gallipick.data.cloud.cloudPhotoSupportsThumbnail
 import com.hebi.gallipick.data.cloud.combineGalleryCatalog
 
 private val fileFilterSaver = Saver<MediaFilter, String>(
@@ -49,6 +51,12 @@ private data class FileGallerySelection(
     val key: GalleryEntryKey,
     val deviceVersion: Triple<String, String, String>?,
 )
+
+internal enum class MeteredThumbnailConsent { UNASKED, DECLINED, ALLOWED }
+
+@Composable
+internal fun rememberMeteredThumbnailConsent(accountUid: String?): MutableState<MeteredThumbnailConsent> =
+    key(accountUid) { rememberSaveable { mutableStateOf(MeteredThumbnailConsent.UNASKED) } }
 
 internal data class FilesScreenActions(
     val setFilter: (MediaFilter) -> Unit,
@@ -71,6 +79,7 @@ internal data class FilesScreenActions(
 internal fun FilesScreen(
     state: AppUiState, vm: AppViewModel, wide: Boolean,
     trash: (List<MediaItem>) -> Unit, open: (MediaItem) -> Unit, requestAccess: () -> Unit,
+    meteredThumbnailConsent: MutableState<MeteredThumbnailConsent>,
     cloudFiles: CloudFilesUiState = CloudFilesUiState(), openCloud: () -> Unit = {},
     openCloudPlans: () -> Unit = {},
     resumeDetailVersion: Triple<String, String, String>? = null,
@@ -93,6 +102,7 @@ internal fun FilesScreen(
         resumeDetailVersion = resumeDetailVersion, onDetailResumed = onDetailResumed,
         onCloudAccessFromDetail = onCloudAccessFromDetail, onKeepOnlyCloud = onKeepOnlyCloud, showSearch = showSearch,
         onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary,
+        meteredThumbnailConsent = meteredThumbnailConsent,
         onGalleryVisibilityChange = onGalleryVisibilityChange)
 }
 
@@ -114,6 +124,7 @@ internal fun FilesScreenContent(
     showSearch: Boolean = false,
     onOpenPermissionSettings: (() -> Unit)? = null,
     openedFromCloudLibrary: Boolean = false,
+    meteredThumbnailConsent: MutableState<MeteredThumbnailConsent> = rememberMeteredThumbnailConsent(cloudFiles.accountUid),
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
 ) {
     var showFilter by rememberSaveable { mutableStateOf(false) }
@@ -155,7 +166,8 @@ internal fun FilesScreenContent(
     var visiblePages by rememberSaveable(filesFilter, sourceFilter, cloudFiles.accountUid) {
         mutableIntStateOf(1)
     }
-    var allowMeteredThumbnails by rememberSaveable { mutableStateOf(false) }
+    var thumbnailConsent by meteredThumbnailConsent
+    var thumbnailConsentRequested by remember(cloudFiles.accountUid, sourceFilter) { mutableStateOf(false) }
     var gallerySelection by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
         mutableStateOf<FileGallerySelection?>(null)
     }
@@ -277,9 +289,21 @@ internal fun FilesScreenContent(
     val visibleGallery = remember(orderedGallery, visiblePages) {
         orderedGallery.take(CloudGalleryPerformancePolicy.visibleCount(orderedGallery.size, visiblePages))
     }
+    val allowMeteredThumbnails = thumbnailConsent == MeteredThumbnailConsent.ALLOWED
+    // A cloud row can appear alone until a matching device copy has been verified.
+    val matchingSettled = !cloudFiles.matchChecking &&
+        (cloudFiles.matchChecked >= cloudFiles.matchTotal || cloudFiles.matchFailed)
     val autoLoadThumbnails = CloudGalleryPerformancePolicy.canLoadThumbnails(
-        cloudFiles.online, cloudFiles.unmetered, allowMeteredThumbnails,
+        cloudFiles.online, cloudFiles.unmetered, allowMeteredThumbnails && !deviceCatalogPending && matchingSettled,
     )
+    val previewBackup = cloudFiles.backup
+    val needsMeteredThumbnailConsent = useUnified && cloudFiles.online && !cloudFiles.unmetered &&
+        !allowMeteredThumbnails && matchingSettled &&
+        !deviceCatalogPending && !cloudFiles.loading && !cloudFiles.checkingCatalogAccess &&
+        subscriptionCatalogIssue == null && cloudFiles.mayReadCatalog && cloudOwner != null &&
+        previewBackup != null && visibleGallery.needsRemoteThumbnails(cloudOwner, previewBackup)
+    val showThumbnailConsentAction = needsMeteredThumbnailConsent &&
+        (thumbnailConsent == MeteredThumbnailConsent.DECLINED || cloudFiles.matchFailed)
     val fileSections = remember(useUnified, filtered, activeFilter) {
         if (useUnified) emptyList() else FileSections.local(filtered, activeFilter)
     }
@@ -567,14 +591,8 @@ internal fun FilesScreenContent(
                                                         "오프라인 · 이전에 불러온 파일 정보만 표시합니다. 클라우드 원본 감상에는 인터넷 연결이 필요합니다.",
                                                         color = Muted, style = MaterialTheme.typography.bodySmall,
                                                     )
-                                                } else if (cloudFiles.online && !cloudFiles.unmetered && !allowMeteredThumbnails &&
-                                                    galleryFiltered.any { it.cloud != null }) {
-                                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                        Text("모바일 데이터 사용 중 · 자동 썸네일 요청을 제한했습니다.",
-                                                            Modifier.weight(1f), color = Muted,
-                                                            style = MaterialTheme.typography.bodySmall)
-                                                        TextAction("이번 화면에서 허용", { allowMeteredThumbnails = true })
-                                                    }
+                                                } else if (showThumbnailConsentAction) {
+                                                    TextAction("모바일 데이터로 썸네일 보기", { thumbnailConsentRequested = true })
                                                 }
                                                 if (sourceFilter == GallerySourceFilter.ALL) {
                                                     when {
@@ -875,6 +893,22 @@ internal fun FilesScreenContent(
                 )
             }
         }
+        if (needsMeteredThumbnailConsent &&
+            (thumbnailConsentRequested ||
+                (thumbnailConsent == MeteredThumbnailConsent.UNASKED && !cloudFiles.matchFailed)) &&
+            !showFilter && !showSave && !selectionMode && batchSelection == null &&
+            detail == null && detailCloud == null && !showGallery) {
+            MeteredThumbnailConsentDialog(
+                allow = {
+                    thumbnailConsentRequested = false
+                    thumbnailConsent = MeteredThumbnailConsent.ALLOWED
+                },
+                dismiss = {
+                    thumbnailConsentRequested = false
+                    thumbnailConsent = MeteredThumbnailConsent.DECLINED
+                },
+            )
+        }
         cloudFiles.accountUid?.let { uid ->
             key(uid) {
                 var catalogErrorAcknowledged by rememberSaveable { mutableStateOf(false) }
@@ -895,6 +929,36 @@ internal fun FilesScreenContent(
             }
         }
     }
+}
+
+private fun List<GalleryEntry>.needsRemoteThumbnails(uid: String, backup: CloudBackup): Boolean {
+    val namespace = backup.accessFor(uid)?.namespace ?: return false
+    val videoSession = CloudVideoThumbnailStore.session.value?.takeIf { it.uid == uid && it.namespace == namespace }
+    return any { entry ->
+        val original = entry.cloud
+        entry.device == null && original != null && when {
+            cloudPhotoSupportsThumbnail(original) -> CloudPhotoThumbnailStore.peek(uid, original) == null
+            original.mimeType.startsWith("video/") && backup.canStreamVideo(original, uid) ->
+                videoSession?.let { CloudVideoThumbnailStore.peek(it, original) } == null
+            else -> false
+        }
+    }
+}
+
+@Composable
+private fun MeteredThumbnailConsentDialog(allow: () -> Unit, dismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = AppSurface,
+        title = { Text("모바일 데이터로 클라우드 썸네일을 볼까요?", style = MaterialTheme.typography.titleSmall) },
+        text = {
+            Text("허용하면 앱을 사용하는 동안 모바일 데이터로 클라우드에만 있는 사진과 동영상의 썸네일을 불러옵니다.",
+                color = Muted, style = MaterialTheme.typography.bodyMedium)
+        },
+        confirmButton = { TextAction("허용", allow) },
+        dismissButton = { TextAction("나중에", dismiss) },
+    )
 }
 
 @Composable

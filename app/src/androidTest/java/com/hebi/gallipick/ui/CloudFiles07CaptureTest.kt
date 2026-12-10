@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -24,11 +26,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.AppThemeMode
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.data.cloud.CloudAccountIdentity
+import com.hebi.gallipick.data.cloud.CloudBackup
+import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import com.hebi.gallipick.data.cloud.CloudGallerySnapshot
 import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -90,6 +96,11 @@ class CloudFiles07CaptureTest {
             ?.replace(Regex("[^A-Za-z0-9_-]"), "_") ?: "fixture"
         val theme = mutableStateOf(AppThemeMode.LIGHT)
         val network = mutableStateOf(cloudState())
+        val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity("qa-account-fixture", null, null))
+        val backup = CloudBackup(
+            compose.activity, account, { account.value?.uid }, { error("QA fixture cannot call Firebase") },
+            CloudBackupTransport("https://example.invalid", emptySet()),
+        )
         val inventory = JSONArray()
         val state = AppUiState(
             access = MediaAccess.FULL, items = listOf(local, localOnly),
@@ -109,15 +120,17 @@ class CloudFiles07CaptureTest {
                     BoxWithConstraints(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     ) {
-                        FilesScreenContent(
-                            state = state,
-                            wide = maxWidth >= 650.dp,
-                            trash = { error("QA fixture must never trash a device item") },
-                            open = {},
-                            requestAccess = {},
-                            actions = FilesScreenActions({}, {}, {}, {}, {}, {}, { _, _ -> }, {}),
-                            cloudFiles = network.value,
-                        )
+                        key(theme.value) {
+                            FilesScreenContent(
+                                state = state,
+                                wide = maxWidth >= 650.dp,
+                                trash = { error("QA fixture must never trash a device item") },
+                                open = {},
+                                requestAccess = {},
+                                actions = FilesScreenActions({}, {}, {}, {}, {}, {}, { _, _ -> }, {}),
+                                cloudFiles = network.value,
+                            )
+                        }
                     }
                 }
             }
@@ -173,8 +186,8 @@ class CloudFiles07CaptureTest {
             compose.onNodeWithText("오프라인", substring = true).assertExists()
             capture("$label-03-offline")
 
-            compose.runOnIdle { network.value = cloudState().copy(unmetered = false) }
-            compose.onNodeWithText("모바일 데이터 사용 중", substring = true).assertExists()
+            compose.runOnIdle { network.value = cloudState().copy(backup = backup, unmetered = false) }
+            compose.onNodeWithText("모바일 데이터로 클라우드 썸네일을 볼까요?").assertIsDisplayed()
             capture("$label-04-metered")
         }
         assertEquals(8, inventory.length())

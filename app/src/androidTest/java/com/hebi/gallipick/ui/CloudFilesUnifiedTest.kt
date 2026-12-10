@@ -595,22 +595,82 @@ class CloudFilesUnifiedTest {
     }
 
     @Test fun meteredConnectionsOfferExplicitThumbnailPermission() {
-        val metered = cloudState().copy(online = true, unmetered = false)
+        val metered = meteredCloudState()
+        val title = "모바일 데이터로 클라우드 썸네일을 볼까요?"
+        val reopen = "모바일 데이터로 썸네일 보기"
+        val showingFiles = mutableStateOf(true)
+        compose.setContent {
+            GalliPickTheme {
+                val consent = rememberMeteredThumbnailConsent(metered.accountUid)
+                Surface(Modifier.requiredSize(420.dp, 850.dp)) {
+                    if (showingFiles.value) {
+                        FilesScreenContent(
+                            state = AppUiState(access = MediaAccess.NONE),
+                            wide = false, trash = {}, open = {}, requestAccess = {},
+                            actions = actions(), cloudFiles = metered, meteredThumbnailConsent = consent,
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText("나중에").performClick()
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.onNodeWithText(reopen).performClick()
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText("허용").performClick()
+
+        for (source in listOf("cloud", "device", "all", "cloud")) {
+            chooseSource(source)
+            compose.onNodeWithText(title).assertDoesNotExist()
+            compose.onNodeWithText(reopen).assertDoesNotExist()
+        }
+        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
+        compose.onNodeWithText("자동 썸네일 요청을 제한했습니다", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("이번 화면에서 허용").assertDoesNotExist()
+
+        compose.runOnIdle { showingFiles.value = false }
+        compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
+        compose.runOnIdle { showingFiles.value = true }
+        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.onNodeWithText(reopen).assertDoesNotExist()
+    }
+
+    @Test fun meteredConnectionsSkipThumbnailPromptForPendingAndVerifiedDeviceCopies() {
+        val device = local.copy(volumeVersion = "version-one", generationModified = 1)
+        val state = AppUiState(access = MediaAccess.FULL, items = listOf(device), filtered = listOf(device))
+        val metered = mutableStateOf(meteredCloudState().copy(matchTotal = 1, matchChecked = 0))
+        val title = "모바일 데이터로 클라우드 썸네일을 볼까요?"
         compose.setContent {
             GalliPickTheme {
                 Surface(Modifier.requiredSize(420.dp, 850.dp)) {
                     FilesScreenContent(
-                        state = AppUiState(access = MediaAccess.NONE),
-                        wide = false, trash = {}, open = {}, requestAccess = {},
-                        actions = actions(), cloudFiles = metered,
+                        state = state, wide = false, trash = {}, open = {}, requestAccess = {},
+                        actions = actions(), cloudFiles = metered.value,
                     )
                 }
             }
         }
         chooseSource("cloud")
-        compose.onNodeWithText("모바일 데이터 사용 중", substring = true).assertExists()
-        compose.onNodeWithText("이번 화면에서 허용").performClick()
-        compose.onNodeWithText("이번 화면에서 허용").assertDoesNotExist()
+        compose.onNodeWithText(saved.displayName).assertExists()
+        compose.onNodeWithText(title).assertDoesNotExist()
+
+        compose.runOnIdle {
+            val proof = VerifiedGalleryMatch(
+                "owner", device.uri, device.fingerprint, device.volumeVersion, saved.uploadId, saved.sha256,
+            )
+            metered.value = metered.value.copy(matchChecked = 1, verifiedMatches = listOf(proof))
+        }
+        for (source in listOf("cloud", "all")) {
+            chooseSource(source)
+            compose.onAllNodesWithText(device.displayName).assertCountEquals(1)
+            compose.onAllNodesWithContentDescription("클라우드에 보관됨").assertCountEquals(1)
+            compose.onNodeWithText(saved.displayName).assertDoesNotExist()
+            compose.onNodeWithText(title).assertDoesNotExist()
+            compose.onNodeWithText("모바일 데이터로 썸네일 보기").assertDoesNotExist()
+            compose.onNodeWithText("자동 썸네일 요청을 제한했습니다", substring = true).assertDoesNotExist()
+        }
     }
 
     @Test fun catalogKeepsCacheForTemporaryFailureAndHidesItForPermissionDenied() {
@@ -837,6 +897,15 @@ class CloudFilesUnifiedTest {
         snapshot = CloudGallerySnapshot("owner", listOf(saved)),
         hasCloudSubscription = true,
     )
+
+    private fun meteredCloudState(): CloudFilesUiState {
+        val identity = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity("owner", null, null))
+        return cloudState().copy(
+            backup = checkNotNull(fakeCatalogConnection(identity).backup),
+            online = true,
+            unmetered = false,
+        )
+    }
 
     private fun actions() = FilesScreenActions(
         setFilter = {}, selectAll = {}, toggleSelection = {}, clearSelection = {},
