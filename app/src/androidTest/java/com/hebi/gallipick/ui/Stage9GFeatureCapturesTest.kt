@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -26,6 +28,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Android viewport captures of actual Compose feature components, supplied with test-owned
@@ -109,14 +113,24 @@ class Stage9GFeatureCapturesTest {
                     phase = PhotoAnalysisPhase.RUNNING, completed = 2, total = 3,
                 ),
             )
+            val historyDate = LocalDate.of(2026, 12, 10)
+            val zone = ZoneId.systemDefault()
             val history = listOf(
                 CleanupHistoryEntry(
-                    "EXAMPLE-move", now - 7_200_000L, CleanupHistoryAction.MOVE_TO_TRASH,
+                    "EXAMPLE-move", historyDate.atTime(12, 5).atZone(zone).toInstant().toEpochMilli(),
+                    CleanupHistoryAction.MOVE_TO_TRASH,
                     3, 2, 7_500_000L,
                 ),
                 CleanupHistoryEntry(
-                    "EXAMPLE-restore", now - 3_600_000L, CleanupHistoryAction.RESTORE,
+                    "EXAMPLE-restore", historyDate.atTime(15, 20).atZone(zone).toInstant().toEpochMilli(),
+                    CleanupHistoryAction.RESTORE,
                     1, 1, 3_500_000L,
+                ),
+                CleanupHistoryEntry(
+                    "EXAMPLE-move-earlier", historyDate.minusDays(1).atTime(19, 40).atZone(zone)
+                        .toInstant().toEpochMilli(),
+                    CleanupHistoryAction.MOVE_TO_TRASH,
+                    4, 4, 12_000_000L,
                 ),
             )
             var screen by mutableStateOf(Screen.ANALYSIS_COMPLETE)
@@ -162,10 +176,17 @@ class Stage9GFeatureCapturesTest {
                                 )
                             Screen.SOFT_FOCUS_RESULTS ->
                                 SoftFocusResultsScreen(focus, emptySet(), {}, {}, {}, {})
-                            Screen.HISTORY, Screen.HISTORY_CONFIRM, Screen.HISTORY_DARK ->
-                                CleanupHistoryScreen(history, {}, {}, {})
+                            Screen.HISTORY, Screen.HISTORY_CONFIRM, Screen.HISTORY_DARK -> {
+                                val density = LocalDensity.current
+                                val fontScale = if (screen == Screen.HISTORY_DARK) {
+                                    density.fontScale.coerceAtLeast(1.35f)
+                                } else density.fontScale
+                                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                                    CleanupHistoryScreen(history, {}, {}, {}, onOpenTrash = {})
+                                }
+                            }
                             Screen.HISTORY_EMPTY ->
-                                CleanupHistoryScreen(emptyList(), {}, {}, {})
+                                CleanupHistoryScreen(emptyList(), {}, {}, {}, onOpenTrash = {})
                             }
                         }
                     }
@@ -213,19 +234,25 @@ class Stage9GFeatureCapturesTest {
 
             compose.runOnIdle { screen = Screen.HISTORY }
             compose.onNodeWithText("정리 기록").assertExists()
+            compose.onNodeWithText("총 3건").assertExists()
+            compose.onNodeWithTag("cleanup-history-date-$historyDate").assertExists()
+            compose.onNodeWithText("1개 복원").assertExists()
             screenshot(screenshots, captured, names, "09-history-records")
 
             compose.runOnIdle { screen = Screen.HISTORY_CONFIRM }
+            compose.onNodeWithContentDescription("정리 기록 더보기").performClick()
             compose.onNodeWithText("전체 기록 삭제").performClick()
             compose.onNodeWithText("전체 삭제 확인").assertExists()
             screenshot(screenshots, captured, names, "10-history-confirm")
 
             compose.runOnIdle { screen = Screen.HISTORY_EMPTY }
             compose.onNodeWithText("정리 기록이 없습니다").assertExists()
+            compose.onNodeWithText("휴지통·복원").assertExists()
             screenshot(screenshots, captured, names, "11-history-empty")
 
             compose.runOnIdle { dark = true; screen = Screen.HISTORY_DARK }
             compose.onNodeWithText("정리 기록").assertExists()
+            compose.onNodeWithTag("cleanup-history-entry-EXAMPLE-restore").assertIsDisplayed()
             screenshot(screenshots, captured, names, "12-history-dark")
 
             assertEquals(Screen.entries.size, names.size)
