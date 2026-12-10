@@ -35,6 +35,7 @@ import com.hebi.gallipick.data.cloud.CloudBillingNotice
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.activeCloudProductId
 import com.hebi.gallipick.data.cloud.productionBillingProduct
+import com.hebi.gallipick.data.cloud.verifiedManualCloudQuota
 import java.text.NumberFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -83,19 +84,6 @@ internal fun cloudOverviewUsage(
     }
     return CloudOverviewUsage(plan.usedBytes, effectiveQuota.takeIf { it > 0L }, count,
         breakdown, quotaLabel, reportBreakdownStatus = true)
-}
-
-private fun CloudBillingPlan.verifiedManualCloudQuota(nowMillis: Long): Long {
-    val expectedQuota = when (manualGrantKind) {
-        "CLOUD_10GB" -> 10_000_000_000L
-        "CLOUD_50GB" -> 50_000_000_000L
-        "CLOUD_100GB" -> 100_000_000_000L
-        else -> return 0L
-    }
-    return expectedQuota.takeIf {
-        manualGrantQuotaBytes == it && manualGrantExpiresAtMs == manualAdFreeExpiresAtMs &&
-            manualGrantExpiresAtMs?.let { expiry -> expiry > nowMillis } == true
-    } ?: 0L
 }
 
 private sealed interface CloudOverviewUsageStatus {
