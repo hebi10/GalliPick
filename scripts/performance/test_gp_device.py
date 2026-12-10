@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import call, patch
 
-from gp_device import ACTIVITY, PACKAGE, ensure_rooted_emulator, find_control, installed_code_path, launch, measure, startup_time, storage_kib, wait_for_control, prepare_interactive_emulator, launcher_anr_close_point, recover_launcher_anr
+from gp_device import ACTIVITY, PACKAGE, ensure_rooted_emulator, find_control, installed_code_path, launch, measure, smoke_test, startup_time, storage_kib, wait_for_control, prepare_interactive_emulator, launcher_anr_close_point, recover_launcher_anr
 
 
 class DeviceMetricsTest(TestCase):
@@ -75,16 +75,37 @@ class DeviceMetricsTest(TestCase):
         self.assertIsNone(find_control(disabled, "재생", enabled=True))
         self.assertEqual(find_control(disabled.replace('enabled="false"', 'enabled="true"'), "재생", enabled=True), (10, 15))
 
+    def test_smoke_opens_the_benchmark_app_with_its_korean_home_title(self):
+        hierarchy = f"""<hierarchy>
+          <node package="{PACKAGE}" text="갤러리픽" bounds="[0,0][20,30]" />
+          <node package="{PACKAGE}" text="파일" bounds="[20,0][40,30]" />
+          <node package="{PACKAGE}" content-desc="파일 조건 선택" bounds="[40,0][60,30]" />
+          <node package="{PACKAGE}" content-desc="필터 닫기" bounds="[60,0][80,30]" />
+        </hierarchy>"""
+
+        def find_visible_control(label, **_):
+            point = find_control(hierarchy, label)
+            self.assertIsNotNone(point, f"Unexpected control requested: {label}")
+            return point
+
+        with patch("gp_device.wait_for_control", side_effect=find_visible_control), patch("gp_device.adb") as command:
+            smoke_test()
+        self.assertEqual(command.call_args_list, [
+            call("shell", "input", "tap", "30", "15"),
+            call("shell", "input", "tap", "50", "15"),
+            call("shell", "input", "tap", "70", "15"),
+        ])
+
     def test_ui_dump_retries_timeout_but_requires_exact_app_control(self):
-        hierarchy = f'<hierarchy><node package="{PACKAGE}" text="GalliPick" bounds="[0,0][20,30]" /></hierarchy>'
+        hierarchy = f'<hierarchy><node package="{PACKAGE}" text="갤러리픽" bounds="[0,0][20,30]" /></hierarchy>'
         with (
             patch("gp_device.adb", side_effect=["", subprocess.TimeoutExpired("dump", 15), "", "", hierarchy]),
             patch("gp_device.time.sleep"),
         ):
-            self.assertEqual(wait_for_control("GalliPick"), (10, 15))
+            self.assertEqual(wait_for_control("갤러리픽"), (10, 15))
 
     def test_ui_timeout_does_not_accept_another_packages_label(self):
-        hierarchy = '<hierarchy><node package="another.app" text="GalliPick" bounds="[0,0][20,30]" /></hierarchy>'
+        hierarchy = '<hierarchy><node package="another.app" text="갤러리픽" bounds="[0,0][20,30]" /></hierarchy>'
         with (
             patch("gp_device.adb", side_effect=["", "", hierarchy]),
             patch("gp_device.capture_ui_failure") as diagnose,
@@ -92,8 +113,8 @@ class DeviceMetricsTest(TestCase):
             patch("gp_device.time.sleep"),
             self.assertRaisesRegex(ValueError, "did not display"),
         ):
-            wait_for_control("GalliPick")
-        diagnose.assert_called_once_with("Missing control 'GalliPick'", hierarchy, None)
+            wait_for_control("갤러리픽")
+        diagnose.assert_called_once_with("Missing control '갤러리픽'", hierarchy, None)
 
     def test_interactive_setup_checks_emulator_root_and_disabled_keyguard(self):
         with patch("gp_device.adb", side_effect=["1", "0", "", "", "true", "", ""]) as command:
@@ -122,7 +143,7 @@ class DeviceMetricsTest(TestCase):
     def test_launcher_recovery_requires_exact_system_dialog_and_identity(self):
         hierarchy = self.launcher_dialog()
         self.assertEqual(launcher_anr_close_point(hierarchy), (540, 1206))
-        for other in (hierarchy.replace("Quickstep", "GalliPick"),
+        for other in (hierarchy.replace("Quickstep", "갤러리픽"),
                       hierarchy.replace('package="android"', 'package="another.app"'),
                       hierarchy.replace('android:id/aerr_close', 'android:id/aerr_wait'),
                       hierarchy.replace('enabled="true"', 'enabled="false"')):
@@ -146,11 +167,11 @@ class DeviceMetricsTest(TestCase):
 
     def test_initial_smoke_recovers_once_but_still_requires_app_control(self):
         dialog = self.launcher_dialog()
-        app = f'<hierarchy><node package="{PACKAGE}" text="GalliPick" bounds="[0,0][20,30]" /></hierarchy>'
+        app = f'<hierarchy><node package="{PACKAGE}" text="갤러리픽" bounds="[0,0][20,30]" /></hierarchy>'
         with (patch("gp_device.adb", side_effect=["", "", dialog, "", "", dialog, "", "", app]),
               patch("gp_device.recover_launcher_anr", return_value=True) as recover,
               patch("gp_device.time.sleep")):
-            self.assertEqual(wait_for_control("GalliPick", recover_launcher=True), (10, 15))
+            self.assertEqual(wait_for_control("갤러리픽", recover_launcher=True), (10, 15))
             recover.assert_called_once_with(dialog)
 
     def test_initial_smoke_cannot_pass_with_only_launcher_recovery(self):
@@ -161,7 +182,7 @@ class DeviceMetricsTest(TestCase):
               patch("gp_device.time.monotonic", side_effect=[0, 0, 1, 61]),
               patch("gp_device.time.sleep"),
               self.assertRaisesRegex(ValueError, "did not display")):
-            wait_for_control("GalliPick", recover_launcher=True)
+            wait_for_control("갤러리픽", recover_launcher=True)
         recover.assert_called_once_with(dialog)
         diagnose.assert_called_once()
 

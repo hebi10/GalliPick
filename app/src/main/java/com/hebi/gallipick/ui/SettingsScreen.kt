@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -34,6 +35,7 @@ import com.hebi.gallipick.AppThemeMode
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import kotlinx.coroutines.launch
 
@@ -54,6 +56,7 @@ internal fun SettingsScreen(
     cloudConnection: CloudAccountConnection? = null,
 ) {
     val uriHandler = LocalUriHandler.current
+    val appName = stringResource(R.string.app_name)
     val cloudAccount = cloudConnection?.session?.account?.collectAsStateWithLifecycle()?.value
     val settingsScroll = rememberScrollState()
     var showSecretPasswordSettings by remember { mutableStateOf(false) }
@@ -267,7 +270,7 @@ internal fun SettingsScreen(
             if (cloudConnection != null) {
                 if (cloudAccount != null) {
                     SettingsSection("계정 관리") {
-                        Text("GalliPick 클라우드 계정 및 연관 데이터 탈퇴를 요청할 수 있습니다.",
+                        Text("$appName 클라우드 계정 및 연관 데이터 탈퇴를 요청할 수 있습니다.",
                             color = Muted, style = MaterialTheme.typography.bodySmall)
                         CloudAccountDeletionButton(cloudConnection)
                     }
@@ -287,7 +290,7 @@ internal fun SettingsScreen(
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GalliMascot(Modifier.size(38.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("GalliPick · 기기 내 미디어 정리", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text("$appName · 기기 내 미디어 정리", style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
             }
         }
@@ -315,13 +318,14 @@ private const val GALLIPICK_SUPPORT_EMAIL = "asdlkj0104@gmail.com"
 @Composable
 private fun ErrorReportSettings() {
     val context = LocalContext.current
+    val appName = stringResource(R.string.app_name)
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var showAddress by remember { mutableStateOf(false) }
     SettingsSection("오류 보고하기") {
         ActionButton("오류 보고 메일 작성", {
             val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
-            val subject = Uri.encode("[GalliPick] 오류 보고")
+            val subject = Uri.encode("[$appName] 오류 보고")
             val body = Uri.encode("문제가 발생한 화면:\n문제를 재현하는 방법:\n발생한 오류:\n\n앱 버전: $version")
             try {
                 context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$GALLIPICK_SUPPORT_EMAIL?subject=$subject&body=$body")))
@@ -339,7 +343,7 @@ private fun ErrorReportSettings() {
             text = { Text("메일 앱을 열 수 없습니다. 아래 주소로 오류 내용을 보내 주세요.\n\n$GALLIPICK_SUPPORT_EMAIL") },
             confirmButton = { TextAction("이메일 주소 복사", {
                 scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("GalliPick 지원 이메일", GALLIPICK_SUPPORT_EMAIL)))
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("$appName 지원 이메일", GALLIPICK_SUPPORT_EMAIL)))
                     showAddress = false
                 }
             }) },

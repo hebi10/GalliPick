@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.R
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
@@ -674,7 +676,7 @@ internal fun GalliAppHeader(loading: Boolean) {
     ) {
         GalliBrandMark(Modifier.size(34.dp))
         Text(
-            "GalliPick", style = MaterialTheme.typography.titleLarge, color = Ink,
+            stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = Ink,
             maxLines = 1, modifier = Modifier.weight(1f),
         )
         if (loading) Text("불러오는 중", style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1)

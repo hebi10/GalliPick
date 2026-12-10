@@ -19,7 +19,7 @@ SOURCE = 'versionCode = 7\nversionName = "0.1.6"\n'
 BADGING = """package: name='com.hebi.gallipick' versionCode='7' versionName='0.1.6' platformBuildVersionName='16'
 minSdkVersion:'30'
 targetSdkVersion:'36'
-application-label:'GalliPick'
+application-label:'갤러리픽'
 """
 
 
@@ -171,7 +171,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             ("v0.1.7", metadata),
             ("v0.1.6", dict(metadata, package="com.hebi.gallipick.preview")),
             ("v0.1.6", dict(metadata, version_code=6)),
-            ("v0.1.6", dict(metadata, label="GalliPick 미리보기")),
+            ("v0.1.6", dict(metadata, label="GalliPick")),
             ("v0.1.6", dict(metadata, debuggable=True)),
             ("v0.1.6", dict(metadata, min_sdk=29)),
             ("v0.1.6", dict(metadata, target_sdk=35)),

@@ -204,8 +204,8 @@ android {
         applicationId = galliPickApplicationId
         minSdk = 30
         targetSdk = 36
-        versionCode = 49
-        versionName = "0.2.38"
+        versionCode = 50
+        versionName = "0.2.39"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("bool", "gallipick_ads_preview", "false")
         resValue("bool", "gallipick_ad_removal_sales_enabled", "false")
@@ -239,7 +239,6 @@ android {
             resValue("string", "gallipick_admob_app_id", sampleAdMobAppId)
             resValue("string", "gallipick_admob_banner_unit_id", sampleBannerAdUnitId)
             if (!testSigning) signingConfig = signingConfigs.getByName("galliPick")
-            resValue("string", "app_name", "GalliPick")
             val firebaseConfig = debugFirebaseConfig.getOrElse(emptyMap())
             cloudConfigResourceNames.forEach { name ->
                 resValue("string", name, firebaseConfig[name].orEmpty())

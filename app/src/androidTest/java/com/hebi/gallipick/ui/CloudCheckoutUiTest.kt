@@ -125,7 +125,7 @@ class CloudCheckoutUiTest {
         compose.onNodeWithText("Google로 로그인").performClick()
 
         compose.onNodeWithText("클라우드 월간").assertIsDisplayed()
-        compose.onNodeWithText("GalliPick Cloud 1 GiB 테스트").assertDoesNotExist()
+        compose.onNodeWithText("갤러리픽 Cloud 1 GiB 테스트").assertDoesNotExist()
         compose.onNodeWithText("Google Play에서 구독 관리").assertDoesNotExist()
         compose.onNodeWithText("구매 복구").assertExists()
         capture("03-available-plan")
@@ -307,7 +307,7 @@ class CloudCheckoutUiTest {
 
         planChoice("10 GB").performScrollTo().performClick()
         billingCta().assertIsEnabled().assert(hasText("10 GB 구독하기 · 월 ₩1,900")).performClick()
-        compose.onNodeWithText("GalliPick Cloud 10 GB · 매월 ₩1,900").assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽 Cloud 10 GB · 매월 ₩1,900").assertIsDisplayed()
         compose.onNodeWithText("Google Play 결제창 열기").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, billing.checkoutCount) }
     }
@@ -354,7 +354,7 @@ class CloudCheckoutUiTest {
         compose.onNodeWithText("구매 복구").assertExists()
         planChoice("10 GB").performScrollTo().performClick()
         billingCta().assertIsEnabled().assert(hasText("10 GB 구독하기 · 월 ₩1,900")).performClick()
-        compose.onNodeWithText("GalliPick 계정 · 테스트 계정").assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽 계정 · 테스트 계정").assertIsDisplayed()
         compose.onNodeWithText("테스트 결제입니다.", substring = true).assertIsDisplayed()
     }
 
@@ -498,7 +498,7 @@ class CloudCheckoutUiTest {
         compose.onNodeWithText("Google Play 결제창 열기").assertDoesNotExist()
         planChoice("10 GB").performClick()
         billingCta().assert(hasText("10 GB 구독하기 · 월 ₩2,100")).performClick()
-        compose.onNodeWithText("GalliPick Cloud 10 GB · 매월 ₩2,100").assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽 Cloud 10 GB · 매월 ₩2,100").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, billing.checkoutCount) }
     }
 

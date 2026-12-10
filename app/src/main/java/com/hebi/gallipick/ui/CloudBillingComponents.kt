@@ -34,11 +34,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingProduct
@@ -320,6 +322,8 @@ internal fun BillingConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val appName = stringResource(R.string.app_name)
+    val displayTitle = offer.title.replace("GalliPick", appName)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AppSurface,
@@ -331,7 +335,7 @@ internal fun BillingConfirmationDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "${offer.title} · ${offer.intervalLabel} ${offer.formattedPrice}",
+                    "$displayTitle · ${offer.intervalLabel} ${offer.formattedPrice}",
                     color = Ink,
                     style = MaterialTheme.typography.labelLarge,
                 )
@@ -344,7 +348,7 @@ internal fun BillingConfirmationDialog(
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Text("GalliPick 계정 · $accountLabel", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("$appName 계정 · $accountLabel", color = Muted, style = MaterialTheme.typography.bodySmall)
                 Text(
                     if (testPurchase) "테스트 결제입니다. Google Play에서 본계정과 테스트 카드가 표시될 때만 진행해 주세요."
                     else "Google Play 결제창에서 계정, 금액, 결제수단을 확인해 주세요.",

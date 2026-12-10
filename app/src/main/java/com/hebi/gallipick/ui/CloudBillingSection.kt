@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +47,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountStatus
 import com.hebi.gallipick.data.cloud.CloudBackupException
@@ -584,6 +586,7 @@ private fun Exception.billingNotice(): CloudBillingNotice = when (this) {
     else -> CloudBillingNotice.FAILED
 }
 
+@Composable
 private fun CloudBillingNotice.displayText(): String = when (this) {
     CloudBillingNotice.VERIFIED -> "구매 내역을 확인했습니다. 현재 사용할 수 있는 구독이 없습니다."
     CloudBillingNotice.CHANGE_SCHEDULED -> "Google Play에서 요금제 변경 예약을 확인했습니다."
@@ -592,7 +595,10 @@ private fun CloudBillingNotice.displayText(): String = when (this) {
     CloudBillingNotice.NO_PURCHASE -> "이 계정에 연결된 구매 내역이 없습니다. 이미 결제했다면 구매할 때 연결한 계정을 확인해 주세요."
     CloudBillingNotice.PRICE_CHANGED -> "상품 정보가 변경됐습니다. 구독 정보를 새로고침하고 다시 확인해 주세요."
     CloudBillingNotice.ACCOUNT_CHANGED -> "계정이 변경됐습니다. 같은 계정에서 다시 확인해 주세요."
-    CloudBillingNotice.PURCHASE_LINKED_TO_ANOTHER_ACCOUNT -> "다른 GalliPick 계정에 연결된 Google Play 구독이 있습니다. 구매할 때 연결한 계정을 확인해 주세요."
+    CloudBillingNotice.PURCHASE_LINKED_TO_ANOTHER_ACCOUNT -> {
+        val appName = stringResource(R.string.app_name)
+        "다른 $appName 계정에 연결된 Google Play 구독이 있습니다. 구매할 때 연결한 계정을 확인해 주세요."
+    }
     CloudBillingNotice.ACCOUNT_ACCESS_REQUIRED -> "현재 계정에는 결제 이용 권한이 없습니다. Google 계정을 확인해 주세요."
     CloudBillingNotice.UNAVAILABLE -> "Google Play 결제 정보를 불러올 수 없습니다. Play 스토어 상태를 확인해 주세요."
     CloudBillingNotice.FAILED -> "구독 정보를 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요."

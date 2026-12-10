@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +30,9 @@ class UiSmokeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun homeNavigationAndFiltersOpen() {
-        compose.onNodeWithText("GalliPick").assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽").assertIsDisplayed()
+        val activity = compose.activity
+        assertEquals("갤러리픽", activity.applicationInfo.loadLabel(activity.packageManager).toString())
         saveScreenshot("home")
         saveLauncher()
         compose.onAllNodesWithText("파일").onFirst().performClick()
@@ -50,6 +53,7 @@ class UiSmokeTest {
         compose.onAllNodesWithText("설정").onFirst().performClick()
         saveScreenshot("settings")
         compose.onNodeWithText("개인정보").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽 · 기기 내 미디어 정리").performScrollTo().assertIsDisplayed()
     }
 
     private fun saveScreenshot(name: String) {
