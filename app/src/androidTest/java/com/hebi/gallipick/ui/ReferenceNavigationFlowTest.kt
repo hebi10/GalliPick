@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.lifecycle.ViewModelProvider
@@ -46,6 +47,7 @@ import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import com.hebi.gallipick.data.cloud.CloudGallerySnapshot
 import com.hebi.gallipick.data.cloud.CloudOriginal
+import com.hebi.gallipick.data.cloud.CloudSubscriptionStorageUsage
 import com.hebi.gallipick.data.cloud.CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES
 import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
 import com.hebi.gallipick.domain.MediaHasher
@@ -55,6 +57,7 @@ import java.net.HttpURLConnection
 import java.security.cert.Certificate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import com.hebi.gallipick.data.cloud.CloudBilling
@@ -221,6 +224,9 @@ class ReferenceNavigationFlowTest {
             backupObjectPrefix = CloudBackupNamespace.PRODUCTION.objectPrefix,
         )
         val updatedBytes = 3_000_000_000L
+        val serverPlan = AtomicReference(plan)
+        val storageReads = AtomicInteger()
+        val overviewReads = AtomicInteger()
         val connection = CloudAccountConnection(
             session = CloudAccountSession(accountBackend),
             backupTransport = CloudBackup(compose.activity, accountBackend.account, { accountBackend.account.value?.uid },
@@ -228,7 +234,18 @@ class ReferenceNavigationFlowTest {
                 productionAccess = cloudAccess, usageChanges = usageRevision),
             billing = object : CloudBilling {
                 override fun open(uid: String): CloudBillingSession = object : CloudBillingSession {
-                    override suspend fun loadPlan() = plan.copy(usedBytes = updatedBytes).also { cloudAccess.observe(uid, it) }
+                    override suspend fun loadPlan(): CloudBillingPlan {
+                        storageReads.incrementAndGet()
+                        return serverPlan.get().also { cloudAccess.observe(uid, it) }
+                    }
+                    override suspend fun loadOverviewPlan(): CloudBillingPlan {
+                        storageReads.incrementAndGet()
+                        overviewReads.incrementAndGet()
+                        return serverPlan.get().let { current ->
+                            val verifiedItems = if (current.usedBytes == updatedBytes) 3 else 2
+                            current.copy(verifiedBytes = current.usedBytes, reservedBytes = 0L, verifiedMediaCount = verifiedItems)
+                        }
+                    }
                     override suspend fun load() = error("This test does not open checkout")
                     override suspend fun recover() = error("This test does not recover a purchase")
                     override suspend fun purchase(activity: Activity, offer: CloudBillingOffer) =
@@ -252,17 +269,60 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithText("클라우드 저장공간").performScrollTo().assertIsDisplayed()
         val used = Formatter.formatShortFileSize(compose.activity, usedBytes)
         val quota = Formatter.formatShortFileSize(compose.activity, product.quotaBytes)
-        compose.onNodeWithText("$used / $quota").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, storageReads.get()) }
+
+        repeat(3) {
+            tab("클라우드").performClick()
+            compose.onNodeWithText("일반 보관함의 검증 항목 2개").performScrollTo().assertIsDisplayed()
+            tab("홈").performClick()
+            compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
+        }
+        compose.runOnIdle {
+            assertEquals(1, storageReads.get())
+            assertEquals(1, overviewReads.get())
+        }
 
         tab("정리").performClick()
-        compose.runOnIdle { usageRevision.value++ }
+        compose.runOnIdle {
+            serverPlan.set(plan.copy(usedBytes = updatedBytes))
+            usageRevision.value++
+        }
         tab("홈").performClick()
         val updated = Formatter.formatShortFileSize(compose.activity, updatedBytes)
-        compose.onNodeWithText("$updated / $quota").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("$updated / $quota (30%)").performScrollTo().assertIsDisplayed()
+        tab("클라우드").performClick()
+        compose.onNodeWithText("일반 보관함의 검증 항목 3개").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, storageReads.get()) }
+        tab("홈").performClick()
 
         compose.runOnIdle { accountBackend.account.value = CloudAccountIdentity("other", null, null) }
         compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
         compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun cloudGaugeCapsTheFillWhileShowingTheActualUsagePercentage() {
+        val cloudStorage = mutableStateOf(CloudSubscriptionStorageUsage(0L, 10_000_000_000L, Long.MAX_VALUE))
+        val deviceState = AppUiState(access = MediaAccess.FULL, totalStorageBytes = 128L, freeStorageBytes = 32L)
+        compose.setContent {
+            GalliPickTheme { HomeScreen(deviceState, {}, {}, {}, {}, cloudStorage = cloudStorage.value) }
+        }
+
+        val usages = listOf(
+            Triple(0L, 0, 0f),
+            Triple(1_300_000_000L, 13, 0.13f),
+            Triple(10_000_000_000L, 100, 1f),
+            Triple(12_000_000_000L, 120, 1f),
+        )
+        val cloudGauge = compose.onNodeWithContentDescription("클라우드 저장공간 사용률")
+
+        for ((usedBytes, percent, fill) in usages) {
+            compose.runOnIdle { cloudStorage.value = cloudStorage.value.copy(usedBytes = usedBytes) }
+            compose.onNodeWithText("($percent%)", substring = true).performScrollTo().assertIsDisplayed()
+            cloudGauge.performScrollTo().assertIsDisplayed().assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(fill, 0f..1f)),
+            )
+        }
     }
 
     @Test fun signedInCloudOverviewShowsAccountFirstAndCheckoutReadiness() {

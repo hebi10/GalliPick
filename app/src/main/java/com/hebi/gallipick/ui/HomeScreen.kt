@@ -15,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,16 +27,16 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
@@ -49,7 +48,6 @@ import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoReviewInboxPolicy
 import com.hebi.gallipick.domain.SortDirection
 import com.hebi.gallipick.domain.SortField
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 @Composable
@@ -220,10 +218,7 @@ private fun HomeWelcome(cleanup: () -> Unit) {
 }
 
 @Composable
-internal fun rememberHomeCloudStorage(
-    connection: CloudAccountConnection?,
-    homeVisible: Boolean,
-): CloudSubscriptionStorageUsage? {
+internal fun rememberHomeCloudStorage(connection: CloudAccountConnection?): CloudSubscriptionStorageUsage? {
     val observations = connection?.backupAvailability ?: return null
     val account by connection.session.account.collectAsStateWithLifecycle()
     val status by connection.session.status.collectAsStateWithLifecycle()
@@ -231,23 +226,6 @@ internal fun rememberHomeCloudStorage(
     val uid = account?.uid ?: return null
     if (status.operation != null) return null
     val storage = observation?.subscriptionStorageFor(uid, System.currentTimeMillis()) ?: return null
-    val usageRevision = connection.backup?.usageRevision?.collectAsStateWithLifecycle()?.value ?: 0L
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var refreshedRevision by remember(connection, uid) { mutableLongStateOf(usageRevision) }
-    LaunchedEffect(connection, uid, lifecycle, homeVisible, usageRevision) {
-        if (!homeVisible || usageRevision <= refreshedRevision) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (usageRevision <= refreshedRevision) return@repeatOnLifecycle
-            try {
-                connection.refreshBackupAccess(uid)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The normal plan refresh retries after a failed storage check.
-            }
-            refreshedRevision = usageRevision
-        }
-    }
     var expired by remember(uid, storage.expiresAtMillis) { mutableStateOf(false) }
     LaunchedEffect(uid, storage.expiresAtMillis) {
         delay((storage.expiresAtMillis - System.currentTimeMillis()).coerceAtLeast(0L))
@@ -280,13 +258,7 @@ private fun HomeStorageSummary(
             "기기 저장공간 확인 중"
         }
         HomeStorageHeading(Icons.Outlined.Storage, "기기 저장공간", deviceUsage)
-        Box(
-            Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Panel),
-        ) {
-            if (usedFraction > 0f) {
-                Box(Modifier.fillMaxWidth(usedFraction).fillMaxHeight().background(Primary, CircleShape))
-            }
-        }
+        HomeStorageGauge("기기 저장공간 사용률", usedFraction.takeIf { total > 0L })
         Text(
             when {
                 state.access == MediaAccess.NONE -> "접근을 허용하면 관리할 파일을 확인할 수 있습니다."
@@ -306,12 +278,32 @@ private fun HomeStorageSummary(
                 Text("동영상 ${videoCount}개", style = MaterialTheme.typography.bodySmall, color = Ink)
             }
         }
-        if (cloudStorage != null) {
+        if (cloudStorage != null && cloudStorage.quotaBytes > 0L) {
             val context = LocalContext.current
             val cloudUsed = Formatter.formatShortFileSize(context, cloudStorage.usedBytes)
             val cloudQuota = Formatter.formatShortFileSize(context, cloudStorage.quotaBytes)
+            val cloudPercent = (cloudStorage.usedBytes.toDouble() * 100 / cloudStorage.quotaBytes).toLong()
+            val cloudFraction = (cloudStorage.usedBytes.toDouble() / cloudStorage.quotaBytes).toFloat()
             HorizontalDivider(color = Line)
-            HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", "$cloudUsed / $cloudQuota")
+            HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", "$cloudUsed / $cloudQuota ($cloudPercent%)")
+            HomeStorageGauge("클라우드 저장공간 사용률", cloudFraction)
+        }
+    }
+}
+
+@Composable
+private fun HomeStorageGauge(description: String, fraction: Float?) {
+    val fill = fraction?.coerceIn(0f, 1f)
+    Box(
+        Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Panel).semantics {
+            if (fill != null) {
+                contentDescription = description
+                progressBarRangeInfo = ProgressBarRangeInfo(fill, 0f..1f)
+            }
+        },
+    ) {
+        if (fill != null && fill > 0f) {
+            Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(Primary, CircleShape))
         }
     }
 }

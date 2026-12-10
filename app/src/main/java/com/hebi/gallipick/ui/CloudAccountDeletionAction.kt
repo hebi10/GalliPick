@@ -92,6 +92,11 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
     val finished = serverStatus?.takeIf {
         it.scope == scope && (it.state == CloudExitState.COMPLETED || it.state == CloudExitState.RESUMED)
     }
+    val deletionCompletedAt = finished?.takeIf { scope == CloudExitScope.CLOUD }
+        ?.let { it.completedAtMs ?: it.requestedAtMs }
+    LaunchedEffect(connection, uid, deletionCompletedAt) {
+        if (deletionCompletedAt != null) connection.storageUsage.refreshAfterDeletion(uid, deletionCompletedAt)
+    }
     val actionLabel = when (scope) {
         CloudExitScope.ACCOUNT -> "회원 탈퇴"
         CloudExitScope.CLOUD -> "클라우드 데이터 삭제 요청"

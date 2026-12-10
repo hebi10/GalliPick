@@ -236,10 +236,9 @@ internal fun GalliPickApp(
     val showFilesGallery = destination == Destination.FILES && !secondaryScreenVisible && filesGalleryVisible
     val mainTabVisible = !secondaryScreenVisible && !showFilesGallery && result == null &&
         (destination != Destination.CLOUD || (cloudOverviewVisible && !dedicatedBilling && billingOrigin == null))
-    val homeCloudStorage = rememberHomeCloudStorage(
-        cloudConnection.takeIf { cloudEnabled },
-        homeVisible = mainTabVisible && destination == Destination.HOME,
-    )
+    val storageConnection = cloudConnection.takeIf { cloudEnabled }
+    val homeCloudStorage = rememberHomeCloudStorage(storageConnection)
+    RefreshPendingCloudStorage(storageConnection)
     val showAdPreviews = adPreviewEnabled && adRemoval == AdRemovalStatus.NOT_PURCHASED
     var openingAdPending by rememberSaveable { mutableStateOf(true) }
     var exitConfirmationVisible by rememberSaveable { mutableStateOf(false) }

@@ -1,6 +1,9 @@
 package com.hebi.gallipick.data.cloud
 
 import android.app.Activity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 internal class CloudAccountConnection(
     val session: CloudAccountSession,
@@ -12,6 +15,16 @@ internal class CloudAccountConnection(
     private val getGoogleIdToken: suspend (Activity) -> String,
 ) {
     val backupAvailability = productionBackupAccess?.observations
+    val storageUsage by lazy {
+        CloudStorageUsageRequests(
+            session,
+            productionBackupAccess ?: CloudBackupAccessState(development = true) { session.account.value?.uid },
+            backupTransport?.usageRevision,
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        ) { uid, detailed ->
+            billing?.open(uid)?.use { if (detailed) it.loadOverviewPlan() else it.loadPlan() }
+        }
+    }
 
     val backup: CloudBackup?
         get() = backupTransport?.takeIf {
