@@ -1,5 +1,6 @@
 package com.hebi.gallipick.ui
 
+import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -7,16 +8,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -25,15 +34,23 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
+import com.hebi.gallipick.data.cloud.CloudAccountConnection
+import com.hebi.gallipick.data.cloud.CloudSubscriptionStorageUsage
 import com.hebi.gallipick.domain.CleanupHistoryAction
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoReviewInboxPolicy
 import com.hebi.gallipick.domain.SortDirection
 import com.hebi.gallipick.domain.SortField
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun HomeScreen(
@@ -47,6 +64,7 @@ internal fun HomeScreen(
     openHistory: (() -> Unit)? = null,
     openTrash: (() -> Unit)? = null,
     openPermissionSettings: (() -> Unit)? = null,
+    cloudStorage: CloudSubscriptionStorageUsage? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -57,7 +75,7 @@ internal fun HomeScreen(
         val prioritizeStorage = !wide && recent != null && state.access != MediaAccess.NONE
         val statusCards: @Composable () -> Unit = {
             if (state.access == MediaAccess.NONE) HomePermissionNotice(requestAccess, openPermissionSettings)
-            if (prioritizeStorage) HomeStorageSummary(state)
+            if (prioritizeStorage) HomeStorageSummary(state, cloudStorage)
             if (recent != null && openHistory != null) {
                 val action = if (recent.action == CleanupHistoryAction.RESTORE) "복원" else "휴지통 이동"
                 CleanupNavigationRow("최근 정리 내역", "$action ${recent.confirmedCount}개 · ${dateLabel(recent.occurredAtMs)}",
@@ -101,7 +119,7 @@ internal fun HomeScreen(
                         if (openAdRemoval != null) {
                             CloudActionGroup(CloudRoute.BILLING_SIGN_IN) { openAdRemoval() }
                         }
-                        HomeStorageSummary(state, showBreakdown = true)
+                        HomeStorageSummary(state, cloudStorage, showBreakdown = true)
                     }
                     HomeQuickActions(
                         browse, duplicates, Modifier.weight(1f),
@@ -120,11 +138,11 @@ internal fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        HomeStorageSummary(state, Modifier.weight(1f))
+                        HomeStorageSummary(state, cloudStorage, Modifier.weight(1f))
                         HomeQuickActions(browse, duplicates, Modifier.weight(1f), twoColumns = true)
                     }
                 } else {
-                    if (!prioritizeStorage) HomeStorageSummary(state)
+                    if (!prioritizeStorage) HomeStorageSummary(state, cloudStorage)
                     HomeQuickActions(browse, duplicates, twoColumns = twoColumns)
                 }
             }
@@ -202,8 +220,46 @@ private fun HomeWelcome(cleanup: () -> Unit) {
 }
 
 @Composable
+internal fun rememberHomeCloudStorage(
+    connection: CloudAccountConnection?,
+    homeVisible: Boolean,
+): CloudSubscriptionStorageUsage? {
+    val observations = connection?.backupAvailability ?: return null
+    val account by connection.session.account.collectAsStateWithLifecycle()
+    val status by connection.session.status.collectAsStateWithLifecycle()
+    val observation by observations.collectAsStateWithLifecycle()
+    val uid = account?.uid ?: return null
+    if (status.operation != null) return null
+    val storage = observation?.subscriptionStorageFor(uid, System.currentTimeMillis()) ?: return null
+    val usageRevision = connection.backup?.usageRevision?.collectAsStateWithLifecycle()?.value ?: 0L
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var refreshedRevision by remember(connection, uid) { mutableLongStateOf(usageRevision) }
+    LaunchedEffect(connection, uid, lifecycle, homeVisible, usageRevision) {
+        if (!homeVisible || usageRevision <= refreshedRevision) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (usageRevision <= refreshedRevision) return@repeatOnLifecycle
+            try {
+                connection.refreshBackupAccess(uid)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The normal plan refresh retries after a failed storage check.
+            }
+            refreshedRevision = usageRevision
+        }
+    }
+    var expired by remember(uid, storage.expiresAtMillis) { mutableStateOf(false) }
+    LaunchedEffect(uid, storage.expiresAtMillis) {
+        delay((storage.expiresAtMillis - System.currentTimeMillis()).coerceAtLeast(0L))
+        expired = true
+    }
+    return storage.takeUnless { expired }
+}
+
+@Composable
 private fun HomeStorageSummary(
     state: AppUiState,
+    cloudStorage: CloudSubscriptionStorageUsage?,
     modifier: Modifier = Modifier,
     showBreakdown: Boolean = false,
 ) {
@@ -218,29 +274,12 @@ private fun HomeStorageSummary(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                Modifier.size(46.dp).background(Panel, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                GalliIcon(Icons.Outlined.Storage, null, Modifier.size(24.dp), tint = Primary)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("기기 저장공간", style = MaterialTheme.typography.titleSmall)
-                if (total > 0L) {
-                    Text(
-                        bytesLabel(used) + " / " + bytesLabel(total) + " (" + usedPercent + "%)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Muted,
-                    )
-                } else {
-                    Text("기기 저장공간 확인 중", style = MaterialTheme.typography.bodyMedium, color = Muted)
-                }
-            }
+        val deviceUsage = if (total > 0L) {
+            "${bytesLabel(used)} / ${bytesLabel(total)} ($usedPercent%)"
+        } else {
+            "기기 저장공간 확인 중"
         }
+        HomeStorageHeading(Icons.Outlined.Storage, "기기 저장공간", deviceUsage)
         Box(
             Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Panel),
         ) {
@@ -266,6 +305,32 @@ private fun HomeStorageSummary(
                 Text("사진 ${photoCount}개", style = MaterialTheme.typography.bodySmall, color = Ink)
                 Text("동영상 ${videoCount}개", style = MaterialTheme.typography.bodySmall, color = Ink)
             }
+        }
+        if (cloudStorage != null) {
+            val context = LocalContext.current
+            val cloudUsed = Formatter.formatShortFileSize(context, cloudStorage.usedBytes)
+            val cloudQuota = Formatter.formatShortFileSize(context, cloudStorage.quotaBytes)
+            HorizontalDivider(color = Line)
+            HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", "$cloudUsed / $cloudQuota")
+        }
+    }
+}
+
+@Composable
+private fun HomeStorageHeading(icon: ImageVector, title: String, usage: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(46.dp).background(Panel, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            GalliIcon(icon, null, Modifier.size(24.dp), tint = Primary)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(usage, style = MaterialTheme.typography.bodyMedium, color = Muted)
         }
     }
 }

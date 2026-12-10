@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
+import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.requiredSize
@@ -45,6 +46,7 @@ import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import com.hebi.gallipick.data.cloud.CloudGallerySnapshot
 import com.hebi.gallipick.data.cloud.CloudOriginal
+import com.hebi.gallipick.data.cloud.CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES
 import com.hebi.gallipick.data.cloud.VerifiedGalleryMatch
 import com.hebi.gallipick.domain.MediaHasher
 import java.io.ByteArrayOutputStream
@@ -59,6 +61,7 @@ import com.hebi.gallipick.data.cloud.CloudBilling
 import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingSession
+import com.hebi.gallipick.data.cloud.productionBillingProduct
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
@@ -195,6 +198,71 @@ class ReferenceNavigationFlowTest {
         tab("파일").performClick()
         screenTitle("파일").assertIsDisplayed()
         brand.assertDoesNotExist()
+    }
+
+    @Test fun homeShowsCloudStorageOnlyForTheAccountWithAnActiveStorageSubscription() {
+        val vm = AppViewModel(compose.activity.application)
+        val owner = CloudAccountIdentity("subscriber", null, null)
+        val accountBackend = object : CloudAccountBackend {
+            override val account = MutableStateFlow<CloudAccountIdentity?>(owner)
+            override suspend fun signIn(googleIdToken: String) = Unit
+            override fun signOut() { account.value = null }
+            override suspend fun clearGoogleState() = Unit
+        }
+        val cloudAccess = CloudBackupAccessState { accountBackend.account.value?.uid }
+        val usageRevision = MutableStateFlow(0L)
+        val product = checkNotNull(productionBillingProduct("gallipick_cloud_10gb", "monthly"))
+        val usedBytes = 2_000_000_000L
+        val plan = CloudBillingPlan(
+            enabled = true, backupAvailable = true, testPurchasesOnly = false,
+            products = listOf(product), activeProductId = product.productId, activeBasePlanId = product.basePlanId,
+            expiresAtMs = System.currentTimeMillis() + 600_000L, quotaBytes = product.quotaBytes,
+            usedBytes = usedBytes, maxOriginalBytes = CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES,
+            backupObjectPrefix = CloudBackupNamespace.PRODUCTION.objectPrefix,
+        )
+        val updatedBytes = 3_000_000_000L
+        val connection = CloudAccountConnection(
+            session = CloudAccountSession(accountBackend),
+            backupTransport = CloudBackup(compose.activity, accountBackend.account, { accountBackend.account.value?.uid },
+                { error("This test only reads the plan") }, CloudBackupTransport("https://fixture.invalid", emptySet()),
+                productionAccess = cloudAccess, usageChanges = usageRevision),
+            billing = object : CloudBilling {
+                override fun open(uid: String): CloudBillingSession = object : CloudBillingSession {
+                    override suspend fun loadPlan() = plan.copy(usedBytes = updatedBytes).also { cloudAccess.observe(uid, it) }
+                    override suspend fun load() = error("This test does not open checkout")
+                    override suspend fun recover() = error("This test does not recover a purchase")
+                    override suspend fun purchase(activity: Activity, offer: CloudBillingOffer) =
+                        error("This test does not make a purchase")
+                    override fun close() = Unit
+                }
+            },
+            productionBackupAccess = cloudAccess,
+            getGoogleIdToken = { error("The home storage test does not sign in") },
+        )
+        compose.setContent {
+            GalliPickTheme {
+                GalliPickApp(vm, {}, {}, {}, {}, cloudContent = { _, _ -> }, cloudConnection = connection,
+                    refreshCloudAccessInAppUi = false)
+            }
+        }
+        compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
+
+        compose.runOnIdle { cloudAccess.observe(owner.uid, plan) }
+        compose.onNodeWithText("클라우드 저장공간").performScrollTo().assertIsDisplayed()
+        val used = Formatter.formatShortFileSize(compose.activity, usedBytes)
+        val quota = Formatter.formatShortFileSize(compose.activity, product.quotaBytes)
+        compose.onNodeWithText("$used / $quota").performScrollTo().assertIsDisplayed()
+
+        tab("정리").performClick()
+        compose.runOnIdle { usageRevision.value++ }
+        tab("홈").performClick()
+        val updated = Formatter.formatShortFileSize(compose.activity, updatedBytes)
+        compose.onNodeWithText("$updated / $quota").performScrollTo().assertIsDisplayed()
+
+        compose.runOnIdle { accountBackend.account.value = CloudAccountIdentity("other", null, null) }
+        compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
+        compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun signedInCloudOverviewShowsAccountFirstAndCheckoutReadiness() {

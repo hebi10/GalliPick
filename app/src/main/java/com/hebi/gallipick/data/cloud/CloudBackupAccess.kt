@@ -27,6 +27,28 @@ internal data class CloudBackupAccess(
     }
 }
 
+internal data class CloudSubscriptionStorageUsage(
+    val usedBytes: Long,
+    val quotaBytes: Long,
+    val expiresAtMillis: Long,
+)
+
+private fun CloudBillingPlan.productionSubscriptionStorage(nowMillis: Long): CloudSubscriptionStorageUsage? {
+    if (testPurchasesOnly || !backupAvailable || usedBytes < 0L) return null
+    val productId = activeCloudProductId(nowMillis) ?: return null
+    val product = productionBillingProduct(productId, activeBasePlanId.orEmpty()) ?: return null
+    if (product !in products + legacyRecoveryProducts) return null
+    val paidExpiry = expiresAtMs ?: return null
+    val grantQuota = verifiedManualCloudQuota(nowMillis)
+    if (quotaBytes != maxOf(product.quotaBytes, grantQuota)) return null
+    val usageExpiry = if (grantQuota > product.quotaBytes) {
+        minOf(paidExpiry, checkNotNull(manualGrantExpiresAtMs))
+    } else {
+        paidExpiry
+    }
+    return CloudSubscriptionStorageUsage(usedBytes, quotaBytes, usageExpiry)
+}
+
 internal data class CloudBackupAccessObservation(
     val uid: String,
     val access: CloudBackupAccess?,
@@ -34,7 +56,11 @@ internal data class CloudBackupAccessObservation(
     val checkFailure: Exception? = null,
     val cloudSubscriptionExpiresAtMillis: Long? = null,
     val hasConfirmedCatalogAccess: Boolean = false,
-)
+    val subscriptionStorage: CloudSubscriptionStorageUsage? = null,
+) {
+    fun subscriptionStorageFor(uid: String, nowMillis: Long): CloudSubscriptionStorageUsage? =
+        subscriptionStorage?.takeIf { this.uid == uid && checkFailure == null && nowMillis < it.expiresAtMillis }
+}
 
 internal class CloudBackupAccessState(
     val development: Boolean = false,
@@ -46,15 +72,17 @@ internal class CloudBackupAccessState(
     fun observe(uid: String, plan: CloudBillingPlan) {
         if (currentUid() == uid) {
             val access = if (development) plan.developmentBackupAccess() else plan.productionBackupAccess()
+            val nowMillis = System.currentTimeMillis()
             latest.value = CloudBackupAccessObservation(
                 uid, access, mayReadCatalog = access != null && plan.cloudReadAllowed != false,
                 cloudSubscriptionExpiresAtMillis = plan.expiresAtMs.takeIf {
-                    plan.activeCloudProductId(System.currentTimeMillis()) != null
+                    plan.activeCloudProductId(nowMillis) != null
                 },
                 // Older server plans report stored bytes without a separate read entitlement.
                 hasConfirmedCatalogAccess = development || plan.cloudReadAllowed == true ||
                     (plan.cloudReadAllowed == null && plan.usedBytes > 0L) ||
                     access?.lastKnownRemainingBytes != null,
+                subscriptionStorage = if (development) null else plan.productionSubscriptionStorage(nowMillis),
             )
         }
     }
@@ -63,7 +91,7 @@ internal class CloudBackupAccessState(
         latest.update { current ->
             if (currentUid() != uid) return@update current
             val previous = current?.takeIf { it.uid == uid }
-            if (previous?.mayReadCatalog == false) return@update previous
+            if (previous?.mayReadCatalog == false) return@update previous.copy(subscriptionStorage = null)
             val invalidatedAccess = (error as? CloudBackupException)?.let {
                 it.permissionDenied || it.result == CloudBackupResult.TEST_ACCESS_REQUIRED
             } == true
