@@ -7,6 +7,8 @@ on:
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudCheckoutUiTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudFilesUnifiedTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudScreenNavigationTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CleanupHistoryScreenTest.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/CleanupHistoryScreen.kt'
       - '.github/workflows/gp-native-capture-regression.yml'
   workflow_dispatch:
 permissions:
@@ -23,6 +25,7 @@ jobs:
       FOCUSED_TESTS: >-
         com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
         com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
+        com.hebi.gallipick.ui.CleanupHistoryScreenTest,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#unentitledCloudActionsOpenPlansWithoutReportingCatalogErrors,

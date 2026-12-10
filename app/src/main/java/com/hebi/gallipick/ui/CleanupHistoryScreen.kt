@@ -3,25 +3,31 @@ package com.hebi.gallipick.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.domain.CleanupHistoryAction
 import com.hebi.gallipick.domain.CleanupHistoryEntry
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val historyDateFormat = DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE", Locale.KOREA)
+private val historyTimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.KOREA)
 
 @Composable
 internal fun CleanupHistoryScreen(
@@ -33,70 +39,65 @@ internal fun CleanupHistoryScreen(
 ) {
     var deleteId by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
-    val dateFormat = remember { SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA) }
+    val zone = ZoneId.systemDefault()
+    val historyByDate = remember(entries, zone) {
+        entries.sortedByDescending(CleanupHistoryEntry::occurredAtMs).groupBy { entry ->
+            Instant.ofEpochMilli(entry.occurredAtMs).atZone(zone).toLocalDate()
+        }
+    }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconAction("정리로 돌아가기", Icons.Outlined.ArrowBack, onClick = onBack)
+                IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack)
                 Text("정리 기록", style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f).semantics { heading() })
-            }
-            Text("Android에서 파일 상태를 다시 확인한 이동·복원 작업만 저장합니다.",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
-            Text("기록 삭제는 기록만 지우며, 사진·동영상이나 Android 휴지통에는 영향을 주지 않습니다.",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(12.dp))
-            if (onOpenTrash != null) {
-                ActionButton("휴지통·복원", onOpenTrash, Modifier.fillMaxWidth(), icon = Icons.Outlined.RestoreFromTrash)
-                Spacer(Modifier.height(12.dp))
-            }
-            if (entries.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    EmptyState("정리 기록이 없습니다", "확인된 휴지통 이동이나 복원 작업이 이곳에 표시됩니다.")
+                if (entries.isNotEmpty()) {
+                    HistoryOptions(
+                        description = "정리 기록 더보기",
+                        actionLabel = "전체 기록 삭제",
+                        onDelete = { confirmClear = true },
+                    )
                 }
-            } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("총 ${entries.size}건", style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f))
-                    TextButton(onClick = { confirmClear = true }) { Text("전체 기록 삭제") }
-                }
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(entries, key = { it.id }) { entry ->
-                        Column(
-                            Modifier.fillMaxWidth().background(AppSurface, RoundedCornerShape(GalliUiMetrics.cardCorner))
-                                .padding(14.dp),
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                if (entries.isNotEmpty() || onOpenTrash != null) {
+                    item("overview") {
+                        FlowRow(
+                            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    if (entry.action == CleanupHistoryAction.RESTORE) "파일 복원" else "휴지통 이동",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                                Text(dateFormat.format(Date(entry.occurredAtMs)),
-                                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                            if (entries.isNotEmpty()) {
+                                Text("총 ${entries.size}건", Modifier.align(Alignment.CenterVertically),
+                                    style = MaterialTheme.typography.titleMedium)
                             }
-                            Text("확인 완료 ${entry.confirmedCount}개",
-                                style = MaterialTheme.typography.bodyMedium)
-                            if (entry.confirmedCount < entry.requestedCount) {
-                                Text("전체 ${entry.requestedCount}개 요청 중 일부 확인",
-                                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                            if (onOpenTrash != null) {
+                                ActionButton("휴지통·복원", onOpenTrash, icon = Icons.Outlined.RestoreFromTrash)
                             }
-                            Text("확인된 파일 용량 ${bytesLabel(entry.confirmedBytes)}",
-                                style = MaterialTheme.typography.bodySmall, color = Muted)
-                            if (entry.action == CleanupHistoryAction.MOVE_TO_TRASH) {
-                                Text("휴지통에 이동한 파일 용량이며 실제 확보 공간은 아닙니다.",
-                                    style = MaterialTheme.typography.bodySmall, color = Muted)
-                            }
-                            TextButton(
-                                onClick = { deleteId = entry.id },
-                                modifier = Modifier.align(Alignment.End),
-                            ) { Text("기록 삭제") }
                         }
+                    }
+                }
+                if (entries.isEmpty()) {
+                    item("empty") {
+                        EmptyState("정리 기록이 없습니다", "확인된 휴지통 이동이나 복원 작업이 이곳에 표시됩니다.")
+                    }
+                }
+                historyByDate.forEach { (date, records) ->
+                    item("date-$date") {
+                        Text(
+                            historyDateFormat.format(date),
+                            Modifier.padding(top = 16.dp, bottom = 4.dp)
+                                .testTag("cleanup-history-date-$date").semantics { heading() },
+                            color = Muted, style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                    itemsIndexed(records, key = { _, entry -> "record-${entry.id}" }) { index, entry ->
+                        CleanupHistoryRow(entry, zone, onDelete = { deleteId = entry.id })
+                        if (index < records.lastIndex) HorizontalDivider(color = Line)
                     }
                 }
             }
@@ -106,7 +107,7 @@ internal fun CleanupHistoryScreen(
         AlertDialog(
             onDismissRequest = { deleteId = null },
             title = { Text("정리 기록 삭제") },
-            text = { Text("선택한 기록만 삭제합니다. 원본 파일과 휴지통 상태는 변경되지 않습니다.") },
+            text = { Text("선택한 작업의 기록을 지웁니다.") },
             confirmButton = {
                 TextButton(onClick = {
                     val id = deleteId
@@ -121,11 +122,76 @@ internal fun CleanupHistoryScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("전체 정리 기록 삭제") },
-            text = { Text("모든 정리 기록을 삭제합니다. 사진이나 Android 휴지통은 변경되지 않습니다.") },
+            text = { Text("기기에 저장된 정리 기록 ${entries.size}건을 모두 지웁니다.") },
             confirmButton = {
-                TextButton(onClick = { confirmClear = false; onClear() }) { Text("전체 삭제 확인") }
+                TextButton(onClick = {
+                    confirmClear = false
+                    onClear()
+                }, enabled = entries.isNotEmpty()) { Text("전체 삭제 확인") }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("취소") } },
         )
+    }
+}
+
+@Composable
+private fun CleanupHistoryRow(entry: CleanupHistoryEntry, zone: ZoneId, onDelete: () -> Unit) {
+    val restore = entry.action == CleanupHistoryAction.RESTORE
+    val title = if (restore) "파일 복원" else "휴지통 이동"
+    val action = if (restore) "복원" else "이동"
+    val confirmed = "${entry.confirmedCount}개 $action"
+    val result = if (entry.confirmedCount < entry.requestedCount) {
+        "요청 ${entry.requestedCount}개 중 $confirmed"
+    } else confirmed
+    val amount = if (restore) "복원한 파일 용량" else "옮긴 파일 용량"
+    val time = historyTimeFormat.format(Instant.ofEpochMilli(entry.occurredAtMs).atZone(zone))
+
+    Row(
+        Modifier.fillMaxWidth().testTag("cleanup-history-entry-${entry.id}").padding(vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(Modifier.size(36.dp).background(Panel, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+            GalliIcon(if (restore) Icons.Outlined.Restore else Icons.Outlined.DeleteOutline, null,
+                Modifier.size(20.dp), tint = Ink)
+        }
+        Column(
+            Modifier.weight(1f).padding(start = 12.dp, top = 1.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(result, style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(time, color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("$amount ${bytesLabel(entry.confirmedBytes)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        HistoryOptions(
+            description = "$title 기록 더보기",
+            actionLabel = "기록 삭제",
+            onDelete = onDelete,
+            modifier = Modifier.testTag("cleanup-history-entry-options-${entry.id}"),
+        )
+    }
+}
+
+@Composable
+private fun HistoryOptions(
+    description: String,
+    actionLabel: String,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconAction(description, Icons.Outlined.MoreVert, modifier) { expanded = true }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(actionLabel) },
+                onClick = {
+                    expanded = false
+                    onDelete()
+                },
+            )
+        }
     }
 }
