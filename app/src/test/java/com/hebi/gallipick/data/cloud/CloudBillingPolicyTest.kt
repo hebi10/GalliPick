@@ -207,6 +207,64 @@ class CloudBillingPolicyTest {
         assertNull(state.observations.value?.cloudSubscriptionExpiresAtMillis)
     }
 
+    @Test fun storageUsageForTheCurrentSubscriberKeepsAllocatedBytesAndEffectiveCapacity() {
+        val now = System.currentTimeMillis()
+        val expiry = now + 60_000L
+        val annual = checkNotNull(productionBillingProduct("gallipick_cloud_10gb", "annual"))
+        val plan = CloudBillingPlan(
+            enabled = true, backupAvailable = true, testPurchasesOnly = false,
+            products = listOf(annual), activeProductId = annual.productId, activeBasePlanId = annual.basePlanId,
+            expiresAtMs = expiry, usedBytes = 12_000_000_000L, quotaBytes = 10_000_000_000L,
+        )
+        val state = CloudBackupAccessState { "subscriber" }
+        state.observe("subscriber", plan)
+        val observation = checkNotNull(state.observations.value)
+        val usage = checkNotNull(observation.subscriptionStorageFor("subscriber", now))
+        assertEquals(12_000_000_000L, usage.usedBytes)
+        assertEquals(10_000_000_000L, usage.quotaBytes)
+        assertNull(observation.subscriptionStorageFor("other", now))
+        assertNull(observation.subscriptionStorageFor("subscriber", expiry))
+
+        state.observe("subscriber", plan.copy(quotaBytes = 50_000_000_000L, manualGrantKind = "CLOUD_50GB",
+            manualGrantQuotaBytes = 50_000_000_000L, manualGrantExpiresAtMs = expiry,
+            manualAdFreeExpiresAtMs = expiry))
+        assertEquals(50_000_000_000L, state.observations.value?.subscriptionStorageFor("subscriber", now)?.quotaBytes)
+    }
+
+    @Test fun storageUsageRequiresAValidatedNonTestCloudSubscription() {
+        val now = System.currentTimeMillis()
+        val product = checkNotNull(productionBillingProduct("gallipick_cloud_10gb", "monthly"))
+        val plan = CloudBillingPlan(
+            enabled = true, backupAvailable = true, testPurchasesOnly = false,
+            products = listOf(product), activeProductId = product.productId, activeBasePlanId = product.basePlanId,
+            expiresAtMs = now + 60_000L, quotaBytes = product.quotaBytes,
+        )
+        val state = CloudBackupAccessState { "owner" }
+        val ineligible = listOf(
+            plan.copy(activeProductId = null, adFreeProductId = GALLIPICK_STANDALONE_AD_FREE,
+                adFreeExpiresAtMs = plan.expiresAtMs),
+            plan.copy(activeProductId = null, manualGrantKind = "CLOUD_10GB", manualGrantQuotaBytes = product.quotaBytes,
+                manualGrantExpiresAtMs = plan.expiresAtMs, manualAdFreeExpiresAtMs = plan.expiresAtMs),
+            plan.copy(expiresAtMs = now),
+            plan.copy(testPurchasesOnly = true),
+            plan.copy(backupAvailable = false),
+            plan.copy(quotaBytes = 50_000_000_000L),
+        )
+        ineligible.forEach { invalid ->
+            state.observe("owner", invalid)
+            assertNull(state.observations.value?.subscriptionStorageFor("owner", now))
+        }
+
+        val development = CloudBackupAccessState(development = true) { "owner" }
+        development.observe("owner", plan)
+        assertNull(development.observations.value?.subscriptionStorageFor("owner", now))
+
+        state.observe("owner", plan)
+        assertEquals(0L, state.observations.value?.subscriptionStorageFor("owner", now)?.usedBytes)
+        state.observeReadCheckFailure("owner", cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT))
+        assertNull(state.observations.value?.subscriptionStorageFor("owner", now))
+    }
+
     @Test fun replacementsUseActualCurrentPriceAndKeepTheSameBillingPeriod() {
         val current = CloudBillingProduct("gallipick_cloud_50gb", "monthly", 50_000_000_000L)
         val smaller = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)

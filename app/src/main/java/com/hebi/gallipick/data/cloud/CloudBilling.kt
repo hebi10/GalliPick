@@ -171,6 +171,19 @@ internal fun CloudBillingPlan.activeCloudProductId(nowMillis: Long): String? = a
         products.any { it.productId == id && !it.isStandaloneAdFree }
 }
 
+internal fun CloudBillingPlan.verifiedManualCloudQuota(nowMillis: Long): Long {
+    val expectedQuota = when (manualGrantKind) {
+        "CLOUD_10GB" -> 10_000_000_000L
+        "CLOUD_50GB" -> 50_000_000_000L
+        "CLOUD_100GB" -> 100_000_000_000L
+        else -> return 0L
+    }
+    return expectedQuota.takeIf {
+        manualGrantQuotaBytes == it && manualGrantExpiresAtMs == manualAdFreeExpiresAtMs &&
+            manualGrantExpiresAtMs?.let { expiry -> expiry > nowMillis } == true
+    } ?: 0L
+}
+
 internal fun CloudBillingPlan.activeStandaloneAdFreeProductId(nowMillis: Long): String? = adFreeProductId?.takeIf {
     enabled && it == GALLIPICK_STANDALONE_AD_FREE && adFreeExpiresAtMs?.let { expiry -> expiry > nowMillis } == true
 }
