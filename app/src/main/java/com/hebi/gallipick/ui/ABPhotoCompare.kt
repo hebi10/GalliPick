@@ -389,11 +389,17 @@ internal fun ABPhotoComparison(
                         }
                         if (onChooseKeeper != null && keeperUri != null && item.uri != keeperUri) {
                             val button = Modifier.fillMaxWidth()
-                            TextButton(onClick = { onChooseKeeper(item) }, enabled = allowEditing,
-                                modifier = if (duplicateControls) button.semantics {
-                                    contentDescription = "$slot 이 파일 남기기"
-                                } else button) {
-                                Text(if (duplicateControls) "이 파일 남기기" else "$slot 남길 기준 파일로 지정")
+                            if (duplicateControls) {
+                                ActionButton(
+                                    "이 파일 남기기",
+                                    { onChooseKeeper(item) },
+                                    button.semantics { contentDescription = "$slot 이 파일 남기기" },
+                                    enabled = allowEditing,
+                                )
+                            } else {
+                                TextButton(onClick = { onChooseKeeper(item) }, enabled = allowEditing, modifier = button) {
+                                    Text("$slot 남길 기준 파일로 지정")
+                                }
                             }
                         }
                         if (duplicateControls && onProtect != null) {
