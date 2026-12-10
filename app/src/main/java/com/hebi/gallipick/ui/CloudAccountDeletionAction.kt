@@ -26,9 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountFailure
 import com.hebi.gallipick.data.cloud.CloudAccountNotice
@@ -179,16 +181,17 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
         }
     }
 
+    val appName = stringResource(R.string.app_name)
     AlertDialog(
         onDismissRequest = { if (!requestBusy) confirmationOpen = false },
         containerColor = AppSurface,
         titleContentColor = Ink,
-        title = { Text(if (scope == CloudExitScope.ACCOUNT) "GalliPick 회원 탈퇴" else "클라우드 데이터 삭제") },
+        title = { Text(if (scope == CloudExitScope.ACCOUNT) "$appName 회원 탈퇴" else "클라우드 데이터 삭제") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     if (scope == CloudExitScope.ACCOUNT)
-                        "GalliPick 계정과 일반·시크릿 클라우드 원본 및 연결 데이터가 삭제됩니다."
+                        "$appName 계정과 일반·시크릿 클라우드 원본 및 연결 데이터가 삭제됩니다."
                     else
                         "일반·시크릿 클라우드 사진과 동영상 및 서버 메타데이터가 삭제됩니다. 계정과 구독은 유지됩니다.",
                     style = MaterialTheme.typography.bodyMedium,

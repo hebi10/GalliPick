@@ -53,6 +53,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountNotice
 import com.hebi.gallipick.data.cloud.CloudAccountOperation
@@ -437,8 +438,9 @@ private fun CloudAccountExitGuidance(connection: CloudAccountConnection, context
     }
     TextAction(if (detailsExpanded) "삭제·취소 안내 접기" else "삭제·취소 안내 보기", { detailsExpanded = !detailsExpanded })
     if (detailsExpanded) {
+        val appName = context.getString(R.string.app_name)
         CloudStatusMessage("로그아웃·앱 삭제·회원 탈퇴만으로 Google Play 자동 결제가 취소되지 않습니다.")
-        CloudStatusMessage("클라우드 데이터만 삭제하거나 GalliPick 계정 전체를 탈퇴할 수 있습니다. 기기에 저장된 원본은 삭제하지 않습니다.")
+        CloudStatusMessage("클라우드 데이터만 삭제하거나 $appName 계정 전체를 탈퇴할 수 있습니다. 기기에 저장된 원본은 삭제하지 않습니다.")
         CloudStatusMessage(
             if (connection.accountExit == null || account?.uid == null)
                 "메일 앱에서 요청 내용을 보내야 접수됩니다. 접수 후 본인 확인을 거쳐 삭제를 진행합니다."
@@ -451,7 +453,8 @@ private fun CloudAccountExitGuidance(connection: CloudAccountConnection, context
 }
 
 internal fun requestCloudExitByEmail(context: Context, request: String): Boolean {
-    val subject = Uri.encode("GalliPick $request 요청")
+    val appName = context.getString(R.string.app_name)
+    val subject = Uri.encode("$appName $request 요청")
     val body = Uri.encode("요청 내용:\n로그인한 Google 계정 이메일:\n삭제 범위:\n\n원본 파일이나 결제 토큰은 첨부하지 마세요.")
     val uri = Uri.parse("mailto:asdlkj0104@gmail.com?subject=$subject&body=$body")
     return startCloudExitAction(context, Intent(Intent.ACTION_SENDTO, uri))

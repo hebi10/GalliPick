@@ -42,7 +42,7 @@ def parse_apk_metadata(badging):
 
 def validate_release_metadata(tag, source, metadata, certificate_digests, pin):
     version, code = validate_source_tag(tag, source)
-    if metadata != {"package": "com.hebi.gallipick", "version_code": code, "version_name": version, "label": "GalliPick", "min_sdk": 30, "target_sdk": 36, "debuggable": False}:
+    if metadata != {"package": "com.hebi.gallipick", "version_code": code, "version_name": version, "label": "갤러리픽", "min_sdk": 30, "target_sdk": 36, "debuggable": False}:
         raise ReleaseError("The APK package, version, label or release flags do not match the tested source.")
     if not re.fullmatch(r"[0-9a-f]{64}", pin) or certificate_digests != [pin]:
         raise ReleaseError("The APK does not have the single pinned GalliPick signing certificate.")
@@ -63,7 +63,7 @@ def write_release_files(apk, destination, tag):
 
 
 def command_output(command):
-    run = subprocess.run(command, text=True, capture_output=True)
+    run = subprocess.run(command, encoding="utf-8", capture_output=True)
     if run.returncode:
         raise ReleaseError("An Android APK verification command failed; no release was staged.")
     return run.stdout

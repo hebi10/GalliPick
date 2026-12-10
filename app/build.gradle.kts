@@ -239,7 +239,6 @@ android {
             resValue("string", "gallipick_admob_app_id", sampleAdMobAppId)
             resValue("string", "gallipick_admob_banner_unit_id", sampleBannerAdUnitId)
             if (!testSigning) signingConfig = signingConfigs.getByName("galliPick")
-            resValue("string", "app_name", "GalliPick")
             val firebaseConfig = debugFirebaseConfig.getOrElse(emptyMap())
             cloudConfigResourceNames.forEach { name ->
                 resValue("string", name, firebaseConfig[name].orEmpty())

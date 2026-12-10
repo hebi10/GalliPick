@@ -65,7 +65,7 @@ class CloudAccountExitUiTest {
             compose.onAllNodesWithText("회원 탈퇴").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("회원 탈퇴").performClick()
-        compose.onNodeWithText("GalliPick 회원 탈퇴").assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽 회원 탈퇴").assertIsDisplayed()
         compose.onNodeWithText("Google 재인증 후 삭제 요청").assertIsNotEnabled()
         compose.onNodeWithText("삭제된 클라우드 원본은 복원할 수 없음을 확인했습니다.").performClick()
         compose.onNodeWithText("Google 재인증 후 삭제 요청").assertIsNotEnabled()

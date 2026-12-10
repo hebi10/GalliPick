@@ -162,7 +162,7 @@ class ReferenceNavigationFlowTest {
             }
         }
 
-        val brand = compose.onNodeWithText("GalliPick")
+        val brand = compose.onNodeWithText("갤러리픽")
         val globalRefresh = compose.onNodeWithContentDescription("새로고침")
         compose.onAllNodes(tabMatcher).assertCountEquals(5)
         brand.assertIsDisplayed()

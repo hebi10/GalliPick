@@ -189,7 +189,7 @@ class NativeScreenCaptureTest {
                 if (profile == "stabilization") captureStabilizationStates()
                 return
             }
-            compose.onNodeWithText("GalliPick").assertIsDisplayed()
+            compose.onNodeWithText("갤러리픽").assertIsDisplayed()
             saveViewport("01-home")
 
             // Save the primary screens first, so detail-step failures cannot erase the evidence.
@@ -389,7 +389,7 @@ class NativeScreenCaptureTest {
             }
         }
 
-        compose.onNodeWithText("GalliPick").assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽").assertIsDisplayed()
         saveViewport("01-home")
 
         navigate("파일")

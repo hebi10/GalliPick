@@ -88,7 +88,7 @@ class CloudScreenNavigationTest {
         compose.onNodeWithText("회원 탈퇴").assertDoesNotExist()
         compose.onNodeWithTag("cloud-route-ACCOUNT_MANAGEMENT").performScrollTo().performClick()
         compose.onNodeWithText("회원 탈퇴").performScrollTo().performClick()
-        compose.onNodeWithText("GalliPick 회원 탈퇴").assertIsDisplayed()
+        compose.onNodeWithText("갤러리픽 회원 탈퇴").assertIsDisplayed()
         compose.onNodeWithText("탈퇴 요청 메일 작성").assertExists()
         compose.onNodeWithText("돌아가기").performClick()
         compose.onNodeWithText("클라우드 데이터 삭제 요청").assertExists()
