@@ -13,10 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -26,19 +22,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
-import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBackupResult
-import com.hebi.gallipick.data.cloud.CloudBillingException
-import com.hebi.gallipick.data.cloud.CloudBillingNotice
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.activeCloudProductId
+import com.hebi.gallipick.data.cloud.isCloudStorageAccessDenied
 import com.hebi.gallipick.data.cloud.productionBillingProduct
 import com.hebi.gallipick.data.cloud.verifiedManualCloudQuota
 import java.text.NumberFormat
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 internal data class CloudUsageBreakdown(val verifiedBytes: Long, val reservedBytes: Long)
 
@@ -86,93 +79,92 @@ internal fun cloudOverviewUsage(
         breakdown, quotaLabel, reportBreakdownStatus = true)
 }
 
-private sealed interface CloudOverviewUsageStatus {
-    data object Loading : CloudOverviewUsageStatus
-    data object AccountRestricted : CloudOverviewUsageStatus
-    data object Failed : CloudOverviewUsageStatus
-    data class Loaded(val usage: CloudOverviewUsage?, val checkoutPreparing: Boolean) : CloudOverviewUsageStatus
-}
-
 @Composable
 internal fun CloudOverviewStorageCard(
     connection: CloudAccountConnection,
     uid: String,
     showLibraryStatus: Boolean,
 ) {
-    val billing = connection.billing
-    if (billing == null) {
+    if (connection.billing == null) {
         if (showLibraryStatus) CloudAccountCard { CloudStatusMessage("이 빌드에서 보관함 이용 상태를 확인할 수 없습니다.") }
         return
     }
+    val storage = connection.storageUsage
+    val latestObservation by storage.observations.collectAsStateWithLifecycle()
+    val latestRead by storage.read.collectAsStateWithLifecycle()
+    val observation = latestObservation?.takeIf { it.uid == uid }
+    val read = latestRead?.takeIf { it.uid == uid }
+    val detailsLoaded = observation?.storageDetailsLoaded == true
+    val plan = observation?.storagePlan
     val production = connection.usesProductionBackupPlan
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var retry by remember(connection, uid) { mutableIntStateOf(0) }
-    var status by remember(connection, uid) { mutableStateOf<CloudOverviewUsageStatus>(CloudOverviewUsageStatus.Loading) }
-    val backup = connection.backup
-    val usageRevision = backup?.usageRevision?.collectAsStateWithLifecycle()?.value
-    val owner = backup?.accessFor(uid)?.let { CloudManualUploadOwner(uid, it.namespace) }
-    val pendingVerification = owner?.let { LocalCloudManualUpload.current?.stateFor(it) }?.result ==
-        CloudBackupResult.VERIFICATION_PENDING
-    LaunchedEffect(connection, uid, lifecycle, retry, usageRevision, pendingVerification) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (status !is CloudOverviewUsageStatus.Loaded) status = CloudOverviewUsageStatus.Loading
-            repeat(if (pendingVerification) 6 else 1) { attempt ->
-                if (connection.session.account.value?.uid != uid) return@repeatOnLifecycle
-                // The resumable worker runs every two minutes.
-                if (attempt > 0) delay(30_000L)
-                val result = try {
-                    val plan = billing.open(uid).use { it.loadOverviewPlan() }
-                    CloudOverviewUsageStatus.Loaded(
-                        usage = cloudOverviewUsage(plan, production, System.currentTimeMillis()),
-                        checkoutPreparing = production && (!plan.enabled || !plan.cloudCheckoutAllowed),
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    if ((error as? CloudBackupException)?.permissionDenied == true ||
-                        (error as? CloudBillingException)?.notice == CloudBillingNotice.ACCOUNT_ACCESS_REQUIRED
-                    ) CloudOverviewUsageStatus.AccountRestricted else CloudOverviewUsageStatus.Failed
-                }
-                if (connection.session.account.value?.uid != uid) return@repeatOnLifecycle
-                status = result
-                if ((result as? CloudOverviewUsageStatus.Loaded)?.usage?.breakdown?.reservedBytes == 0L ||
-                    result == CloudOverviewUsageStatus.AccountRestricted
-                ) return@repeatOnLifecycle
-            }
-        }
+    val usage = plan?.let { cloudOverviewUsage(it, production, System.currentTimeMillis()) }
+    val error = observation?.storageFailure ?: read?.failure?.takeIf { plan == null }
+    val accessDenied = error?.isCloudStorageAccessDenied() == true
+    LaunchedEffect(storage, uid, detailsLoaded, plan != null, accessDenied) {
+        if (!accessDenied) storage.openOverview(uid)
     }
+    val checking = read?.refreshing == true || read == null && !detailsLoaded && error == null
+    val checkoutPreparing = production && plan != null && (!plan.enabled || !plan.cloudCheckoutAllowed)
+
     CloudAccountCard {
-        val current = status
-        if ((current as? CloudOverviewUsageStatus.Loaded)?.usage == null) CloudOverviewStorageHeading()
-        when (current) {
-            CloudOverviewUsageStatus.Loading -> CloudStatusMessage(
+        if (usage == null) CloudOverviewStorageHeading()
+        when {
+            accessDenied -> CloudStatusMessage(
+                "현재 계정은 클라우드 저장공간 정보를 확인할 수 없습니다. Google 계정을 확인해 주세요.",
+            )
+            usage != null -> {
+                if (checkoutPreparing) CloudStatusMessage("클라우드 요금제는 준비 중입니다.")
+                CloudOverviewStorageDetails(usage)
+                if (error != null) CloudStatusMessage("마지막으로 확인한 저장공간입니다.")
+                if (showLibraryStatus) CloudStatusMessage("현재 계정에서 보관함을 열 수 없습니다.")
+            }
+            checking -> CloudStatusMessage(
                 if (showLibraryStatus) "저장공간 사용량과 보관함 이용 상태를 확인하는 중입니다."
                 else "저장공간 사용량을 확인하는 중입니다.",
             )
-            CloudOverviewUsageStatus.AccountRestricted -> CloudStatusMessage(
-                "현재 계정은 클라우드 저장공간 정보를 확인할 수 없습니다. Google 계정을 확인해 주세요.",
+            error != null -> CloudStatusMessage(
+                if (showLibraryStatus) "저장공간과 보관함 정보를 불러오지 못했습니다. 연결을 확인해 주세요."
+                else "저장공간 사용량을 확인하지 못했습니다. 연결을 확인해 주세요.",
             )
-            CloudOverviewUsageStatus.Failed -> {
-                CloudStatusMessage(
-                    if (showLibraryStatus) "저장공간과 보관함 정보를 불러오지 못했습니다. 연결을 확인해 주세요."
-                    else "저장공간 사용량을 확인하지 못했습니다. 연결을 확인해 주세요.",
-                )
-                ActionButton("다시 확인", { retry++ })
+            checkoutPreparing -> CloudStatusMessage("클라우드 요금제는 준비 중입니다.")
+            else -> CloudStatusMessage(
+                if (showLibraryStatus) "현재 계정에서는 저장공간과 보관함 정보를 확인할 수 없습니다."
+                else "저장공간 정보를 사용할 수 없습니다.",
+            )
+        }
+        if (!accessDenied && (usage != null || error != null)) {
+            val label = when {
+                error != null -> "다시 확인"
+                detailsLoaded && usage?.reportBreakdownStatus == true && usage.breakdown == null -> "상세 용량 다시 확인"
+                else -> "새로고침"
             }
-            is CloudOverviewUsageStatus.Loaded -> {
-                if (current.checkoutPreparing) CloudStatusMessage("클라우드 요금제는 준비 중입니다.")
-                if (current.usage != null) {
-                    CloudOverviewStorageDetails(current.usage)
-                    if (current.usage.reportBreakdownStatus && current.usage.breakdown == null) {
-                        ActionButton("상세 용량 다시 확인", { retry++ })
-                    }
-                    if (showLibraryStatus) CloudStatusMessage("현재 계정에서 보관함을 열 수 없습니다.")
-                } else if (!current.checkoutPreparing) {
-                    CloudStatusMessage(
-                        if (showLibraryStatus) "현재 계정에서는 저장공간과 보관함 정보를 확인할 수 없습니다."
-                        else "저장공간 정보를 사용할 수 없습니다.",
-                    )
-                }
+            ActionButton(label, { storage.refreshOverview(uid) }, enabled = !checking)
+        }
+    }
+}
+
+@Composable
+internal fun RefreshPendingCloudStorage(connection: CloudAccountConnection?) {
+    val storage = connection?.storageUsage ?: return
+    val account by connection.session.account.collectAsStateWithLifecycle()
+    val observation by storage.observations.collectAsStateWithLifecycle()
+    val uid = account?.uid ?: return
+    val snapshot = observation?.takeIf { it.uid == uid }
+    val owner = snapshot?.access?.let { CloudManualUploadOwner(uid, it.namespace) }
+    val pendingItem = owner?.let { LocalCloudManualUpload.current?.stateFor(it) }
+        ?.takeIf { it.result == CloudBackupResult.VERIFICATION_PENDING }?.item?.uri
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(storage, uid, pendingItem, lifecycle) {
+        if (pendingItem == null) return@LaunchedEffect
+        // The server may finish checking an upload after the local transfer returns.
+        repeat(5) {
+            delay(30_000L)
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            storage.refreshOverview(uid)?.join() ?: return@LaunchedEffect
+            val latest = storage.observations.value?.takeIf { it.uid == uid } ?: return@LaunchedEffect
+            val verified = latest.storageFailure == null && latest.storagePlan?.reservedBytes == 0L
+            if (verified || latest.storageFailure?.isCloudStorageAccessDenied() == true) {
+                return@LaunchedEffect
             }
         }
     }

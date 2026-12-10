@@ -57,10 +57,32 @@ internal data class CloudBackupAccessObservation(
     val cloudSubscriptionExpiresAtMillis: Long? = null,
     val hasConfirmedCatalogAccess: Boolean = false,
     val subscriptionStorage: CloudSubscriptionStorageUsage? = null,
+    val storagePlan: CloudBillingPlan? = null,
+    val storageDetailsLoaded: Boolean = false,
+    val storageFailure: Exception? = null,
 ) {
     fun subscriptionStorageFor(uid: String, nowMillis: Long): CloudSubscriptionStorageUsage? =
-        subscriptionStorage?.takeIf { this.uid == uid && checkFailure == null && nowMillis < it.expiresAtMillis }
+        subscriptionStorage?.takeIf { this.uid == uid && nowMillis < it.expiresAtMillis &&
+            (storageFailure == null || storageFailure.isCloudStorageNetworkFailure()) }
 }
+
+internal fun Exception.isCloudStorageAccessDenied(): Boolean = when (this) {
+    is CloudBackupException -> permissionDenied ||
+        result == CloudBackupResult.TEST_ACCESS_REQUIRED || result == CloudBackupResult.ACCOUNT_CHANGED
+    is CloudBillingException -> notice == CloudBillingNotice.ACCOUNT_ACCESS_REQUIRED || notice == CloudBillingNotice.ACCOUNT_CHANGED
+    else -> false
+}
+
+private fun Exception.isCloudStorageNetworkFailure(): Boolean =
+    this is CloudBackupException && result == CloudBackupResult.NETWORK_ERROR && networkFailure != null
+
+private fun CloudBillingPlan.hasSameStorageUsage(other: CloudBillingPlan): Boolean =
+    usedBytes == other.usedBytes && quotaBytes == other.quotaBytes && enabled == other.enabled &&
+        backupAvailable == other.backupAvailable && testPurchasesOnly == other.testPurchasesOnly &&
+        cloudReadAllowed == other.cloudReadAllowed && activeProductId == other.activeProductId &&
+        activeBasePlanId == other.activeBasePlanId && expiresAtMs == other.expiresAtMs &&
+        manualGrantKind == other.manualGrantKind && manualGrantQuotaBytes == other.manualGrantQuotaBytes &&
+        manualGrantExpiresAtMs == other.manualGrantExpiresAtMs && manualAdFreeExpiresAtMs == other.manualAdFreeExpiresAtMs
 
 internal class CloudBackupAccessState(
     val development: Boolean = false,
@@ -69,11 +91,19 @@ internal class CloudBackupAccessState(
     private val latest = MutableStateFlow<CloudBackupAccessObservation?>(null)
     val observations = latest.asStateFlow()
 
-    fun observe(uid: String, plan: CloudBillingPlan) {
-        if (currentUid() == uid) {
+    fun observe(uid: String, plan: CloudBillingPlan, storageDetails: Boolean = false) {
+        latest.update { current ->
+            if (currentUid() != uid) return@update current
+            val previousDetails = current?.takeIf { it.uid == uid && it.storageDetailsLoaded }
+                ?.storagePlan?.takeIf { !storageDetails && plan.hasSameStorageUsage(it) }
+            val storagePlan = if (previousDetails == null) plan else plan.copy(
+                verifiedMediaCount = previousDetails.verifiedMediaCount,
+                verifiedBytes = previousDetails.verifiedBytes,
+                reservedBytes = previousDetails.reservedBytes,
+            )
             val access = if (development) plan.developmentBackupAccess() else plan.productionBackupAccess()
             val nowMillis = System.currentTimeMillis()
-            latest.value = CloudBackupAccessObservation(
+            CloudBackupAccessObservation(
                 uid, access, mayReadCatalog = access != null && plan.cloudReadAllowed != false,
                 cloudSubscriptionExpiresAtMillis = plan.expiresAtMs.takeIf {
                     plan.activeCloudProductId(nowMillis) != null
@@ -83,6 +113,8 @@ internal class CloudBackupAccessState(
                     (plan.cloudReadAllowed == null && plan.usedBytes > 0L) ||
                     access?.lastKnownRemainingBytes != null,
                 subscriptionStorage = if (development) null else plan.productionSubscriptionStorage(nowMillis),
+                storagePlan = storagePlan,
+                storageDetailsLoaded = storageDetails || previousDetails != null,
             )
         }
     }
@@ -91,18 +123,25 @@ internal class CloudBackupAccessState(
         latest.update { current ->
             if (currentUid() != uid) return@update current
             val previous = current?.takeIf { it.uid == uid }
-            if (previous?.mayReadCatalog == false) return@update previous.copy(subscriptionStorage = null)
             val invalidatedAccess = (error as? CloudBackupException)?.let {
                 it.permissionDenied || it.result == CloudBackupResult.TEST_ACCESS_REQUIRED
             } == true
             val access = previous?.access ?: CloudBackupAccess.development.takeIf { development && previous == null }
             val observation = previous ?: CloudBackupAccessObservation(uid, access = null, mayReadCatalog = null)
-            observation.copy(access = access.takeUnless { invalidatedAccess }, checkFailure = error)
+            val retainUsage = error.isCloudStorageNetworkFailure()
+            observation.copy(
+                access = access.takeUnless { previous?.mayReadCatalog != false && invalidatedAccess },
+                checkFailure = if (previous?.mayReadCatalog == false) previous.checkFailure else error,
+                subscriptionStorage = observation.subscriptionStorage.takeIf { retainUsage },
+                storagePlan = observation.storagePlan.takeIf { retainUsage },
+                storageDetailsLoaded = retainUsage && observation.storageDetailsLoaded,
+                storageFailure = error,
+            )
         }
     }
 
     fun clearForAccountChange() {
-        if (latest.value?.uid != currentUid()) latest.value = null
+        latest.update { observation -> observation?.takeIf { it.uid == currentUid() } }
     }
 
     fun forAccount(uid: String): CloudBackupAccess? {

@@ -262,6 +262,8 @@ class CloudBillingPolicyTest {
         state.observe("owner", plan)
         assertEquals(0L, state.observations.value?.subscriptionStorageFor("owner", now)?.usedBytes)
         state.observeReadCheckFailure("owner", cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT))
+        assertEquals(0L, state.observations.value?.subscriptionStorageFor("owner", now)?.usedBytes)
+        state.observeReadCheckFailure("owner", CloudBackupException(CloudBackupResult.TEST_ACCESS_REQUIRED))
         assertNull(state.observations.value?.subscriptionStorageFor("owner", now))
     }
 

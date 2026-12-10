@@ -304,7 +304,7 @@ internal class PlayCloudBilling(
                     throw error
                 }
             }
-            backupAccess?.observe(uid, plan)
+            backupAccess?.observe(uid, plan, storageDetails = includeVerifiedCount)
             plan
         }
 
