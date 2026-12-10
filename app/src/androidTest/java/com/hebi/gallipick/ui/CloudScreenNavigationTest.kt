@@ -1,8 +1,12 @@
 package com.hebi.gallipick.ui
 
+import android.app.Activity
+import android.text.format.Formatter
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -21,8 +25,10 @@ import com.hebi.gallipick.data.cloud.CloudBackupAccessState
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import com.hebi.gallipick.data.cloud.CloudBilling
+import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingSession
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +46,66 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CloudScreenNavigationTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun storageRefreshStaysInCardHeaderAndKeepsValuesUntilUpdated() {
+        val uid = "storage-owner"
+        val firstBytes = 1_000_000L
+        val updatedBytes = 2_000_000L
+        val initialPlan = CloudBillingPlan(enabled = true, usedBytes = firstBytes)
+        val freshPlan = CompletableDeferred<CloudBillingPlan>()
+        val reads = AtomicInteger()
+        val billing = object : CloudBilling {
+            override fun open(uid: String): CloudBillingSession = object : CloudBillingSession {
+                override suspend fun loadPlan(): CloudBillingPlan = when (reads.incrementAndGet()) {
+                    1 -> initialPlan
+                    2 -> freshPlan.await()
+                    else -> error("Unexpected storage read")
+                }
+
+                override suspend fun load() = error("The storage card does not open checkout")
+                override suspend fun recover() = error("The storage card does not recover purchases")
+                override suspend fun purchase(activity: Activity, offer: CloudBillingOffer) =
+                    error("The storage card does not start purchases")
+                override fun close() = Unit
+            }
+        }
+        val connection = CloudAccountConnection(
+            session = CloudAccountSession(FakeAccountBackend(uid)),
+            billing = billing,
+            getGoogleIdToken = { error("The storage card does not open sign-in") },
+        )
+        compose.setContent {
+            GalliPickTheme { CloudOverviewStorageCard(connection, uid, showLibraryStatus = false) }
+        }
+
+        try {
+            compose.waitUntil(5_000) { connection.storageUsage.read.value?.refreshing == false }
+            val refresh = compose.onNodeWithContentDescription("저장공간 사용량 새로고침")
+            val refreshBounds = refresh.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
+            val heading = compose.onNodeWithText("저장공간 사용량").fetchSemanticsNode().boundsInRoot
+            assertTrue(refreshBounds.left >= heading.right)
+            assertEquals(heading.center.y, refreshBounds.center.y, 1f)
+
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val previousValue = compose.onNodeWithText(Formatter.formatShortFileSize(context, firstBytes))
+            previousValue.assertIsDisplayed()
+            refresh.performClick()
+
+            compose.waitUntil(5_000) { reads.get() == 2 && connection.storageUsage.read.value?.refreshing == true }
+            refresh.assertIsNotEnabled()
+            previousValue.assertIsDisplayed()
+
+            freshPlan.complete(initialPlan.copy(usedBytes = updatedBytes))
+            compose.waitUntil(5_000) { connection.storageUsage.read.value?.refreshing == false }
+            refresh.assertIsEnabled()
+            compose.onNodeWithText(Formatter.formatShortFileSize(context, updatedBytes)).assertIsDisplayed()
+            previousValue.assertDoesNotExist()
+            assertEquals(2, reads.get())
+        } finally {
+            freshPlan.cancel()
+        }
+    }
 
     @Test
     fun cloudRouteOpensAndReturnsToAccountOverview() {

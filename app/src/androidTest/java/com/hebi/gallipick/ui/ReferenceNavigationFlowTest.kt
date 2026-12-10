@@ -70,6 +70,7 @@ import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoAnalysisPhase
 import com.hebi.gallipick.domain.ScanPhase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -227,6 +228,7 @@ class ReferenceNavigationFlowTest {
         val serverPlan = AtomicReference(plan)
         val storageReads = AtomicInteger()
         val overviewReads = AtomicInteger()
+        val pendingOverview = AtomicReference<CompletableDeferred<Unit>?>(null)
         val connection = CloudAccountConnection(
             session = CloudAccountSession(accountBackend),
             backupTransport = CloudBackup(compose.activity, accountBackend.account, { accountBackend.account.value?.uid },
@@ -241,6 +243,7 @@ class ReferenceNavigationFlowTest {
                     override suspend fun loadOverviewPlan(): CloudBillingPlan {
                         storageReads.incrementAndGet()
                         overviewReads.incrementAndGet()
+                        pendingOverview.get()?.await()
                         return serverPlan.get().let { current ->
                             val verifiedItems = if (current.usedBytes == updatedBytes) 3 else 2
                             current.copy(verifiedBytes = current.usedBytes, reservedBytes = 0L, verifiedMediaCount = verifiedItems)
@@ -265,8 +268,16 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
 
-        compose.runOnIdle { cloudAccess.observe(owner.uid, plan) }
+        val checking = compose.onNodeWithText("클라우드 저장공간 확인 중")
+        compose.runOnIdle { cloudAccess.beginPlanLookup(owner.uid) }
+        checking.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("클라우드 저장공간 사용률").assertDoesNotExist()
+        compose.runOnIdle {
+            cloudAccess.observe(owner.uid, plan)
+            cloudAccess.endPlanLookup(owner.uid)
+        }
         compose.onNodeWithText("클라우드 저장공간").performScrollTo().assertIsDisplayed()
+        checking.assertDoesNotExist()
         val used = Formatter.formatShortFileSize(compose.activity, usedBytes)
         val quota = Formatter.formatShortFileSize(compose.activity, product.quotaBytes)
         compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
@@ -284,13 +295,24 @@ class ReferenceNavigationFlowTest {
         }
 
         tab("정리").performClick()
+        val pending = CompletableDeferred<Unit>()
         compose.runOnIdle {
+            pendingOverview.set(pending)
             serverPlan.set(plan.copy(usedBytes = updatedBytes))
             usageRevision.value++
         }
-        tab("홈").performClick()
+        try {
+            tab("홈").performClick()
+            compose.waitUntil(timeoutMillis = 5_000) { connection.storageUsage.read.value?.refreshing == true }
+            checking.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
+        } finally {
+            pendingOverview.set(null)
+            pending.complete(Unit)
+        }
         val updated = Formatter.formatShortFileSize(compose.activity, updatedBytes)
         compose.onNodeWithText("$updated / $quota (30%)").performScrollTo().assertIsDisplayed()
+        checking.assertDoesNotExist()
         tab("클라우드").performClick()
         compose.onNodeWithText("일반 보관함의 검증 항목 3개").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(2, storageReads.get()) }
@@ -298,6 +320,12 @@ class ReferenceNavigationFlowTest {
 
         compose.runOnIdle { accountBackend.account.value = CloudAccountIdentity("other", null, null) }
         compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
+        compose.runOnIdle {
+            cloudAccess.observe("other", plan.copy(activeProductId = null, activeBasePlanId = null, quotaBytes = 0L))
+            cloudAccess.beginPlanLookup("other")
+        }
+        checking.assertDoesNotExist()
+        compose.runOnIdle { cloudAccess.endPlanLookup("other") }
         compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
     }
 
@@ -305,7 +333,7 @@ class ReferenceNavigationFlowTest {
         val cloudStorage = mutableStateOf(CloudSubscriptionStorageUsage(0L, 10_000_000_000L, Long.MAX_VALUE))
         val deviceState = AppUiState(access = MediaAccess.FULL, totalStorageBytes = 128L, freeStorageBytes = 32L)
         compose.setContent {
-            GalliPickTheme { HomeScreen(deviceState, {}, {}, {}, {}, cloudStorage = cloudStorage.value) }
+            GalliPickTheme { HomeScreen(deviceState, {}, {}, {}, {}, cloudStorage = HomeCloudStorage(cloudStorage.value)) }
         }
 
         val usages = listOf(
