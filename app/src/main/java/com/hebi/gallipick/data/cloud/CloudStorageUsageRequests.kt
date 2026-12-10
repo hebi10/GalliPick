@@ -27,7 +27,7 @@ internal class CloudStorageUsageRequests(
     private val scope: CoroutineScope,
     private val load: suspend (uid: String, detailed: Boolean) -> CloudBillingPlan?,
 ) {
-    private data class Account(val uid: String, val generation: Long)
+    private data class Account(val uid: String, val generation: Long, val appSession: Long)
     private enum class Reason { OPEN, REFRESH, USAGE_CHANGED, DELETION }
     private data class CompletedRead(
         val account: Account,
@@ -44,6 +44,7 @@ internal class CloudStorageUsageRequests(
     private var overviewAccount: Account? = null
     private var completedRead: CompletedRead? = null
     private var completedReads = 0L
+    private var appSession = 0L
     private var lastDeletion: Pair<Account, Long>? = null
 
     init {
@@ -67,6 +68,14 @@ internal class CloudStorageUsageRequests(
         }
     }
 
+    fun endAppSession() {
+        appSession++
+        overviewAccount = null
+        completedRead = null
+        currentRead.value = null
+        lastDeletion = null
+    }
+
     fun openOverview(uid: String): Job? = requestOverview(uid, Reason.OPEN)
 
     fun refreshOverview(uid: String): Job? = requestOverview(uid, Reason.REFRESH)
@@ -88,7 +97,7 @@ internal class CloudStorageUsageRequests(
     private fun currentAccount(): Account? {
         val status = session.status.value
         if (status.operation != null) return null
-        return session.account.value?.uid?.let { Account(it, status.generation) }
+        return session.account.value?.uid?.let { Account(it, status.generation, appSession) }
     }
 
     private fun request(account: Account, reason: Reason, changedRevision: Long = 0L): Job {

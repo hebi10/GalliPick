@@ -238,6 +238,11 @@ class MainActivity : ComponentActivity() {
         refreshMediaAccess()
     }
 
+    override fun onDestroy() {
+        if (isFinishing) (application as GalliPickApplication).cloudAccount?.storageUsage?.endAppSession()
+        super.onDestroy()
+    }
+
     private fun refreshMediaAccess() {
         val access = mediaAccess()
         val canReselectPhotos = Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)

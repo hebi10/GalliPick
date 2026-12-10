@@ -56,6 +56,24 @@ class CloudStorageUsageRequestsTest {
         assertEquals(100L, snapshot?.subscriptionStorageFor("owner", now)?.usedBytes)
     }
 
+    @Test fun aNewAppSessionLoadsOverviewAgainEvenWhenTheProcessSurvives() = runTest {
+        var reads = 0
+        val storage = CloudStorageUsageRequests(session, access, revision, backgroundScope) { _, _ ->
+            reads++
+            plan
+        }
+        storage.openOverview("owner")
+        runCurrent()
+        storage.openOverview("owner")
+        runCurrent()
+        assertEquals(1, reads)
+
+        storage.endAppSession()
+        storage.openOverview("owner")
+        runCurrent()
+        assertEquals(2, reads)
+    }
+
     @Test fun aCloudMutationRefreshesOneSnapshotForHomeAndOverview() = runTest {
         var reads = 0
         var serverPlan = plan
