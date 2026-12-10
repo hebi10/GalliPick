@@ -5,12 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,10 +16,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -85,16 +79,22 @@ internal fun cloudOverviewUsage(
         breakdown, quotaLabel, reportBreakdownStatus = true)
 }
 
+internal data class CloudOverviewStorageState(
+    val usage: CloudOverviewUsage?,
+    val checking: Boolean,
+    val error: Exception?,
+    val accessDenied: Boolean,
+    val checkoutPreparing: Boolean,
+) {
+    val canRefresh: Boolean get() = !accessDenied && (checking || usage != null || error != null)
+}
+
 @Composable
-internal fun CloudOverviewStorageCard(
+internal fun observeCloudOverviewStorage(
     connection: CloudAccountConnection,
     uid: String,
-    showLibraryStatus: Boolean,
-) {
-    if (connection.billing == null) {
-        if (showLibraryStatus) CloudAccountCard { CloudStatusMessage("이 빌드에서 보관함 이용 상태를 확인할 수 없습니다.") }
-        return
-    }
+): CloudOverviewStorageState? {
+    if (connection.billing == null) return null
     val storage = connection.storageUsage
     val latestObservation by storage.observations.collectAsStateWithLifecycle()
     val latestRead by storage.read.collectAsStateWithLifecycle()
@@ -111,6 +111,16 @@ internal fun CloudOverviewStorageCard(
     }
     val checking = read?.refreshing == true || read == null && !detailsLoaded && error == null
     val checkoutPreparing = production && plan != null && (!plan.enabled || !plan.cloudCheckoutAllowed)
+    return CloudOverviewStorageState(usage, checking, error, accessDenied, checkoutPreparing)
+}
+
+@Composable
+internal fun CloudOverviewStorageCard(state: CloudOverviewStorageState?, showLibraryStatus: Boolean) {
+    if (state == null) {
+        if (showLibraryStatus) CloudAccountCard { CloudStatusMessage("이 빌드에서 보관함 이용 상태를 확인할 수 없습니다.") }
+        return
+    }
+    val (usage, checking, error, accessDenied, checkoutPreparing) = state
     val context = LocalContext.current
 
     CloudAccountCard {
@@ -126,22 +136,6 @@ internal fun CloudOverviewStorageCard(
                     usage.quotaBytes?.let { bytes ->
                         val quota = Formatter.formatShortFileSize(context, bytes)
                         Text("${usage.quotaLabel} $quota", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-            if (!accessDenied && (checking || usage != null || error != null)) {
-                IconButton(
-                    onClick = { storage.refreshOverview(uid) },
-                    enabled = !checking,
-                    modifier = Modifier.size(GalliUiMetrics.touchTarget).semantics {
-                        contentDescription = "저장공간 사용량 새로고침"
-                        if (checking) stateDescription = "새로고침 중"
-                    },
-                ) {
-                    if (checking) {
-                        CircularProgressIndicator(Modifier.size(20.dp), color = Muted, strokeWidth = 2.dp)
-                    } else {
-                        GalliIcon(Icons.Outlined.Refresh, null, Modifier.size(23.dp))
                     }
                 }
             }

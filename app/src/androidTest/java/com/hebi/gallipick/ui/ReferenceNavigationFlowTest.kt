@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -89,6 +90,20 @@ class ReferenceNavigationFlowTest {
     private val tabMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
     private fun tab(label: String) = compose.onNode(tabMatcher and hasText(label))
     private fun screenTitle(label: String) = compose.onNode(hasText(label) and !tabMatcher)
+
+    private fun saveRefreshHeaderScreenshot(name: String) {
+        val path = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
+        val directory = File(path)
+        check(directory.isDirectory || directory.mkdirs())
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        try {
+            File(directory, "$name.png").outputStream().use { output ->
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+            }
+        } finally {
+            image.recycle()
+        }
+    }
 
     @Test fun photoAnalysisControlErrorsLeaveDuplicateScanIntact() = runBlocking {
         val repository = (compose.activity.application as GalliPickApplication).repository
@@ -283,9 +298,17 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, storageReads.get()) }
 
-        repeat(3) {
+        tab("파일").performClick()
+        val filesRefresh = compose.onNodeWithContentDescription("새로고침")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        saveRefreshHeaderScreenshot("files-refresh-header")
+        repeat(3) { visit ->
             tab("클라우드").performClick()
             compose.onNodeWithText("일반 보관함의 검증 항목 2개").performScrollTo().assertIsDisplayed()
+            val cloudRefresh = compose.onNodeWithContentDescription("저장공간 사용량 새로고침")
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(filesRefresh, cloudRefresh)
+            if (visit == 0) saveRefreshHeaderScreenshot("cloud-refresh-header")
             tab("홈").performClick()
             compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
         }
@@ -470,7 +493,11 @@ class ReferenceNavigationFlowTest {
             remoteCatalog.set(catalog.replace("library-video.mp4", refreshedVideo))
             val refreshReady = CountDownLatch(1)
             waitingCatalog.set(refreshReady)
-            compose.onNodeWithContentDescription("새로고침").assertIsDisplayed().performClick()
+            val refresh = compose.onNodeWithContentDescription("새로고침")
+            val refreshBounds = refresh.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithContentDescription("기기와 클라우드 미디어 파일 목록").performTouchInput { swipeUp() }
+            assertEquals(refreshBounds, refresh.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            refresh.performClick()
             try {
                 compose.waitUntil(timeoutMillis = 5_000) {
                     compose.onAllNodesWithTag("cloud-catalog-loading").fetchSemanticsNodes().isNotEmpty()

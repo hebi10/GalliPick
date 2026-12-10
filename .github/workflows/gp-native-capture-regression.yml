@@ -52,7 +52,7 @@ jobs:
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#meteredConnectionsOfferExplicitThumbnailPermission,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#meteredConnectionsSkipThumbnailPromptForPendingAndVerifiedDeviceCopies,
         com.hebi.gallipick.ui.CloudScreenNavigationTest#filesCheckoutShowsCloudPlansBeforeSignInAndReturnsToFiles,
-        com.hebi.gallipick.ui.CloudScreenNavigationTest#storageRefreshStaysInCardHeaderAndKeepsValuesUntilUpdated
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#storageRefreshStaysInTabHeaderAndKeepsValuesUntilUpdated
     steps:
       - uses: actions/checkout@v4
         with:
