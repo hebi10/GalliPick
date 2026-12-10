@@ -231,7 +231,7 @@ def capture_ui_failure(reason, hierarchy=None, last_error=None):
 
 def smoke_test():
     # Recovery is permitted only here, never for a timed launch or an app ANR.
-    wait_for_control("GalliPick", recover_launcher=True)
+    wait_for_control("갤러리픽", recover_launcher=True)
     for label in ("파일", "파일 조건 선택", "필터 닫기"):
         x, y = wait_for_control(label)
         adb("shell", "input", "tap", str(x), str(y))
