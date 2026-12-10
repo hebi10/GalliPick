@@ -1,12 +1,15 @@
 package com.hebi.gallipick.ui
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -21,11 +24,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -86,12 +91,18 @@ internal fun DuplicateCompareContent(
     val photos = ordered.filter { it.kind == MediaKind.PHOTO }
     var compareAB by rememberSaveable(group.hash) { mutableStateOf(false) }
     var showAdvanced by rememberSaveable(group.hash) { mutableStateOf(false) }
-    var secondUri by rememberSaveable(group.hash) { mutableStateOf(photos.getOrNull(1)?.uri.orEmpty()) }
-    var editingSlotA by rememberSaveable(group.hash) { mutableStateOf(false) }
-    val firstPhoto = photos.firstOrNull { it.uri == focusedUri } ?: photos.firstOrNull()
+    var firstUri by rememberSaveable(group.hash) { mutableStateOf<String?>(null) }
+    var secondUri by rememberSaveable(group.hash) { mutableStateOf<String?>(null) }
+    var showPhotoPicker by rememberSaveable(group.hash) { mutableStateOf(false) }
+    val defaultFirst = photos.firstOrNull { it.uri == roles.keeper.uri } ?: photos.firstOrNull()
+    val defaultSecond = photos.firstOrNull { it.uri != defaultFirst?.uri && it.uri in roles.candidateUris }
+        ?: photos.firstOrNull { it.uri != defaultFirst?.uri }
+    val firstPhoto = photos.firstOrNull { it.uri == firstUri } ?: defaultFirst
     val secondPhoto = photos.firstOrNull { it.uri == secondUri && it.uri != firstPhoto?.uri }
+        ?: defaultSecond?.takeIf { it.uri != firstPhoto?.uri }
         ?: photos.firstOrNull { it.uri != firstPhoto?.uri }
     val showingAB = compareAB && firstPhoto != null && secondPhoto != null
+    val comparisonScroll = key(showingAB) { rememberScrollState() }
     val rowState = rememberLazyListState()
     LaunchedEffect(roles.keeper.uri, initialItemUri) { rowState.scrollToItem(focusedIndex) }
     val coordinator = remember(group.hash) { PreviewPlaybackCoordinator() }
@@ -129,9 +140,16 @@ internal fun DuplicateCompareContent(
         Column(Modifier.fillMaxSize().padding(horizontal = pagePadding)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("중복 파일 비교", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                if (photos.size >= 2) TextButton(onClick = { compareAB = !showingAB },
+                if (photos.size >= 2) TextButton(onClick = {
+                    if (!showingAB) {
+                        firstUri = defaultFirst?.uri
+                        secondUri = defaultSecond?.uri
+                    }
+                    showPhotoPicker = false
+                    compareAB = !showingAB
+                },
                     modifier = Modifier.semantics { contentDescription = "중복 A/B 사진 비교 전환" }) {
-                    Text(if (showingAB) "한 장 보기" else "A/B 비교")
+                    Text(if (showingAB) "한 장 보기" else "두 장 비교")
                 }
                 IconAction("비교 닫기", Icons.Outlined.Close, onClick = { coordinator.pauseActive(); onDismiss() })
             }
@@ -141,71 +159,54 @@ internal fun DuplicateCompareContent(
                 color = Muted,
                 modifier = Modifier.semantics { contentDescription = "중복 결과 확인 중" },
             )
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                Text(
-                    if (showingAB) "사진 A·B · 아래에서 교체할 사본을 고르세요"
-                    else "사본 ${focusedIndex + 1} / ${ordered.size} · 다른 사본을 눌러 비교",
-                    style = MaterialTheme.typography.bodySmall, color = Muted,
-                    modifier = Modifier.padding(bottom = 8.dp))
-                LazyRow(
-                    Modifier.fillMaxWidth().semantics { contentDescription = "중복 파일 가로 비교 목록" },
-                    state = rowState,
-                    horizontalArrangement = Arrangement.spacedBy(cardSpacing),
-                    contentPadding = PaddingValues(vertical = 4.dp, horizontal = stripPadding),
-                ) {
-                    itemsIndexed(ordered, key = { _, item -> item.uri }) { index, item ->
-                        val active = focused.uri == item.uri
-                        val path = item.relativePath.ifBlank { "기본 폴더" }
-                        Column(
-                            Modifier.width(cardWidth)
-                                .border(if (active) 2.dp else 1.dp, if (active) Primary else Line, RoundedCornerShape(10.dp))
-                                .plainClick(action = {
-                                    coordinator.pauseActive()
-                                    if (showingAB && item.kind == MediaKind.PHOTO && !editingSlotA) {
-                                        if (item.uri != firstPhoto?.uri) secondUri = item.uri
-                                    } else {
-                                        if (showingAB && item.uri == secondPhoto?.uri) {
-                                            secondUri = firstPhoto?.uri.orEmpty()
-                                        }
-                                        if (item.kind == MediaKind.VIDEO) compareAB = false
+            Column(Modifier.weight(1f).fillMaxWidth().testTag("duplicate-comparison-content").verticalScroll(comparisonScroll)) {
+                if (!showingAB) {
+                    Text("사본 ${focusedIndex + 1} / ${ordered.size} · 다른 사본을 눌러 비교",
+                        style = MaterialTheme.typography.bodySmall, color = Muted,
+                        modifier = Modifier.padding(bottom = 8.dp))
+                    LazyRow(
+                        Modifier.fillMaxWidth().semantics { contentDescription = "중복 파일 가로 비교 목록" },
+                        state = rowState,
+                        horizontalArrangement = Arrangement.spacedBy(cardSpacing),
+                        contentPadding = PaddingValues(vertical = 4.dp, horizontal = stripPadding),
+                    ) {
+                        itemsIndexed(ordered, key = { _, item -> item.uri }) { index, item ->
+                            val active = focused.uri == item.uri
+                            val path = item.relativePath.ifBlank { "기본 폴더" }
+                            val status = roles.comparisonLabel(item, selectedUris)
+                            Column(
+                                Modifier.width(cardWidth)
+                                    .border(if (active) 2.dp else 1.dp, if (active) Primary else Line, RoundedCornerShape(10.dp))
+                                    .plainClick(action = {
+                                        coordinator.pauseActive()
                                         focusedUri = item.uri
-                                    }
-                                })
-                                .padding(4.dp)
-                                .semantics {
-                                    contentDescription = "${item.displayName} 비교 대상"
-                                    stateDescription = "사본 ${index + 1} / ${ordered.size}, $path, " +
-                                        if (active) "현재 보고 있는 파일" else roles.label(item, selectedUris)
-                                },
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            MediaThumbnail(item, Modifier.fillMaxWidth().height(thumbnailHeight))
-                            Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium)
-                            Text(path.trimEnd('/'), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall, color = Muted)
-                            Text(roles.label(item, selectedUris), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (active) Primary else Muted)
+                                    })
+                                    .padding(4.dp)
+                                    .semantics {
+                                        contentDescription = "${item.displayName} 비교 대상"
+                                        stateDescription = "사본 ${index + 1} / ${ordered.size}, $path, " +
+                                            if (active) "현재 보고 있는 파일" else status
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                MediaThumbnail(item, Modifier.fillMaxWidth().height(thumbnailHeight))
+                                Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelMedium)
+                                Text(path.trimEnd('/'), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                                Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) Primary else Muted)
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 if (showingAB && firstPhoto != null && secondPhoto != null) {
                     if (!pinDecision) chooser()
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("교체할 사진", style = MaterialTheme.typography.labelMedium, color = Muted)
-                        TextButton(onClick = { editingSlotA = true },
-                            modifier = Modifier.semantics { contentDescription = "중복 A 슬롯 선택" }) {
-                            Text(if (editingSlotA) "A 선택 중" else "사진 A",
-                                color = if (editingSlotA) Primary else Muted)
-                        }
-                        TextButton(onClick = { editingSlotA = false },
-                            modifier = Modifier.semantics { contentDescription = "중복 B 슬롯 선택" }) {
-                            Text(if (!editingSlotA) "B 선택 중" else "사진 B",
-                                color = if (!editingSlotA) Primary else Muted)
-                        }
+                    if (photos.size > 2) {
+                        ActionButton("비교할 사진 변경", { showPhotoPicker = true })
+                        Spacer(Modifier.height(8.dp))
                     }
                     ABPhotoComparison(
                         a = firstPhoto, b = secondPhoto,
@@ -219,7 +220,8 @@ internal fun DuplicateCompareContent(
                         onChooseKeeper = { item -> onChooseKeeper(group, item.uri) },
                         onProtect = { item -> onProtect(item, !item.isProtected) },
                         canProtect = { item -> !item.hasFolderProtection(roles.protectedFolders) },
-                        statusLabel = { item -> roles.label(item, selectedUris) },
+                        statusLabel = { item -> roles.comparisonLabel(item, selectedUris) },
+                        duplicateControls = true,
                     )
                 } else key(focused.uri, focused.fingerprint, focused.volumeVersion) {
                     DuplicateComparePanel(
@@ -253,6 +255,74 @@ internal fun DuplicateCompareContent(
             if (pinDecision) Box(Modifier.padding(vertical = 8.dp)) { chooser() }
         }
     }
+    if (showPhotoPicker && showingAB && photos.size > 2 && firstPhoto != null && secondPhoto != null) {
+        DuplicatePhotoPicker(
+            photos, firstPhoto, secondPhoto, onDismiss = { showPhotoPicker = false },
+            onChoose = { left, item ->
+                if (left) {
+                    if (item.uri == secondPhoto.uri) secondUri = firstPhoto.uri
+                    firstUri = item.uri
+                } else {
+                    if (item.uri == firstPhoto.uri) firstUri = secondPhoto.uri
+                    secondUri = item.uri
+                }
+                showPhotoPicker = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun DuplicatePhotoPicker(
+    photos: List<MediaItem>,
+    first: MediaItem,
+    second: MediaItem,
+    onDismiss: () -> Unit,
+    onChoose: (Boolean, MediaItem) -> Unit,
+) {
+    var left by rememberSaveable { mutableStateOf(true) }
+    val selectedUri = if (left) first.uri else second.uri
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("비교할 사진 변경") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("왼쪽 사진", { left = true },
+                        Modifier.weight(1f).fillMaxHeight().semantics { selected = left }, filled = left)
+                    ActionButton("오른쪽 사진", { left = false },
+                        Modifier.weight(1f).fillMaxHeight().semantics { selected = !left }, filled = !left)
+                }
+                LazyColumn(Modifier.heightIn(max = 248.dp)) {
+                    items(photos, key = { it.uri }) { item ->
+                        val chosen = item.uri == selectedUri
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+                                .selectable(chosen, role = Role.RadioButton, onClick = { onChoose(left, item) })
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = chosen, onClick = null, modifier = Modifier.padding(end = 10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.displayName, style = MaterialTheme.typography.labelLarge)
+                                Text(item.relativePath.ifBlank { "기본 폴더" }, style = MaterialTheme.typography.bodySmall,
+                                    color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextAction("닫기", onDismiss) },
+    )
+}
+
+private fun DuplicateRoles.comparisonLabel(item: MediaItem, selected: Set<String>): String = when {
+    item.uri == keeper.uri -> label(item, selected)
+    item.hasFolderProtection(protectedFolders) -> "폴더 보호로 제외됨"
+    item.isProtected -> "정리에서 제외됨"
+    item.uri in candidateUris && item.uri in selected -> "휴지통 대상 · 선택됨"
+    else -> label(item, selected)
 }
 
 @Composable
@@ -303,7 +373,7 @@ private fun DuplicateKeeperActions(
                         Box(Modifier.size(GalliUiMetrics.touchTarget), contentAlignment = Alignment.Center) {
                             SelectionIndicator(selected, actionsEnabled)
                         }
-                        Text(if (selected) "정리 후보 · 선택됨" else "정리 후보로 선택",
+                        Text(if (selected) "선택 해제" else "휴지통 대상에 추가",
                             style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -336,7 +406,7 @@ private fun DuplicateComparePanel(
             val metadataBeside = maxWidth >= 560.dp * fontScale.coerceAtMost(1.4f)
             val header: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(roles.label(item, selectedUris), style = MaterialTheme.typography.labelLarge, color = Muted)
+                    Text(roles.comparisonLabel(item, selectedUris), style = MaterialTheme.typography.labelLarge, color = Muted)
                     Text(item.displayName, style = MaterialTheme.typography.titleSmall)
                     Text(item.relativePath.ifBlank { "기본 폴더" }, style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
@@ -349,22 +419,15 @@ private fun DuplicateComparePanel(
                     val dateField = if (item.dateTakenMs > 0) DateField.CAPTURED else DateField.ADDED
                     Text("${dateFieldLabel(dateField)} ${dateLabel(item.capturedAt)}", style = MaterialTheme.typography.bodySmall)
                     if (!candidate) Text(roles.reason(item), style = MaterialTheme.typography.bodySmall, color = Muted)
-                    else Text(if (selected) "정리 대상으로 선택했습니다. 아직 휴지통으로 이동하지 않았습니다." else "남길 파일을 확인한 뒤 필요한 사본만 정리 대상으로 선택하세요.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    else if (selected) Text("휴지통 이동은 결과 화면에서 한 번 더 확인합니다.",
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
                     HorizontalDivider(color = Line)
-                    TextButton(onClick = onProtect,
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$slot ${if (item.isProtected) "보호 해제" else "보호"}" },
-                        enabled = !folderProtected && actionsEnabled) {
-                        Text(if (folderProtected) "폴더 보호 중" else if (item.isProtected) "파일 보호 해제" else "이 파일 보호")
-                    }
-                    TextButton(onClick = onOpen, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$slot 외부 앱에서 파일 열기" }) {
-                        GalliIcon(Icons.Outlined.OpenInNew, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp)); Text("외부 앱에서 파일 열기")
-                    }
+                    DuplicateFileActions(item, folderProtected, actionsEnabled, onProtect, onOpen, actionContext = slot)
                 }
             }
             val preview: @Composable (Modifier) -> Unit = { previewModifier ->
                 if (item.kind == MediaKind.VIDEO) VideoPreview(item, previewModifier, coordinator = coordinator, controlLabel = slot)
-                else PhotoPreview(item, previewModifier, compact = true)
+                else PhotoPreview(item, previewModifier, compact = true, scrollingGestures = true)
             }
             Column(Modifier.fillMaxWidth()) {
                 if (metadataBeside) {
@@ -384,6 +447,43 @@ private fun DuplicateComparePanel(
                     if (decision != null) Box(Modifier.padding(8.dp)) { decision() }
                     details(Modifier.fillMaxWidth())
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DuplicateFileActions(
+    item: MediaItem,
+    folderProtected: Boolean,
+    actionsEnabled: Boolean,
+    onExclude: () -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    actionContext: String? = null,
+) {
+    val exclusionLabel = when {
+        folderProtected -> "폴더 보호로 제외됨"
+        item.isProtected -> "제외 해제"
+        else -> "정리에서 제외"
+    }
+    val openLabel = "다른 앱에서 열기"
+    val buttons: @Composable (Modifier) -> Unit = { button ->
+        ActionButton(exclusionLabel, onExclude,
+            button.semantics { if (actionContext != null) contentDescription = "$actionContext $exclusionLabel" },
+            enabled = actionsEnabled && !folderProtected, labelStyle = MaterialTheme.typography.labelMedium)
+        ActionButton(openLabel, onOpen,
+            button.semantics { if (actionContext != null) contentDescription = "$actionContext $openLabel" },
+            icon = Icons.Outlined.OpenInNew, labelStyle = MaterialTheme.typography.labelMedium)
+    }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (maxWidth >= 304.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                buttons(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                buttons(Modifier.fillMaxWidth())
             }
         }
     }

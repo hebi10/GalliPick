@@ -54,7 +54,7 @@ class AdaptiveMediaReviewTest {
         compose.onNodeWithContentDescription("중복 파일 가로 비교 목록").assertIsDisplayed()
         compose.onNodeWithContentDescription("선택 파일 파일 비교 패널").assertIsDisplayed()
         focusComparisonFile("protected.mp4")
-        compose.onNode(hasText("남길 파일 · 보호됨") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertIsDisplayed()
+        compose.onNode(hasText("정리에서 제외됨") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertIsDisplayed()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
         saveScreenshot("duplicate-compare-wide-dark")
     }
@@ -83,9 +83,9 @@ class AdaptiveMediaReviewTest {
         compose.onNodeWithContentDescription("A 사진 미리보기").assertExists()
         compose.onNodeWithContentDescription("B 사진 미리보기").assertExists()
         compose.runOnIdle { assertTrue(selected.value.isEmpty()) }
-        compose.onNodeWithText("B 정리 후보 선택").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("B 휴지통 대상에 추가").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(setOf(other.uri), selected.value) }
-        compose.onNodeWithText("B 남길 기준 파일로 지정").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("B 이 파일 남기기").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(other.uri, keeper.value)
             assertTrue(selected.value.isEmpty())
@@ -165,7 +165,7 @@ class AdaptiveMediaReviewTest {
             }
             compose.runOnIdle { assertFalse(selected) }
             saveScreenshot("12-a-ab-real-side-by-side")
-            compose.onNodeWithContentDescription("슬라이더 비교 모드").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("겹쳐 보기 비교 모드").performScrollTo().performClick()
             compose.onNodeWithContentDescription("A/B 슬라이더 위치").assertExists()
             saveScreenshot("12-a-ab-real-slider")
             compose.onNodeWithContentDescription("A/B 전체 화면").performScrollTo().performClick()
@@ -180,7 +180,7 @@ class AdaptiveMediaReviewTest {
                 }
             }
             saveScreenshot("ab-fullscreen-real-side", compose.onNodeWithTag("AB-fullscreen"))
-            compose.onNodeWithContentDescription("전체 화면 슬라이더 비교 모드").performClick()
+            compose.onNodeWithContentDescription("전체 화면 겹쳐 보기 비교 모드").performClick()
             compose.onNodeWithTag("AB-fullscreen-slider").assertExists()
             saveScreenshot("ab-fullscreen-real-slider", compose.onNodeWithTag("AB-fullscreen"))
             compose.onNodeWithContentDescription("A/B 전체 화면 닫기").performClick()
@@ -274,7 +274,7 @@ class AdaptiveMediaReviewTest {
             focusComparisonFile(files[1].displayName)
             scrollComparisonControlIntoView("선택 파일 남길 파일로 지정")
                 .assertIsDisplayed().assertIsEnabled()
-            scrollComparisonControlIntoView("선택 파일 보호")
+            scrollComparisonControlIntoView("선택 파일 정리에서 제외")
                 .assertIsDisplayed().assertIsEnabled()
         } finally {
             samples.forEach { sample -> context.contentResolver.delete(sample.uri, null, null) }
@@ -312,7 +312,7 @@ class AdaptiveMediaReviewTest {
             }
         } }
         focusComparisonFile("second-protected.mp4")
-        compose.onNode(hasText("남길 파일 · 보호됨") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertIsDisplayed()
+        compose.onNode(hasText("정리에서 제외됨") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertIsDisplayed()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
         focusComparisonFile("first-protected.mp4")
         compose.runOnIdle { assertFalse(changed) }
@@ -374,6 +374,12 @@ class AdaptiveMediaReviewTest {
             compose.onNodeWithContentDescription("사진 미리보기: ${files[1].displayName}")
                 .assertHeightIsAtLeast(250.dp)
             compose.onNodeWithText("파일 정보").performScrollTo().assertIsDisplayed()
+            val exclusion = scrollComparisonControlIntoView("선택 파일 정리에서 제외")
+            val external = compose.onNodeWithContentDescription("선택 파일 다른 앱에서 열기").assertIsDisplayed()
+            val exclusionBounds = exclusion.fetchSemanticsNode().boundsInRoot
+            val externalBounds = external.fetchSemanticsNode().boundsInRoot
+            assertEquals(exclusionBounds.top, externalBounds.top, .5f)
+            assertEquals(exclusionBounds.height, externalBounds.height, .5f)
             scrollComparisonControlIntoView("선택 파일 남길 파일로 지정").assertIsEnabled()
             val scrolls = compose.onAllNodes(
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
@@ -425,10 +431,10 @@ class AdaptiveMediaReviewTest {
         } }
         focusComparisonFile("second.mp4")
         scrollComparisonControlIntoView("선택 파일 정리 후보 선택").assertIsOn()
-        scrollComparisonControlIntoView("선택 파일 보호").performClick()
-        compose.onNode(hasText("남길 파일 · 보호됨") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertIsDisplayed()
+        scrollComparisonControlIntoView("선택 파일 정리에서 제외").performClick()
+        compose.onNode(hasText("정리에서 제외됨") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertIsDisplayed()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
-        compose.onNodeWithContentDescription("선택 파일 보호 해제").assertIsEnabled()
+        compose.onNodeWithContentDescription("선택 파일 제외 해제").assertIsEnabled()
         compose.runOnIdle { assertEquals(original.items[1].uri, changed) }
     }
 
@@ -462,11 +468,11 @@ class AdaptiveMediaReviewTest {
             }
         } }
         focusComparisonFile("second.mp4")
-        scrollComparisonControlIntoView("선택 파일 보호").assertIsEnabled().performClick()
+        scrollComparisonControlIntoView("선택 파일 정리에서 제외").assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(pending.value) }
         compose.onNodeWithContentDescription("비교 닫기").assertIsDisplayed()
         compose.onNodeWithContentDescription("중복 결과 확인 중").assertIsDisplayed()
-        scrollComparisonControlIntoView("선택 파일 보호 해제").assertIsNotEnabled()
+        scrollComparisonControlIntoView("선택 파일 제외 해제").assertIsNotEnabled()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
         saveScreenshot("duplicate-compare-pending-short-large-text")
     }
@@ -625,7 +631,7 @@ class AdaptiveMediaReviewTest {
             }
             scrollComparisonControlIntoView(play).performClick()
             compose.onNodeWithContentDescription("선택 파일 영상 일시정지").assertExists()
-            scrollComparisonControlIntoView("선택 파일 외부 앱에서 파일 열기").performClick()
+            scrollComparisonControlIntoView("선택 파일 다른 앱에서 열기").performClick()
             compose.onNodeWithContentDescription(play).assertExists()
             compose.runOnIdle { assertEquals(group.items[1].uri, openedUri) }
         } finally { clips.forEach(File::delete) }
