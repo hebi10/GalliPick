@@ -8,8 +8,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -127,6 +129,10 @@ class CleanupHistoryScreenTest {
         compose.onNodeWithText("휴지통·복원").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, opened) }
         assertRowText("move", "요청 3개 중 2개 이동", "옮긴 파일 용량 ${bytesLabel(4096)}")
+        val resultLayout = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("요청 3개 중 2개 이동")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(resultLayout) }
+        assertEquals(1, resultLayout.single().lineCount)
 
         val moveOptions = compose.onNodeWithContentDescription("휴지통 이동 기록 더보기").assertIsDisplayed()
         val rowBounds = row("move").fetchSemanticsNode().boundsInRoot

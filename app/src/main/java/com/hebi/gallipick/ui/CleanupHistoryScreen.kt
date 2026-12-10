@@ -150,27 +150,30 @@ private fun CleanupHistoryRow(entry: CleanupHistoryEntry, zone: ZoneId, onDelete
         Modifier.fillMaxWidth().testTag("cleanup-history-entry-${entry.id}").padding(vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.size(36.dp).background(Panel, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(top = 6.dp).size(36.dp).background(Panel, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center) {
             GalliIcon(if (restore) Icons.Outlined.Restore else Icons.Outlined.DeleteOutline, null,
                 Modifier.size(20.dp), tint = Ink)
         }
         Column(
-            Modifier.weight(1f).padding(start = 12.dp, top = 1.dp),
+            Modifier.weight(1f).padding(start = 12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                HistoryOptions(
+                    description = "$title 기록 더보기",
+                    actionLabel = "기록 삭제",
+                    onDelete = onDelete,
+                    modifier = Modifier.testTag("cleanup-history-entry-options-${entry.id}"),
+                )
+            }
             Text(result, style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(time, color = Muted, style = MaterialTheme.typography.bodySmall)
                 Text("$amount ${bytesLabel(entry.confirmedBytes)}", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        HistoryOptions(
-            description = "$title 기록 더보기",
-            actionLabel = "기록 삭제",
-            onDelete = onDelete,
-            modifier = Modifier.testTag("cleanup-history-entry-options-${entry.id}"),
-        )
     }
 }
 
