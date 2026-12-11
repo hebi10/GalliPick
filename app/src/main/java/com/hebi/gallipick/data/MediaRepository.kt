@@ -38,6 +38,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal enum class PhotoCheckpointResult {
+    SAVED,
+    STALE_ITEM,
+    INACTIVE_SESSION,
+}
+
 /** Local-only media catalog. The system remains the authority for every destructive action. */
 class MediaRepository(context: Context) {
     internal val appContext: Context = context.applicationContext
@@ -188,17 +194,21 @@ class MediaRepository(context: Context) {
         true
     }
 
-    internal suspend fun saveOcrIndexIfCurrent(token: String, entry: CachedOcrIndex): Boolean =
+    internal suspend fun saveOcrIndexIfCurrent(token: String, entry: CachedOcrIndex): PhotoCheckpointResult =
         Coordinator.controlMutex.withLock {
-            val session = dao.ocrSession() ?: return@withLock false
-            if (session.token != token || session.phase != OcrPhase.RUNNING.name) return@withLock false
+            val session = dao.ocrSession() ?: return@withLock PhotoCheckpointResult.INACTIVE_SESSION
+            if (session.token != token || session.phase != OcrPhase.RUNNING.name) {
+                return@withLock PhotoCheckpointResult.INACTIVE_SESSION
+            }
             database.withTransaction {
-                val item = dao.media(entry.uri) ?: return@withTransaction false
-                if (item.kind != "PHOTO" || item.isTrashed ||
+                val item = dao.media(entry.uri)
+                if (item == null || item.kind != "PHOTO" || item.isTrashed ||
                     entry.fingerprint != item.fingerprint || entry.volumeVersion.isBlank() ||
-                    dao.volumeVersion(item.volume) != entry.volumeVersion) return@withTransaction false
+                    dao.volumeVersion(item.volume) != entry.volumeVersion) {
+                    return@withTransaction PhotoCheckpointResult.STALE_ITEM
+                }
                 dao.putOcrIndex(entry)
-                true
+                PhotoCheckpointResult.SAVED
             }
         }
 
@@ -274,16 +284,21 @@ class MediaRepository(context: Context) {
             true
         }
 
-    internal suspend fun savePhotoHashIfCurrent(token: String, hash: CachedPhotoHash): Boolean =
+    internal suspend fun savePhotoHashIfCurrent(token: String, hash: CachedPhotoHash): PhotoCheckpointResult =
         Coordinator.controlMutex.withLock {
-            if (dao.photoAnalysisSession()?.token != token) return@withLock false
+            val session = dao.photoAnalysisSession() ?: return@withLock PhotoCheckpointResult.INACTIVE_SESSION
+            if (session.token != token || session.phase != PhotoAnalysisPhase.RUNNING.name) {
+                return@withLock PhotoCheckpointResult.INACTIVE_SESSION
+            }
             database.withTransaction {
                 val item = dao.media(hash.uri)
                 if (item == null || item.isTrashed || item.kind != com.hebi.gallipick.domain.MediaKind.PHOTO.name ||
                     item.fingerprint != hash.fingerprint || hash.volumeVersion.isBlank() ||
-                    dao.volumeVersion(item.volume) != hash.volumeVersion) return@withTransaction false
+                    dao.volumeVersion(item.volume) != hash.volumeVersion) {
+                    return@withTransaction PhotoCheckpointResult.STALE_ITEM
+                }
                 dao.putPhotoHash(hash)
-                true
+                PhotoCheckpointResult.SAVED
             }
         }
 
