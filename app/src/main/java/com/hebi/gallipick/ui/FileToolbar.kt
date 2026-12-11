@@ -1,10 +1,7 @@
 package com.hebi.gallipick.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.hebi.gallipick.domain.*
 import com.hebi.gallipick.data.cloud.GallerySourceFilter
 import java.util.Calendar
@@ -39,6 +35,7 @@ internal enum class FileSearchMode(val label: String) {
     FILES("파일명·폴더"), OCR("사진 속 글자"),
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FileToolbar(
     filter: MediaFilter,
@@ -71,7 +68,7 @@ internal fun FileToolbar(
         if (showLocation) onSourceFilterChange(GallerySourceFilter.ALL)
         if (photoTextSearch) onOcrQueryChange("")
     }
-    val summary = activeFileConditions(filter, query, sourceFilter.takeIf { showLocation }, photoTextSearch)
+    val summary = activeFileConditions(filter, query)
     val oneYearAgo = remember { Calendar.getInstance().apply { add(Calendar.YEAR, -1) }.timeInMillis }
     val quickFilters = remember(oneYearAgo) {
         listOf(
@@ -145,6 +142,10 @@ internal fun FileToolbar(
                     }
                 }
             }
+            IconAction(
+                if (gridView) "목록 보기" else "격자 보기",
+                if (gridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+            ) { onGridViewChange(!gridView) }
             Box {
                 IconAction("파일 추가 작업", Icons.Outlined.MoreVert) { menu = "more" }
                 DropdownMenu(expanded = menu == "more", onDismissRequest = { menu = null }) {
@@ -213,50 +214,38 @@ internal fun FileToolbar(
                     TextAction("검색 완료", finishSearch)
                 }
             }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            when {
-                compactSearchScope || maxWidth < 344.dp * fontScale -> {
-                    Row(Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            ToolbarChoice(
-                                searchMode.label, "검색 범위 변경", searchMode.label,
-                                searchMode == FileSearchMode.OCR, Modifier.testTag("files-search-scope"),
-                            ) { menu = "search-scope" }
-                            DropdownMenu(expanded = menu == "search-scope", onDismissRequest = { menu = null }) {
-                                FileSearchMode.entries.forEach { mode ->
-                                    DropdownMenuItem(
-                                        text = { Text(mode.label) },
-                                        onClick = {
-                                            onSearchModeChange(mode)
-                                            menu = null
-                                        },
-                                        modifier = Modifier.testTag("files-search-scope-${mode.name.lowercase()}")
-                                            .semantics { selected = searchMode == mode },
-                                        trailingIcon = {
-                                            if (searchMode == mode) GalliIcon(Icons.Outlined.Check, null)
-                                        },
-                                    )
-                                }
-                            }
+
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (compactSearchScope || maxWidth < 300.dp * fontScale) {
+                    ToolbarChoice(
+                        searchMode.label, "검색 범위 변경", searchMode.label,
+                        photoTextSearch, Modifier.testTag("files-search-scope"),
+                    ) { menu = "search-scope" }
+                    DropdownMenu(expanded = menu == "search-scope", onDismissRequest = { menu = null }) {
+                        FileSearchMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(mode.label) },
+                                onClick = {
+                                    onSearchModeChange(mode)
+                                    menu = null
+                                },
+                                modifier = Modifier.testTag("files-search-scope-${mode.name.lowercase()}")
+                                    .semantics { selected = searchMode == mode },
+                                trailingIcon = {
+                                    if (searchMode == mode) GalliIcon(Icons.Outlined.Check, null)
+                                },
+                            )
                         }
-                        fileActions()
                     }
-                }
-                else -> {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        FileSearchScopeChips(searchMode, onSearchModeChange, Modifier.weight(1f))
-                        fileActions()
-                    }
+                } else {
+                    FileSearchScopeChips(searchMode, onSearchModeChange)
                 }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                .semantics { contentDescription = "파일 빠른 필터" },
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            Modifier.fillMaxWidth().semantics { contentDescription = "파일 빠른 필터" },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (!photoTextSearch) Box {
                 ToolbarChoice(
@@ -312,60 +301,22 @@ internal fun FileToolbar(
                     }
                 }
             }
-            Box {
-                ToolbarChoice(shortSortLabel(filter), "정렬 기준 선택", sortChoiceLabel(filter), false) { menu = "sort" }
-            }
-            Box {
-                ToolbarChoice(
-                    "그룹: ${fileGroupModeLabel(filter.groupMode)}", "그룹 보기 선택",
-                    fileGroupModeLabel(filter.groupMode), filter.groupMode != FileGroupMode.AUTO,
-                ) { menu = "group" }
-                DropdownMenu(expanded = menu == "group", onDismissRequest = { menu = null }) {
-                    FileGroupMode.entries.forEach { mode ->
-                        DropdownMenuItem(
-                            text = { Text(fileGroupModeLabel(mode)) },
-                            onClick = {
-                                change(filter.copy(groupMode = mode, groupByDate =
-                                    mode == FileGroupMode.AUTO && filter.groupByDate))
-                                menu = null
-                            },
-                            trailingIcon = {
-                                if (filter.groupMode == mode) GalliIcon(Icons.Outlined.Check, null)
-                            },
-                        )
-                    }
-                }
-            }
+            fileActions()
         }
-        if (!showSearch && summary.isNotEmpty()) {
+        if (!showSearch && (summary.isNotEmpty() || photoTextSearch)) {
             Row(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.buttonCorner))
                     .padding(start = 10.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(summary, Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.bodySmall,
+                val context = if (photoTextSearch && summary.isNotEmpty()) {
+                    "${FileSearchMode.OCR.label} · $summary"
+                } else if (photoTextSearch) FileSearchMode.OCR.label else summary
+                Text(context, Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium, maxLines = if (fontScale >= 1.5f) 2 else 1,
                     overflow = TextOverflow.Ellipsis)
-                ActionButton("조건 지우기", clearConditions)
-            }
-        }
-        if (menu == "sort") {
-            Dialog(onDismissRequest = { menu = null }) {
-                Surface(shape = RoundedCornerShape(16.dp), color = AppSurface) {
-                    Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                        SortChoices.filterNot { photoTextSearch && it.field == SortField.DURATION }.forEach { choice ->
-                            DropdownMenuItem(text = { Text(choice.label) }, onClick = {
-                                change(MediaFilterActions.sort(filter, choice.field, choice.direction))
-                                menu = null
-                            }, trailingIcon = {
-                                if (filter.sortField == choice.field && filter.sortDirection == choice.direction) {
-                                    GalliIcon(Icons.Outlined.Check, null)
-                                }
-                            })
-                        }
-                    }
-                }
+                if (summary.isNotEmpty()) ActionButton("조건 지우기", clearConditions)
             }
         }
     }
@@ -398,7 +349,8 @@ private fun FileSearchScopeChips(
 @Composable
 private fun ToolbarChoice(label: String, description: String, state: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     TextButton(onClick = onClick,
-        modifier = modifier.height(48.dp).background(if (active) SelectedContainer else MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
+        modifier = modifier.heightIn(min = GalliUiMetrics.touchTarget)
+            .background(if (active) SelectedContainer else MaterialTheme.colorScheme.surface, RoundedCornerShape(GalliUiMetrics.buttonCorner))
             .semantics { contentDescription = description; stateDescription = state },
         contentPadding = PaddingValues(horizontal = 10.dp),
     ) {
@@ -425,10 +377,11 @@ internal fun sourceLabel(source: GallerySourceFilter): String = when (source) {
     GallerySourceFilter.CLOUD -> "클라우드"
 }
 
-private fun activeFileConditions(
-    filter: MediaFilter, query: String, source: GallerySourceFilter?, photoTextSearch: Boolean,
-): String = buildList {
-    if (!photoTextSearch) filter.kind?.let { add(kindLabel(it)) }
+private fun activeFileConditions(filter: MediaFilter, query: String): String = buildList {
+    if (filter.groupMode != FileGroupMode.AUTO) add("${fileGroupModeLabel(filter.groupMode)} 그룹")
+    if (filter.sortField != SortField.CAPTURED || filter.sortDirection != SortDirection.DESCENDING) {
+        add(sortChoiceLabel(filter))
+    }
     if (query.isNotBlank()) add("검색어 ‘${query.trim()}’")
     if (filter.downloadsOnly) add("다운로드 폴더")
     if (filter.folder.isNotBlank()) add(filter.folder.trimEnd('/'))
@@ -449,9 +402,4 @@ private fun activeFileConditions(
     filter.orientation?.let { add(when (it) { Orientation.LANDSCAPE -> "가로"; Orientation.PORTRAIT -> "세로"; Orientation.SQUARE -> "정사각형" }) }
     if (filter.favoritesOnly) add("즐겨찾기")
     if (filter.protectedOnly) add("보호 파일")
-    if (source != null && source != GallerySourceFilter.ALL) add(sourceLabel(source))
-    if (isEmpty() && filter.groupMode != FileGroupMode.AUTO) add("${fileGroupModeLabel(filter.groupMode)} 그룹")
-    if (isEmpty() && (filter.sortField != SortField.CAPTURED || filter.sortDirection != SortDirection.DESCENDING)) {
-        add(sortChoiceLabel(filter))
-    }
 }.joinToString(" · ")

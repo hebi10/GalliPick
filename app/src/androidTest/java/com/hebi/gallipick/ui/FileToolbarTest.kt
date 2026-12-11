@@ -28,39 +28,49 @@ class FileToolbarTest {
     @Test fun compactToolbarExposesSearchAndFilterRowWithoutHidingFiles() {
         val all = (0..40).map { media(it.toLong()) }
         val searchVisible = mutableStateOf(false)
+        val listView = mutableStateOf(false)
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.6f)) {
                 Box(Modifier.requiredSize(320.dp, 280.dp)) {
-                    FilesScreenContent(AppUiState(access = MediaAccess.FULL, items = all, filtered = all),
-                        false, {}, {}, {}, actions(), showSearch = searchVisible.value)
+                    FilesScreenContent(
+                        AppUiState(access = MediaAccess.FULL, items = all, filtered = all, fileListView = listView.value),
+                        false, {}, {}, {}, actions().copy(setFileListView = { listView.value = it }),
+                        showSearch = searchVisible.value, cloudFiles = CloudFilesUiState(enabled = true),
+                    )
                 }
             }
         } }
         val toolbar = compose.onNodeWithContentDescription("파일 도구 모음").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithContentDescription("미디어 유형 선택").assertExists()
         compose.onNodeWithTag("files-kind-filter").assertIsDisplayed()
-        assertTrue("Sort and advanced filter actions should stay on one compact row", toolbar.height <= 56f)
+        assertTrue("File actions should stay grouped in a single row", toolbar.height <= 56f)
         compose.onNodeWithContentDescription("파일 검색").assertDoesNotExist()
         val input = compose.onNodeWithContentDescription("파일 이름 또는 폴더 검색")
         input.assertDoesNotExist()
-        compose.onNodeWithText("파일명·폴더").assertIsDisplayed()
-        compose.onNodeWithTag("files-search-scope").performClick()
-        compose.onNodeWithTag("files-search-scope-files").assertIsSelected()
-        compose.onNodeWithTag("files-search-scope-ocr").assertIsNotSelected()
-        compose.onNodeWithTag("files-search-scope-files").performClick()
+        compose.onNodeWithText("파일명·폴더").assertDoesNotExist()
+        compose.onNodeWithTag("files-search-scope").assertDoesNotExist()
+        compose.onNodeWithTag("files-source-filter").assertIsDisplayed()
         compose.onNodeWithText("유형: 전체").assertIsDisplayed()
         compose.onNodeWithTag("files-kind-filter").performClick()
         listOf("files-kind-all", "files-kind-photo", "files-kind-video")
             .forEach { compose.onNodeWithTag(it).assertExists() }
         compose.onNodeWithTag("files-kind-all").performClick()
         compose.onNodeWithContentDescription("파일 조건 선택").assertIsDisplayed()
-        compose.onNodeWithContentDescription("정렬 기준 선택").assertExists()
+        compose.onNodeWithContentDescription("정렬 기준 선택").assertDoesNotExist()
+        compose.onNodeWithContentDescription("그룹 보기 선택").assertDoesNotExist()
+        compose.onNodeWithContentDescription("목록 보기").performClick()
+        compose.runOnIdle { assertTrue(listView.value) }
+        compose.onNodeWithContentDescription("격자 보기").assertIsDisplayed()
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
-        compose.onNodeWithText("목록 보기").assertIsDisplayed()
         compose.onNodeWithText("조건 초기화").assertIsDisplayed()
-        compose.onNodeWithText("목록 보기").performClick()
+        compose.onNodeWithText("격자 보기").performClick()
+        compose.runOnIdle { assertEquals(false, listView.value) }
         compose.runOnIdle { searchVisible.value = true }
         input.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("files-search-scope").performClick()
+        compose.onNodeWithTag("files-search-scope-files").assertIsSelected()
+        compose.onNodeWithTag("files-search-scope-ocr").assertIsNotSelected()
+        compose.onNodeWithTag("files-search-scope-files").performClick()
         val grid = compose.onNodeWithContentDescription("미디어 파일 목록").fetchSemanticsNode().boundsInRoot
         assertTrue("The expanded search must leave usable media space", grid.height >= 60f)
         input.performTouchInput { swipeUp() }
@@ -69,21 +79,33 @@ class FileToolbarTest {
 
     @Test fun compactSearchScopeShowsCurrentModeAndSelectedMenuItem() {
         val mode = mutableStateOf(FileSearchMode.FILES)
+        val searchVisible = mutableStateOf(true)
+        val filter = mutableStateOf(MediaFilter(query = "travel"))
+        val ocrQuery = mutableStateOf("서울")
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(.7f, fontScale = 2f)) {
                 Box(Modifier.requiredSize(320.dp, 420.dp)) {
-                    FileToolbar(MediaFilter(), emptyList(), {}, {}, {}, {},
+                    FileToolbar(filter.value, emptyList(), { filter.value = it }, {}, {}, {},
                         searchMode = mode.value, onSearchModeChange = { mode.value = it },
-                        showSearch = false)
+                        ocrQuery = ocrQuery.value, onOcrQueryChange = { ocrQuery.value = it },
+                        showSearch = searchVisible.value)
                 }
             }
         } }
         compose.onNodeWithTag("files-search-scope").performClick()
         compose.onNodeWithTag("files-search-scope-ocr").performClick()
         compose.onNodeWithText("사진 속 글자").assertIsDisplayed()
+        compose.onNodeWithContentDescription("사진 속 글자 검색").assertTextContains("서울")
+        compose.runOnIdle { searchVisible.value = false }
+        compose.onNodeWithTag("files-search-scope").assertDoesNotExist()
+        compose.onNode(hasText("사진 속 글자", substring = true) and hasText("서울", substring = true))
+            .assertIsDisplayed()
+        compose.runOnIdle { searchVisible.value = true }
         compose.onNodeWithTag("files-search-scope").performClick()
         compose.onNodeWithTag("files-search-scope-ocr").assertIsSelected()
         compose.onNodeWithTag("files-search-scope-files").assertIsNotSelected()
+        compose.onNodeWithTag("files-search-scope-files").performClick()
+        compose.onNodeWithContentDescription("파일 이름 또는 폴더 검색").assertTextContains("travel")
     }
 
     @Test fun openingSearchFocusesInputAndClosingKeepsAppliedConditionsVisible() {
@@ -158,8 +180,10 @@ class FileToolbarTest {
     }
 
     @Test fun sourceDropdownKeepsMediaTypeAndShowsTheCurrentLocation() {
-        val filter = mutableStateOf(MediaFilter(kind = MediaKind.PHOTO))
+        val initialFilter = MediaFilter(kind = MediaKind.PHOTO, folder = "DCIM/Camera/")
+        val filter = mutableStateOf(initialFilter)
         val source = mutableStateOf(GallerySourceFilter.ALL)
+        val gridView = mutableStateOf(true)
         compose.setContent {
             GalliPickTheme {
                 Box(Modifier.requiredSize(360.dp, 240.dp)) {
@@ -167,23 +191,31 @@ class FileToolbarTest {
                         filter.value, emptyList(), { filter.value = it }, {}, {}, {},
                         sourceFilter = source.value, showSourceFilter = true,
                         onSourceFilterChange = { source.value = it },
+                        showSearch = false, gridView = gridView.value,
+                        onGridViewChange = { gridView.value = it },
                     )
                 }
             }
         }
-        compose.onNodeWithTag("files-source-filter").performScrollTo().performClick()
+        compose.onNodeWithTag("files-source-filter").assertIsDisplayed().performClick()
         compose.onNodeWithTag("files-source-cloud").performClick()
+        compose.onNodeWithText("위치: 클라우드").assertIsDisplayed()
+        compose.onAllNodesWithText("클라우드", substring = true).assertCountEquals(1)
+        compose.onNodeWithText("DCIM/Camera").assertIsDisplayed()
+        compose.onNodeWithContentDescription("목록 보기").performClick()
+        compose.onNodeWithContentDescription("격자 보기").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(GallerySourceFilter.CLOUD, source.value)
-            assertEquals(MediaKind.PHOTO, filter.value.kind)
+            assertEquals(initialFilter, filter.value)
         }
-        compose.onNodeWithText("위치: 클라우드").assertExists()
-        compose.onNodeWithTag("files-source-filter").performScrollTo().performClick()
-        compose.onNodeWithTag("files-source-all").performClick()
-        compose.runOnIdle { assertEquals(GallerySourceFilter.ALL, source.value) }
+        compose.onNodeWithText("조건 지우기").performClick()
+        compose.runOnIdle {
+            assertEquals(GallerySourceFilter.ALL, source.value)
+            assertEquals(MediaFilter(), filter.value)
+        }
     }
 
-    @Test fun sortDropdownChangesRealOrderAndPreservesCompatibleConditions() {
+    @Test fun filterSortChangesRealOrderAndPreservesCompatibleConditions() {
         val small = media(1).copy(displayName = "trip-small.mp4", sizeBytes = 2_000, durationMs = 30_000)
         val large = media(2).copy(displayName = "trip-large.mp4", sizeBytes = 8_000, durationMs = 600_000)
         val all = listOf(small, large, media(3).copy(displayName = "excluded.mp4"))
@@ -194,21 +226,27 @@ class FileToolbarTest {
                 state.value = state.value.copy(filter = next, filtered = MediaQuery.apply(all, next))
             })
         } }
-        compose.onNodeWithContentDescription("정렬 기준 선택").performScrollTo().performClick()
-        compose.onNodeWithText("용량 큰 순").performClick()
+        applySort("촬영일", "파일 크기", "내림차순")
         compose.runOnIdle {
             assertEquals(filter.copy(sortField = SortField.SIZE), state.value.filter)
             assertEquals(listOf(large, small), state.value.filtered)
         }
-        compose.onNodeWithContentDescription("정렬 기준 선택").performScrollTo().performClick()
-        compose.onNodeWithText("영상 짧은 순").performClick()
+        applySort("파일 크기", "동영상 길이", "오름차순")
         compose.runOnIdle {
             assertEquals(MediaKind.VIDEO, state.value.filter.kind)
             assertEquals("trip", state.value.filter.query)
             assertEquals(listOf(small, large), state.value.filtered)
         }
-        compose.onNodeWithText(small.displayName).assertIsDisplayed()
-        compose.onNodeWithText(large.displayName).assertIsDisplayed()
+        compose.onNode(galleryFile(small.displayName)).assertIsDisplayed()
+        compose.onNode(galleryFile(large.displayName)).assertIsDisplayed()
+    }
+
+    private fun applySort(current: String, field: String, direction: String) {
+        compose.onNodeWithContentDescription("파일 조건 선택").performClick()
+        compose.onNodeWithText("$current  ▾").performScrollTo().performClick()
+        compose.onNodeWithText(field).performScrollTo().performClick()
+        compose.onNodeWithText(direction).performScrollTo().performClick()
+        compose.onNodeWithText("필터 적용").performClick()
     }
 
     private fun actions(change: (MediaFilter) -> Unit = {}) = FilesScreenActions(change, {}, {}, {}, {}, {}, { _, _ -> }, {})

@@ -160,6 +160,7 @@ internal fun FilesScreenContent(
     var detailVersion by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
     val restrictedCloud = cloudFiles.catalogIssue?.blocksCachedCatalog == true
     val subscriptionCatalogIssue = cloudFiles.subscriptionCatalogIssue
+    val cloudSourceIssue = cloudFiles.catalogIssue.takeIf { cloudFiles.mayReadCatalog } ?: subscriptionCatalogIssue
     var detailCloudId by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
         mutableStateOf<String?>(null)
     }
@@ -527,7 +528,7 @@ internal fun FilesScreenContent(
                                                 CloudCatalogLoading(Modifier.padding(16.dp))
                                             }
                                         galleryFiltered.isEmpty() && sourceFilter == GallerySourceFilter.CLOUD &&
-                                            subscriptionCatalogIssue != null ->
+                                            cloudSourceIssue != null ->
                                             Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                                 EmptyState("클라우드 파일을 표시할 수 없습니다",
                                                     "기기 파일은 계속 열 수 있습니다.", action = {
@@ -546,6 +547,10 @@ internal fun FilesScreenContent(
                                                         ActionButton("클라우드 탭 열기", openCloud, Modifier.fillMaxWidth(), filled = true)
                                                         ActionButton("기기 파일 보기", { changeSource(GallerySourceFilter.DEVICE) }, Modifier.fillMaxWidth())
                                                     })
+                                            }
+                                        sourceFilter == GallerySourceFilter.CLOUD && cloudFiles.snapshot == null ->
+                                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                                CloudCatalogLoading(Modifier.padding(16.dp))
                                             }
                                         sourceFilter == GallerySourceFilter.CLOUD && cloudFiles.snapshot?.originals?.isEmpty() == true ->
                                             Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -702,8 +707,9 @@ internal fun FilesScreenContent(
                             }
                         }
                         if (sideDetail && detail != null) {
-                            Column(Modifier.width(detailWidth).fillMaxHeight().clip(RoundedCornerShape(20.dp))
-                                .background(MaterialTheme.colorScheme.surface).border(1.dp, Line, RoundedCornerShape(20.dp))
+                            val shape = RoundedCornerShape(GalliUiMetrics.cardCorner)
+                            Column(Modifier.width(detailWidth).fillMaxHeight().clip(shape)
+                                .background(MaterialTheme.colorScheme.surface).border(1.dp, Line, shape)
                                 .semantics { contentDescription = "파일 상세 패널" }) {
                                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("파일 정보", style = MaterialTheme.typography.titleMedium,
@@ -854,7 +860,7 @@ internal fun FilesScreenContent(
             updateFilter(MediaFilterActions.sort(it, it.sortField, it.sortDirection)); showFilter = false
         }, { showFilter = false }, cloudItems = if (searchMode == FileSearchMode.FILES) cloudFiles.snapshot?.originals.orEmpty() else emptyList(),
             sourceFilter = sourceFilter.takeIf { cloudFiles.enabled && searchMode == FileSearchMode.FILES },
-            onSourceFilterChange = changeSource, searchMode = searchMode,
+            onSourceFilterChange = changeSource, searchMode = searchMode, presets = state.presets,
             onRequestCloudSubscription = if (cloudFiles.canOpenCatalog) null else {
                 {
                     showFilter = false
@@ -956,7 +962,7 @@ private fun MeteredThumbnailConsentDialog(allow: () -> Unit, dismiss: () -> Unit
             Text("허용하면 앱을 사용하는 동안 모바일 데이터로 클라우드에만 있는 사진과 동영상의 썸네일을 불러옵니다.",
                 color = Muted, style = MaterialTheme.typography.bodyMedium)
         },
-        confirmButton = { TextAction("허용", allow) },
+        confirmButton = { ActionButton("허용", allow, tone = GalliTone.Caution) },
         dismissButton = { TextAction("나중에", dismiss) },
     )
 }
@@ -1005,11 +1011,11 @@ private fun MediaItem.matchesDetailVersion(version: Triple<String, String, Strin
 @Composable
 internal fun SavePresetDialog(save: (String) -> Unit, dismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = dismiss, shape = RoundedCornerShape(20.dp), containerColor = AppSurface,
+    AlertDialog(onDismissRequest = dismiss, shape = MaterialTheme.shapes.extraLarge, containerColor = AppSurface,
         titleContentColor = Ink, textContentColor = Muted, title = { Text("현재 필터 저장") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("검색어, 조건, 정렬을 함께 저장합니다.")
-            OutlinedTextField(name, { name = it.take(40) }, label = { Text("필터 이름") }, singleLine = true, shape = RoundedCornerShape(16.dp))
+            OutlinedTextField(name, { name = it.take(40) }, label = { Text("필터 이름") }, singleLine = true, shape = MaterialTheme.shapes.small)
         }
     }, confirmButton = { ActionButton("저장", { save(name.trim()) }, enabled = name.isNotBlank(), filled = true) }, dismissButton = { TextAction("취소", dismiss) })
 }

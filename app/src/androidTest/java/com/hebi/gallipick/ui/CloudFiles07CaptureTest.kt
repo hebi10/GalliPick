@@ -172,12 +172,12 @@ class CloudFiles07CaptureTest {
                 network.value = cloudState()
             }
             chooseSource("all")
-            compose.onNodeWithText("EXAMPLE_local_only.jpg").assertExists()
-            compose.onNodeWithText("EXAMPLE_cloud_only.jpg").assertExists()
+            compose.onNode(galleryFile("EXAMPLE_local_only.jpg")).assertExists()
+            compose.onNode(galleryFile("EXAMPLE_cloud_only.jpg")).assertExists()
             capture("$label-01-combined")
 
             chooseSource("cloud")
-            compose.onNodeWithText("EXAMPLE_cloud_video.mp4").assertExists()
+            compose.onNode(galleryFile("EXAMPLE_cloud_video.mp4")).assertExists()
             capture("$label-02-cloud")
 
             compose.runOnIdle { network.value = cloudState().copy(
