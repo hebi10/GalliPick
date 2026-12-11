@@ -41,15 +41,17 @@ class SupportInquiryUiTest {
         compose.onNodeWithText("오류 신고").performScrollTo().performClick()
         compose.onNodeWithText("기능 제안").performScrollTo().performClick()
         compose.onNodeWithText("클라우드·계정 문의").performScrollTo().performClick()
+        compose.onNodeWithText("클라우드·계정 문의 메일 작성").performScrollTo().performClick()
         compose.onNodeWithText("계정·데이터 삭제 안내").performScrollTo().performClick()
 
         compose.runOnIdle {
-            assertEquals(4, launches.size)
+            assertEquals(5, launches.size)
             assertMail(launches[0], "일반 문의", "문의 내용")
             assertMail(launches[1], "오류 신고", "문제를 재현하는 방법")
             assertMail(launches[2], "기능 제안", "원하는 기능")
-            assertEquals(Intent.ACTION_VIEW, launches[3].action)
-            assertEquals("https://hebi10.github.io/GalliPick/privacy.html#account-deletion", launches[3].dataString)
+            assertMail(launches[3], "클라우드·계정 문의", "문제가 발생한 기능")
+            assertEquals(Intent.ACTION_VIEW, launches[4].action)
+            assertEquals("https://hebi10.github.io/GalliPick/privacy.html#account-deletion", launches[4].dataString)
         }
     }
 
@@ -72,26 +74,34 @@ class SupportInquiryUiTest {
         compose.setContent {
             GalliPickTheme {
                 CompositionLocalProvider(LocalContext provides context) {
-                    CloudBillingSection(connection, compose.activity) { _, _ -> }
+                    CloudScreen(connection) { route ->
+                        if (route == CloudRoute.BILLING) {
+                            CloudBillingSection(connection, compose.activity) { _, _ -> }
+                        }
+                    }
                 }
             }
         }
 
+        compose.onNodeWithText("요금제·결제").performScrollTo().performClick()
         compose.onNodeWithText("결제·환불 문의").performScrollTo().performClick()
+        compose.onNodeWithText("일반 문의").assertDoesNotExist()
         compose.onNodeWithText("환불 요청").performScrollTo().performClick()
         compose.onNodeWithText("Google Play 환불 요청").performScrollTo().performClick()
         compose.onNodeWithText("개발자에게 메일 문의").performScrollTo().performClick()
         compose.onNodeWithText("이전").performClick()
         compose.onNodeWithText("결제·구독 문의").performScrollTo().performClick()
         compose.onNodeWithText("Google Play 구독 관리").performScrollTo().performClick()
+        compose.onNodeWithText("결제 문의 메일 작성").performScrollTo().performClick()
 
         compose.runOnIdle {
-            assertEquals(3, launches.size)
+            assertEquals(4, launches.size)
             assertEquals(Intent.ACTION_VIEW, launches[0].action)
             assertEquals("https://support.google.com/googleplay/workflow/9813244?hl=ko", launches[0].dataString)
             assertMail(launches[1], "환불 문의", "주문번호 (선택)")
             assertEquals(Intent.ACTION_VIEW, launches[2].action)
             assertEquals("https://play.google.com/store/account/subscriptions", launches[2].dataString)
+            assertMail(launches[3], "결제·구독 문의", "상품명 (선택)")
         }
     }
 
@@ -129,15 +139,18 @@ class SupportInquiryUiTest {
         assertEquals(Intent.ACTION_SENDTO, intent.action)
         val raw = requireNotNull(intent.dataString)
         assertEquals("mailto:asdlkj0104@gmail.com", raw.substringBefore('?'))
-        assertTrue(Uri.decode(raw.substringAfter("subject=").substringBefore('&')).endsWith("] $subject"))
+        assertEquals("[갤러리픽] $subject", Uri.decode(raw.substringAfter("subject=").substringBefore('&')))
+        assertEquals(null, intent.type)
+        assertEquals(null, intent.extras)
         val body = Uri.decode(raw.substringAfter("&body="))
         assertTrue(body.contains(formField))
-        assertTrue(body.contains("앱 버전:"))
+        val version = compose.activity.packageManager.getPackageInfo(compose.activity.packageName, 0).versionName
+        assertTrue(body.endsWith("앱 버전: $version"))
     }
 
     private fun assertClipboardContains(expected: String) {
         compose.runOnIdle {
-            val manager = compose.activity.getSystemService(ClipboardManager::class.java)
+            val manager = checkNotNull(compose.activity.getSystemService(ClipboardManager::class.java))
             val clip = checkNotNull(manager.primaryClip)
             assertTrue(clip.getItemAt(0).text.toString().contains(expected))
         }

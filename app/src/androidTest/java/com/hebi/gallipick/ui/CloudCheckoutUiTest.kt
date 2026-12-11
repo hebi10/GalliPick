@@ -369,6 +369,9 @@ class CloudCheckoutUiTest {
 
         compose.onNodeWithText("광고 제거 · 연간").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Google Play에서 구독 관리").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("결제·환불 문의").performScrollTo().performClick()
+        compose.onNodeWithText("환불 요청").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("닫기").performClick()
         billingCta().assertDoesNotExist()
     }
 

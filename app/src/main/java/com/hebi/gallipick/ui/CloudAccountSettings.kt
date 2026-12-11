@@ -1,7 +1,6 @@
 package com.hebi.gallipick.ui
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -435,8 +434,8 @@ private fun CloudAccountExitGuidance(connection: CloudAccountConnection, context
         style = MaterialTheme.typography.bodyMedium,
     )
     ActionButton("Google Play 구독 취소·관리", {
-        actionUnavailable = !startCloudExitAction(context,
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/account/subscriptions")))
+        actionUnavailable = !startExternalActivity(context,
+            Intent(Intent.ACTION_VIEW, Uri.parse(PLAY_SUBSCRIPTIONS_URL)))
     }, Modifier.fillMaxWidth())
     if (account?.uid != null) {
         CloudOnlyDeletionButton(connection)
@@ -457,7 +456,7 @@ private fun CloudAccountExitGuidance(connection: CloudAccountConnection, context
         )
     }
     if (actionUnavailable) {
-        CloudStatusMessage("외부 앱을 열 수 없습니다. asdlkj0104@gmail.com으로 요청하거나 개인정보처리방침을 확인해 주세요.")
+        CloudStatusMessage("외부 앱을 열 수 없습니다. ${GALLIPICK_SUPPORT_EMAIL}으로 요청하거나 개인정보처리방침을 확인해 주세요.")
     }
 }
 
@@ -465,18 +464,8 @@ internal fun requestCloudExitByEmail(context: Context, request: String): Boolean
     val appName = context.getString(R.string.app_name)
     val subject = Uri.encode("$appName $request 요청")
     val body = Uri.encode("요청 내용:\n로그인한 Google 계정 이메일:\n삭제 범위:\n\n원본 파일이나 결제 토큰은 첨부하지 마세요.")
-    val uri = Uri.parse("mailto:asdlkj0104@gmail.com?subject=$subject&body=$body")
-    return startCloudExitAction(context, Intent(Intent.ACTION_SENDTO, uri))
-}
-
-private fun startCloudExitAction(context: Context, intent: Intent): Boolean = try {
-    if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(intent)
-    true
-} catch (_: ActivityNotFoundException) {
-    false
-} catch (_: SecurityException) {
-    false
+    val uri = Uri.parse("mailto:$GALLIPICK_SUPPORT_EMAIL?subject=$subject&body=$body")
+    return startExternalActivity(context, Intent(Intent.ACTION_SENDTO, uri))
 }
 
 @Composable
