@@ -52,6 +52,13 @@ function reserveAttempt(attempts, now) {
     return { ...attempts, count: attempts.count + 1 };
 }
 
+function releaseAttempt(record, startedAtMs) {
+    const { attempts, ...remaining } = record;
+    if (attempts?.startedAtMs !== startedAtMs) return record;
+    if (attempts.count === 1) return remaining;
+    return { ...remaining, attempts: { ...attempts, count: attempts.count - 1 } };
+}
+
 function matchesActiveSession(record, digest, now) {
     const { session } = record;
     return credentialFor(record) !== null && Number.isSafeInteger(session?.expiresAtMs) && session.expiresAtMs > now
@@ -69,8 +76,9 @@ export function createSecretCloud({ db, authorizeOwner, backup, resumable, crede
             const credential = credentialFor(record);
             if (setup && credential) throw new BackupError('already-exists', 'The secret cloud vault is already configured.');
             if (!setup && !credential) throw denied();
-            transaction.set(ref, { ...record, attempts: reserveAttempt(record.attempts, now()) });
-            return { credential, sessionDigest: record.session?.digest };
+            const attempts = reserveAttempt(record.attempts, now());
+            transaction.set(ref, { ...record, attempts });
+            return { credential, sessionDigest: record.session?.digest, attemptStartedAtMs: attempts.startedAtMs };
         });
 
         // Keep the expensive derivation outside the retriable Firestore transaction.
@@ -81,16 +89,25 @@ export function createSecretCloud({ db, authorizeOwner, backup, resumable, crede
         const token = randomBytes(keyBytes).toString('base64url');
         const digest = tokenDigest(token);
 
-        await db.runTransaction(async transaction => {
+        const conflict = await db.runTransaction(async transaction => {
             const record = (await transaction.get(ref)).data() ?? {};
             const current = credentialFor(record);
-            if (setup && current) throw new BackupError('already-exists', 'The secret cloud vault is already configured.');
-            if (!setup && (current?.hash !== credential.hash || current.salt !== credential.salt
+            // Retain other failures and reservations, including those in a newer window.
+            const next = releaseAttempt(record, previous.attemptStartedAtMs);
+            let error;
+            if (setup && current) {
+                error = new BackupError('already-exists', 'The secret cloud vault is already configured.');
+            } else if (!setup && (current?.hash !== credential.hash || current.salt !== credential.salt
                 || record.session?.digest !== previous.sessionDigest)) {
-                throw new BackupError('aborted', 'A newer secret cloud session was created. Try again.');
+                error = new BackupError('aborted', 'A newer secret cloud session was created. Try again.');
             }
-            transaction.set(ref, { ...record, credential, session: { digest, expiresAtMs: now() + sessionDurationMs } });
+            if (error) {
+                if (next !== record) transaction.set(ref, next);
+                return error;
+            }
+            transaction.set(ref, { ...next, credential, session: { digest, expiresAtMs: now() + sessionDurationMs } });
         });
+        if (conflict) throw conflict;
         return { token, expiresInMs: sessionDurationMs };
     }
 
