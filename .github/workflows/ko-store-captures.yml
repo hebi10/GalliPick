@@ -1,0 +1,128 @@
+name: Korean Play screenshot capture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ko-store-captures.yml'
+      - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/Stage7aFixtureMedia.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/StoreCloudLibraryCaptureTest.kt'
+      - 'app/src/androidTest/assets/**'
+      - 'scripts/design/package_listing_screenshots.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ko-store-captures-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '13114758'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Enable KVM and install capture tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-pil fonts-noto-cjk ffmpeg
+      - name: Prepare the second natural-video example
+        run: |
+          ffmpeg -nostdin -loglevel error -i app/src/androidTest/assets/store-coast-preview.mp4 \
+            -vf 'crop=404:720,scale=720:1280,setpts=1.5*PTS' -r 24 -an \
+            -c:v libx264 -profile:v baseline -pix_fmt yuv420p -movflags +faststart \
+            app/src/androidTest/assets/store-coast-portrait.mp4
+      - name: Build test APKs
+        run: gradle --no-daemon -PgallipickTestSigning=true assembleDebug assembleDebugAndroidTest --stacktrace --max-workers=2
+      - name: Capture actual Android screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            mkdir -p evidence captures device-captures
+            adb shell wm size 1080x2400
+            adb shell wm density 420
+            adb shell settings put system font_scale 1.0
+            adb shell settings put secure show_ime_with_hard_keyboard 1
+            adb shell cmd uimode night no
+            adb shell am force-stop com.android.launcher3
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class 'com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia' -e captureProfile store-listing -e captureTheme light com.hebi.gallipick.test/androidx.test.runner.AndroidJUnitRunner > evidence/native.txt
+            cat evidence/native.txt
+            grep -Eq '^OK \(1 test[s]?\)' evidence/native.txt
+            adb exec-out run-as com.hebi.gallipick tar -C files/native-screen-captures -cf - . > evidence/native-captures.tar
+            tar -xf evidence/native-captures.tar -C device-captures
+            adb shell am instrument -w -r -e class 'com.hebi.gallipick.ui.StoreCloudLibraryCaptureTest#captureCloudLibraryForStore' -e captureProfile store-listing com.hebi.gallipick.test/androidx.test.runner.AndroidJUnitRunner > evidence/cloud.txt
+            cat evidence/cloud.txt
+            grep -Eq '^OK \(1 test[s]?\)' evidence/cloud.txt
+            adb exec-out run-as com.hebi.gallipick cat files/store-listing-captures/cloud-library.png > captures/cloud-library.png
+      - name: Package the eight verified screens
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          manifest_path, = Path('device-captures').glob('*-manifest.json')
+          manifest = json.loads(manifest_path.read_text())
+          assert manifest['fixture'] == 'store-listing-coastal-media-v1'
+          assert manifest['videos'] == 4
+          assert len(manifest['captures']) == 7
+          assert sum(bool(capture.get('renderedVideoFrame')) for capture in manifest['captures']) == 2
+          assert not manifest['detailFailures']
+          PY
+          copy_scene() {
+            local scene="$1" title="$2"
+            local matches=()
+            mapfile -t matches < <(find device-captures -name "*-$scene.png" -type f)
+            [[ "${#matches[@]}" -eq 1 ]] || { echo "Expected one capture for $scene" >&2; exit 1; }
+            cp -- "${matches[0]}" "captures/$title.png"
+          }
+          copy_scene 01-home home
+          copy_scene 02-video-viewer gallery-video
+          copy_scene 03-duplicates duplicates
+          copy_scene 04-comparison comparison
+          copy_scene 05-date-filter date-results
+          copy_scene 06-large-files large-files
+          copy_scene 08-trash trash-review
+          /usr/bin/python3 scripts/design/package_listing_screenshots.py \
+            --captures captures --cat app/src/main/res/drawable-nodpi/gp_cat_organize_mono.png \
+            --output listing --source-commit "$(git rev-parse HEAD)" --source-run "$GITHUB_RUN_ID" \
+            --preview evidence/preview.png
+          /usr/bin/python3 scripts/release/play_listing_images.py --screenshots-only --directory listing
+      - name: Preserve source captures, graphics and test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ko-play-listing-captures
+          path: |
+            captures/
+            device-captures/
+            listing/
+            evidence/*.txt
+            evidence/preview.png
+          if-no-files-found: warn
+          retention-days: 14

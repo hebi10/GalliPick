@@ -295,10 +295,12 @@ def run_duplicate_scan():
 
 def run_ocr():
     open_files()
+    tap("파일 검색")
     chosen = tap("검색 범위 변경", "사진 속 글자")
     if chosen == "검색 범위 변경":
         tap("사진 속 글자")
-    tap("사진 글자 분석 시작", "사진 다시 분석", "미분석·실패 사진 다시 분석")
+    tap("파일 검색 닫기")
+    tap("사진 글자 분석 시작", "사진 다시 분석", "미분석·실패 사진 다시 분석", enabled=True)
     wait_label("사진 다시 분석", "미분석·실패 사진 다시 분석", seconds=120)
     time.sleep(2)
 

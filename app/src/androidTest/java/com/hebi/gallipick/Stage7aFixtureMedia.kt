@@ -29,8 +29,11 @@ internal object Stage7aFixtureMedia {
     const val VIDEO_COUNT = 6
     const val PROTECTED_COUNT = 2
     const val MIN_DUPLICATE_GROUPS = 3
+    const val STORE_VIDEO_NAME = "바닷가 산책.mp4"
+    private const val STORE_VIDEO_COPIES = 3
+    const val STORE_PORTRAIT_VIDEO_NAME = "바닷가 세로 풍경.mp4"
 
-    fun seed(context: Context, assets: AssetManager): List<Sample> {
+    fun seed(context: Context, assets: AssetManager, storeListing: Boolean = false): List<Sample> {
         val samples = mutableListOf<Sample>()
         val now = System.currentTimeMillis()
         val day = 86_400_000L
@@ -58,17 +61,29 @@ internal object Stage7aFixtureMedia {
                 protected = index == 0 || index == 10)
         }
 
-        val baselineClip = assets.open("preview-baseline.mp4").use { it.readBytes() }
         val coastClip = assets.open("store-coast-preview.mp4").use { it.readBytes() }
-        check(!baselineClip.contentEquals(coastClip)) { "Video fixture sources must be different" }
-        repeat(VIDEO_COUNT) { index ->
-            val clip = if (index < VIDEO_COUNT / 2) baselineClip else coastClip
-            samples += insert(context, "EXAMPLE_clip_" + index.toString().padStart(2, '0') + ".mp4",
-                "video/mp4", clip, now - (index + 2L) * day, "Movies/GalliPick_EXAMPLE/")
+        if (storeListing) {
+            repeat(STORE_VIDEO_COPIES) { index ->
+                val name = if (index == 0) STORE_VIDEO_NAME else "바닷가 산책 사본 $index.mp4"
+                samples += insert(context, name, "video/mp4", coastClip, now - (index + 2L) * day,
+                    "Movies/갤러리픽 예제/")
+            }
+            val portrait = assets.open("store-coast-portrait.mp4").use { it.readBytes() }
+            samples += insert(context, STORE_PORTRAIT_VIDEO_NAME, "video/mp4", portrait,
+                now - 2L * day, "Movies/갤러리픽 예제/")
+        } else {
+            val baselineClip = assets.open("preview-baseline.mp4").use { it.readBytes() }
+            check(!baselineClip.contentEquals(coastClip)) { "Video fixture sources must be different" }
+            repeat(VIDEO_COUNT) { index ->
+                val clip = if (index < VIDEO_COUNT / 2) baselineClip else coastClip
+                samples += insert(context, "EXAMPLE_clip_" + index.toString().padStart(2, '0') + ".mp4",
+                    "video/mp4", clip, now - (index + 2L) * day, "Movies/GalliPick_EXAMPLE/")
+            }
         }
 
         check(samples.count { it.kind == MediaKind.PHOTO } == PHOTO_COUNT)
-        check(samples.count { it.kind == MediaKind.VIDEO } == VIDEO_COUNT)
+        val expectedVideos = if (storeListing) STORE_VIDEO_COPIES + 1 else VIDEO_COUNT
+        check(samples.count { it.kind == MediaKind.VIDEO } == expectedVideos)
         check(samples.count { it.protected } == PROTECTED_COUNT)
         return samples
     }
