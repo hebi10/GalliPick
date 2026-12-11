@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.media.ExifInterface
 import android.net.Uri
 import android.view.KeyEvent
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.runtime.CompositionLocalProvider
@@ -172,7 +173,17 @@ class MediaPreviewTest {
         compose.onNodeWithText("보관 시작").performClick()
         compose.onNodeWithText("클라우드에만 보관할까요?").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(false, true), choices) }
+        // Compose can display the title before Android transfers input focus to the dialog.
+        compose.waitUntil(5_000) {
+            compose.runOnIdle {
+                val activityWindow = compose.activity.window.decorView
+                WindowInspector.getGlobalWindowViews().any { it !== activityWindow && it.hasWindowFocus() }
+            }
+        }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("클라우드에만 보관").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("클라우드에만 보관할까요?").assertDoesNotExist()
         compose.onNodeWithText("클라우드에만 보관").assertIsSelected()
         compose.runOnIdle { assertEquals(listOf(false, true), choices) }
