@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { BackupError, PRODUCTION_BACKUP_PREFIXES } from './backup.js';
 import { PRODUCTION_PROJECT } from './cloud-billing.js';
+import { CLOUD_PURGE_REVIEW_COLLECTION, CLOUD_PURGE_SOURCES } from './cloud-expiry-purge-review.js';
 
 // This module never deletes anything from an unauthenticated client invocation.
 // A separate, explicitly enabled trusted worker is responsible for destructive work.
@@ -43,6 +44,8 @@ const billingTokenCollections = billingScopes.flatMap(scope => [
 ]);
 const manualGrantPaths = owner => ['live', 'license-test'].map(mode =>
     `gallipickAdminManualGrants/${mode}-${owner}`);
+const purgeReviewPaths = owner => CLOUD_PURGE_SOURCES.map(({ scope }) =>
+    `${CLOUD_PURGE_REVIEW_COLLECTION}/${scope}-${owner}`);
 
 export const accountExitPaths = Object.freeze({
     objectRoots: Object.freeze([...objectRoots]),
@@ -198,10 +201,16 @@ async function nextDeletionStep({ db, bucket, authAdmin }, ref, record) {
     }
     if (record.stage === 'MANUAL_GRANTS') {
         const path = manualGrantPaths(owner)[record.stageIndex];
-        if (!path) return advance(record, 'VERIFY');
+        if (!path) return advance(record, 'PURGE_REVIEWS');
         // Remove a departed member's free access and nested audit entries.
         await db.recursiveDelete(db.doc(path));
         return advance(record, 'MANUAL_GRANTS', record.stageIndex + 1);
+    }
+    if (record.stage === 'PURGE_REVIEWS') {
+        const path = purgeReviewPaths(owner)[record.stageIndex];
+        if (!path) return advance(record, 'VERIFY');
+        await db.recursiveDelete(db.doc(path));
+        return advance(record, 'PURGE_REVIEWS', record.stageIndex + 1);
     }
     if (record.stage === 'VERIFY') {
         for (const root of objectRoots) {
@@ -237,6 +246,12 @@ async function nextDeletionStep({ db, bucket, authAdmin }, ref, record) {
         return advance(record, record.scope === 'ACCOUNT' ? 'AUTH' : 'COMPLETE');
     }
     if (record.stage === 'AUTH') {
+        // In-flight requests can already be at AUTH when this cleanup stage is added.
+        for (const path of purgeReviewPaths(owner)) {
+            const target = db.doc(path);
+            const [document, children] = await Promise.all([target.get(), target.listCollections()]);
+            if (document.exists || children.length) return advance(record, 'PURGE_REVIEWS');
+        }
         try {
             await authAdmin.deleteUser(record.uid);
         } catch (error) {

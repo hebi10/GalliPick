@@ -64,7 +64,8 @@ export function cloudPurgeReview({ owner, billing, otherBilling = null, accountE
 }
 
 export function createCloudPurgeReviewService({ db, project, now = Date.now }) {
-    if (project !== PRODUCTION_PROJECT || !db || typeof db.collection !== 'function') {
+    if (project !== PRODUCTION_PROJECT || !db || typeof db.collection !== 'function' ||
+        typeof db.runTransaction !== 'function') {
         throw new BackupError('failed-precondition', 'Production-scoped billing review is required.');
     }
 
@@ -86,30 +87,30 @@ export function createCloudPurgeReviewService({ db, project, now = Date.now }) {
                 counts.scanned++;
                 const owner = document.id;
                 if (!OWNER_ID.test(owner)) { counts.held++; continue; }
-                const [fresh, otherSnapshot, exit] = await Promise.all([
-                    document.ref.get(),
-                    db.doc(`${other}Accounts/${owner}`).get(),
-                    db.doc(`gallipickAccountExitRequests/${owner}`).get(),
-                ]);
-                const decision = cloudPurgeReview({
-                    owner, billing: fresh.data(), otherBilling: otherSnapshot.data(),
-                    accountExit: exit.data(), nowMs, mode,
+                const wroteReview = await db.runTransaction(async transaction => {
+                    // Reading the exit request in the write transaction prevents a scan
+                    // that started before account exit from recreating a deleted marker.
+                    const exit = await transaction.get(db.doc(`gallipickAccountExitRequests/${owner}`));
+                    const fresh = await transaction.get(document.ref);
+                    const otherSnapshot = await transaction.get(db.doc(`${other}Accounts/${owner}`));
+                    const decision = cloudPurgeReview({
+                        owner, billing: fresh.data(), otherBilling: otherSnapshot.data(),
+                        accountExit: exit.data(), nowMs, mode,
+                    });
+                    if (decision.status !== 'NEEDS_PLAY_RECHECK') return false;
+                    const key = `${scope}-${owner}`;
+                    transaction.set(db.doc(`${CLOUD_PURGE_REVIEW_COLLECTION}/${key}`), {
+                        status: 'NEEDS_PLAY_RECHECK', sourceScope: scope,
+                        owner, reviewedAtMs: nowMs,
+                        verifiedExpiryAtMs: decision.verifiedExpiryAtMs,
+                        deletionDueAtMs: decision.deletionDueAtMs,
+                        purchaseTokenHash: decision.purchaseTokenHash,
+                        billingRevision: decision.billingRevision,
+                    });
+                    return true;
                 });
-                if (decision.status !== 'NEEDS_PLAY_RECHECK') {
-                    counts.held++;
-                    continue;
-                }
-                // Writes only a non-destructive review marker. No deletion queue is created.
-                const key = `${scope}-${owner}`;
-                await db.doc(`${CLOUD_PURGE_REVIEW_COLLECTION}/${key}`).set({
-                    status: 'NEEDS_PLAY_RECHECK', sourceScope: scope,
-                    owner, reviewedAtMs: nowMs,
-                    verifiedExpiryAtMs: decision.verifiedExpiryAtMs,
-                    deletionDueAtMs: decision.deletionDueAtMs,
-                    purchaseTokenHash: decision.purchaseTokenHash,
-                    billingRevision: decision.billingRevision,
-                });
-                counts.needsPlayRecheck++;
+                if (wroteReview) counts.needsPlayRecheck++;
+                else counts.held++;
             }
         }
         return counts;
