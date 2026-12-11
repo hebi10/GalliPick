@@ -175,8 +175,8 @@ class ReferenceFilesFilterTest {
         }
 
         val firstTile = compose.onNode(hasContentDescription(item.displayName) and hasClickAction())
-        val secondTile = compose.onNode(hasContentDescription(another.displayName) and hasClickAction())
-        val checkbox = compose.onNodeWithContentDescription("sample-1.jpg 선택")
+        val checkbox = compose.onNodeWithContentDescription("${item.displayName} 선택")
+        val secondCheckbox = compose.onNodeWithContentDescription("${another.displayName} 선택")
         checkbox.assertDoesNotExist()
         compose.onNodeWithText("한 줄 3개 표시 · 설정 6개").assertIsDisplayed()
         firstTile.performTouchInput {
@@ -196,7 +196,7 @@ class ReferenceFilesFilterTest {
             up()
         }
         checkbox.assertIsOn().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithContentDescription("sample-2.jpg 선택").assertIsOff()
+        secondCheckbox.assertIsOff()
         compose.onNodeWithContentDescription("sample-3.jpg 선택").assertDoesNotExist()
         val hit = checkbox.fetchSemanticsNode().boundsInRoot
         val glyph = compose.onAllNodesWithTag("grid-selection-indicator", useUnmergedTree = true)[0]
@@ -205,12 +205,12 @@ class ReferenceFilesFilterTest {
             glyph.left >= hit.left && glyph.top >= hit.top && glyph.right <= hit.right && glyph.bottom <= hit.bottom)
         assertTrue("Visible circle should be within 8dp of the thumbnail top-left",
             glyph.left - hit.left < hit.width / 6f && glyph.top - hit.top < hit.height / 6f)
-        secondTile.performTouchInput { click() }
+        secondCheckbox.performTouchInput { click() }
         compose.onNodeWithText("2개 선택").assertIsDisplayed()
         compose.onNodeWithTag("media-gallery-pager").assertDoesNotExist()
         compose.onNodeWithText("파일 상세").assertDoesNotExist()
-        firstTile.performClick()
-        secondTile.performClick()
+        checkbox.performClick()
+        secondCheckbox.performClick()
         checkbox.assertDoesNotExist()
         firstTile.performTouchInput { longClick(durationMillis = 2_100) }
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
