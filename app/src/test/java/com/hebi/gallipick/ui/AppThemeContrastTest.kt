@@ -20,6 +20,18 @@ class AppThemeContrastTest {
         }
     }
 
+    @Test fun semanticActionsAndNoticesRemainReadableInBothThemes() {
+        for (palette in listOf(LightPalette, DarkPalette)) {
+            for (tone in listOf(palette.safe, palette.destructive, palette.caution)) {
+                assertContrast(tone.accent, palette.background)
+                assertContrast(tone.accent, palette.surface)
+                assertContrast(tone.accent, palette.panel)
+                assertContrast(tone.onAccent, tone.accent)
+                assertContrast(tone.onContainer, tone.container)
+            }
+        }
+    }
+
     private fun assertContrast(foreground: Color, background: Color) {
         val lighter = maxOf(foreground.luminance(), background.luminance())
         val darker = minOf(foreground.luminance(), background.luminance())

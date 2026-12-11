@@ -260,7 +260,8 @@ private fun CleanupSuggestionRow(suggestion: CleanupSuggestion, catalogReady: Bo
 private fun CleanupResultCard(suggestion: CleanupSuggestion, open: () -> Unit, modifier: Modifier = Modifier) {
     val deletable = suggestion.items.filter { it.canTrash() }
     val excludedCount = suggestion.items.size - deletable.size
-    Column(modifier.background(AppSurface, RoundedCornerShape(24.dp)).border(1.dp, Line, RoundedCornerShape(24.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val shape = RoundedCornerShape(GalliUiMetrics.cardCorner)
+    Column(modifier.background(AppSurface, shape).border(1.dp, Line, shape).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             CleanupCategoryIcon(suggestion, Modifier.size(42.dp))
             Text(suggestion.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -282,8 +283,8 @@ private fun CleanupResultCard(suggestion: CleanupSuggestion, open: () -> Unit, m
 @Composable
 private fun CleanupEmptyRow(suggestion: CleanupSuggestion, open: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(18.dp)).background(AppSurface)
-            .border(1.dp, Line, RoundedCornerShape(18.dp)).semantics { role = Role.Button }.plainClick(action = open).padding(14.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(GalliUiMetrics.cardCorner)).background(AppSurface)
+            .border(1.dp, Line, RoundedCornerShape(GalliUiMetrics.cardCorner)).semantics { role = Role.Button }.plainClick(action = open).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -188,7 +188,7 @@ internal fun DuplicatesScreenContent(
                         ) }
                     } else {
                         if (!shortResults) item("selection", span = { GridItemSpan(maxLineSpan) }) {
-                            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Column(Modifier.weight(1f).widthIn(min = 130.dp).align(Alignment.CenterVertically)) {
                                         Text("현재 중복 ${groups.size}묶음 · 후보 ${candidates.size}개", style = MaterialTheme.typography.titleSmall)
@@ -290,7 +290,7 @@ private fun DuplicateGroupCard(
     LaunchedEffect(roles.keeper.uri) { rowState.scrollToItem(0) }
     Column(
         Modifier.fillMaxWidth()
-            .background(Panel, RoundedCornerShape(14.dp))
+            .background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner))
             .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 4.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp),
     ) {
@@ -355,7 +355,14 @@ private fun DuplicateHorizontalMediaCard(
     val isKeeper = item.uri == roles.keeper.uri
     val candidate = item.uri in roles.candidateUris
     val checked = candidate && item.uri in selected
-    val borderColor = if (isKeeper || checked) Primary else Line
+    val shape = RoundedCornerShape(GalliUiMetrics.cardCorner)
+    val safe = GalliTone.Safe.colors
+    val statusColor = when {
+        checked -> GalliTone.Destructive.colors.accent
+        !candidate -> safe.accent
+        else -> Muted
+    }
+    val borderColor = if (isKeeper || checked) statusColor else Line
     val candidateControl: @Composable () -> Unit = {
         if (candidate) {
             SelectBox(checked, description = "${item.displayName}, ${item.relativePath} 정리 후보 선택",
@@ -363,26 +370,26 @@ private fun DuplicateHorizontalMediaCard(
         } else {
             Box(Modifier.size(48.dp).semantics { contentDescription = "${item.displayName} 남김" },
                 contentAlignment = Alignment.Center) {
-                Box(Modifier.size(28.dp).background(IconContainer, RoundedCornerShape(14.dp)),
+                Box(Modifier.size(28.dp).background(safe.container, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center) {
                     GalliIcon(if (item.isProtected || item.hasFolderProtection(roles.protectedFolders))
-                        Icons.Outlined.Lock else Icons.Outlined.PushPin, null, Modifier.size(17.dp), tint = Ink)
+                        Icons.Outlined.Lock else Icons.Outlined.PushPin, null, Modifier.size(17.dp), tint = safe.onContainer)
                 }
             }
         }
     }
     Column(
         Modifier.width(if (compact) 112.dp else 132.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surface)
-            .border(if (isKeeper || checked) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+            .border(if (isKeeper || checked) 2.dp else 1.dp, borderColor, shape)
             .padding(6.dp)
             .semantics { contentDescription = "${item.displayName}, ${item.relativePath}, ${roles.label(item, selected)}" },
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
     ) {
         Box(
             Modifier.fillMaxWidth().height(if (compact) 68.dp else 116.dp)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(GalliUiMetrics.buttonCorner)),
         ) {
             MediaThumbnail(item, Modifier.fillMaxSize().plainClick(action = onCompare))
             Box(Modifier.align(Alignment.TopEnd)) { candidateControl() }
@@ -401,7 +408,7 @@ private fun DuplicateHorizontalMediaCard(
         Text(
             roles.label(item, selected), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelSmall,
-            color = if (isKeeper) Primary else if (checked) Ink else Muted,
+            color = statusColor,
         )
     }
 }
@@ -427,7 +434,7 @@ private fun DuplicateScopeNotice(accessAction: () -> Unit, useSettings: Boolean)
 
 @Composable
 private fun CompactDuplicateSummary(scan: ScanState, groupCount: Int, candidates: List<MediaItem>, canScan: Boolean, actions: DuplicatesScreenActions, showTitle: Boolean) {
-    Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp))) {
+    Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner))) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f).semantics {
@@ -469,7 +476,7 @@ private fun DuplicateScanSummary(scan: ScanState, canScan: Boolean, actions: Dup
         DuplicateCompleteSummary(scan, canScan, actions.startScan)
         return
     }
-    Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(scanTitle(scan), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -492,7 +499,7 @@ private fun DuplicateScanSummary(scan: ScanState, canScan: Boolean, actions: Dup
 @OptIn(ExperimentalLayoutApi::class)
 private fun DuplicateCompleteSummary(scan: ScanState, canScan: Boolean, startScan: () -> Unit, previous: Boolean = false) {
     FlowRow(
-        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(12.dp)
+        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(12.dp)
             .semantics { contentDescription = if (previous) "이전 중복 검사 기록" else "중복 검사 완료 요약" },
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -527,7 +534,8 @@ private fun DuplicateScanProgress(scan: ScanState) {
 
 @Composable
 private fun DuplicateSelectionBar(selected: List<MediaItem>, clear: () -> Unit, compact: Boolean = false, trash: () -> Unit) {
-    Surface(Modifier.fillMaxWidth().padding(vertical = if (compact) 4.dp else 6.dp), shape = RoundedCornerShape(16.dp), color = Panel) {
+    Surface(Modifier.fillMaxWidth().padding(vertical = if (compact) 4.dp else 6.dp),
+        shape = RoundedCornerShape(GalliUiMetrics.cardCorner), color = Panel) {
         BoxWithConstraints(if (compact) Modifier.padding(horizontal = 8.dp) else Modifier.padding(10.dp)) {
             if (maxWidth >= 620.dp) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("${selected.size}개 선택 · 파일 용량 ${bytesLabel(duplicateBytes(selected))}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)

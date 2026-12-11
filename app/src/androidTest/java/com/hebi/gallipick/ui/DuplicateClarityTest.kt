@@ -102,13 +102,16 @@ class DuplicateClarityTest {
         } }
         val strip = compose.onNodeWithContentDescription("중복 파일 가로 비교 목록")
         strip.assertIsDisplayed()
-        compose.onNodeWithText("사본 1 / 2 · 다른 사본을 눌러 비교").assertIsDisplayed()
+        compose.onNodeWithText("미리 보는 사본 1 / 2 · 다른 사본을 눌러 비교").assertIsDisplayed()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
         compose.onNodeWithTag("A 비교 탭").assertDoesNotExist()
         strip.performScrollToNode(hasContentDescription("copy.mp4 비교 대상"))
         compose.onNodeWithContentDescription("original.mp4 비교 대상").assertExists()
         compose.onNodeWithContentDescription("copy.mp4 비교 대상").performClick()
-        compose.onNodeWithText("사본 2 / 2 · 다른 사본을 눌러 비교").assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription, "사본 2 / 2, Download/, 현재 미리 보는 파일, 정리 후보",
+            ))
+        compose.onNodeWithText("미리 보는 사본 2 / 2 · 다른 사본을 눌러 비교").assertIsDisplayed()
         compose.onNodeWithContentDescription("선택 파일 남길 파일로 지정").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertIsDisplayed().assertIsOff()
         compose.onNode(hasText("copy.mp4") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertExists()
@@ -471,9 +474,12 @@ class DuplicateClarityTest {
             assertNull(excluded)
             assertNull(opened)
         }
+        compose.onNodeWithText("휴지통 대상 · 선택됨").assertDoesNotExist()
         compose.onNodeWithContentDescription("B 휴지통 대상에 추가").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("휴지통 대상 · 선택됨").assertExists()
         compose.runOnIdle { assertEquals(setOf(replacement.uri), selected.value) }
         compose.onNodeWithContentDescription("B 선택 해제").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("휴지통 대상 · 선택됨").assertDoesNotExist()
         compose.runOnIdle { assertTrue(selected.value.isEmpty()) }
         compose.onNodeWithContentDescription("B 정리에서 제외").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("B 다른 앱에서 열기").performScrollTo().assertIsDisplayed().performClick()
