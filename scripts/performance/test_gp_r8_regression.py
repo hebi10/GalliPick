@@ -3,7 +3,7 @@ from unittest import TestCase
 from unittest.mock import call, patch
 
 from gp_r8_regression import (
-    PHOTO_A, PHOTO_B, PHOTO_C, VIDEO, DUPLICATE_WORKER, OCR_WORKER,
+    PHOTO_A, PHOTO_B, PHOTO_C, VIDEO, VIDEO_THUMBNAIL, DUPLICATE_WORKER, OCR_WORKER,
     verify_baseline, verify_upgrade, verify_final, verify_original_files, active_video_position, run_ocr, PACKAGE,
 )
 
@@ -36,9 +36,12 @@ class RegressionEvidenceTest(TestCase):
     def test_video_requires_the_full_screen_gallery_and_enabled_playback_with_positive_progress(self):
         def node(text, enabled="true", package=PACKAGE):
             return f'<node package="{package}" text="{text}" enabled="{enabled}" bounds="[0,0][20,30]" />'
-        valid = node(VIDEO) + node("뒤로") + node("세부정보") + node("일시정지") + node("0:02 / 0:20")
+        thumbnail = (f'<node package="{PACKAGE}" checkable="true" checked="true">'
+                     f'<node package="{PACKAGE}" content-desc="{VIDEO_THUMBNAIL}" /></node>')
+        valid = thumbnail + node("뒤로") + node("세부정보") + node("일시정지") + node("0:02 / 0:20")
         self.assertEqual(active_video_position("<hierarchy>" + valid + "</hierarchy>"), 2)
         for invalid in (valid.replace(VIDEO, "other.mp4"), valid.replace("일시정지", "재생"),
+                        valid.replace('checked="true"', 'checked="false"'),
                         valid.replace(node("뒤로") + node("세부정보"), node("미리보기 닫기")),
                         valid.replace(node("세부정보"), ""),
                         valid.replace("0:02 / 0:20", "0:00 / 0:20"),
