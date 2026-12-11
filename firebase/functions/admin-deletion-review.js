@@ -14,7 +14,7 @@ const REASON = /^[^\x00-\x08\x0b\x0c\x0e-\x1f]{12,280}$/u;
 const REAUTH_MS = 10 * 60 * 1000;
 const exitStatuses = ['REQUESTED', 'IN_PROGRESS', 'RUNNING', 'RETRY', 'MANUAL_REVIEW'];
 const jobStages = ['OBJECTS', 'UPLOAD_JOBS', 'BACKUP_DOCS',
-    'BILLING_TOKENS', 'BILLING_DOCS', 'MANUAL_GRANTS', 'VERIFY', 'AUTH', 'COMPLETE'];
+    'BILLING_TOKENS', 'BILLING_DOCS', 'MANUAL_GRANTS', 'PURGE_REVIEWS', 'VERIFY', 'AUTH', 'COMPLETE'];
 const hash = value => createHash('sha256').update(value).digest('hex');
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validAdminRequest = input => Boolean(input && typeof input === 'object' && !Array.isArray(input));
