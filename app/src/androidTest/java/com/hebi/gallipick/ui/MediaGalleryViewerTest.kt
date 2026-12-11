@@ -116,8 +116,10 @@ class MediaGalleryViewerTest {
         val nextPreview = compose.onAllNodesWithContentDescription(
             "영상 미리보기: ${next.displayName}", useUnmergedTree = true,
         )
+        val nextLoading = compose.onAllNodesWithContentDescription("영상을 여는 중", useUnmergedTree = true)
         compose.waitUntil(timeoutMillis = 10_000) {
-            previousPreview.fetchSemanticsNodes().isNotEmpty() && nextPreview.fetchSemanticsNodes().isNotEmpty()
+            previousPreview.fetchSemanticsNodes().isNotEmpty() &&
+                nextPreview.fetchSemanticsNodes().isNotEmpty() && nextLoading.fetchSemanticsNodes().isEmpty()
         }
         compose.onNodeWithContentDescription(
             "사진 미리보기: ${distant.displayName}", useUnmergedTree = true,

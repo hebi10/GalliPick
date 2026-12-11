@@ -116,6 +116,7 @@ internal fun CloudVideoViewerContent(
     var message by remember(uid, original.uploadId) { mutableStateOf<String?>(null) }
     var player by remember(uid, original.uploadId) { mutableStateOf<ExoPlayer?>(null) }
     var ready by remember(uid, original.uploadId) { mutableStateOf(false) }
+    var firstFrameRendered by remember(uid, original.uploadId) { mutableStateOf(false) }
     var playing by remember(uid, original.uploadId) { mutableStateOf(false) }
     var buffering by remember(uid, original.uploadId) { mutableStateOf(false) }
     var durationMs by remember(uid, original.uploadId) { mutableIntStateOf(0) }
@@ -133,6 +134,7 @@ internal fun CloudVideoViewerContent(
             active.pause()
         }
         ready = false
+        firstFrameRendered = false
         playing = false
         buffering = false
         capability = null
@@ -185,6 +187,7 @@ internal fun CloudVideoViewerContent(
         loading = true
         message = null
         ready = false
+        firstFrameRendered = false
         buffering = false
         capability = null
         try {
@@ -280,6 +283,7 @@ internal fun CloudVideoViewerContent(
                             ready = true
                             buffering = false
                         },
+                        onFirstFrame = { firstFrameRendered = true },
                         onBuffering = { buffering = it },
                         onCompleted = {
                             playing = false
@@ -294,7 +298,9 @@ internal fun CloudVideoViewerContent(
                     )
                 }
             }
-            if (loading || (activeCapability != null && !pausedByLifecycle && (!ready || buffering))) {
+            val preparingVideo = activeCapability != null && !pausedByLifecycle &&
+                (!ready || buffering || (inPager && !firstFrameRendered))
+            if (loading || preparingVideo) {
                 CircularProgressIndicator(
                     Modifier.semantics { contentDescription = "클라우드 동영상 버퍼링 또는 연결 중" })
             }
@@ -378,6 +384,7 @@ private fun CloudVideoSurface(
     inPager: Boolean,
     onView: (ExoPlayer?) -> Unit,
     onReady: (Int) -> Unit,
+    onFirstFrame: () -> Unit,
     onBuffering: (Boolean) -> Unit,
     onCompleted: () -> Unit,
     onFailed: () -> Unit,
@@ -386,6 +393,7 @@ private fun CloudVideoSurface(
     var ratio by remember { mutableStateOf<Float?>(null) }
     val reportView by rememberUpdatedState(onView)
     val reportReady by rememberUpdatedState(onReady)
+    val reportFirstFrame by rememberUpdatedState(onFirstFrame)
     val reportBuffering by rememberUpdatedState(onBuffering)
     val reportCompleted by rememberUpdatedState(onCompleted)
     val reportFailure by rememberUpdatedState(onFailed)
@@ -416,6 +424,8 @@ private fun CloudVideoSurface(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) { display.keepScreenOn = isPlaying }
+
+            override fun onRenderedFirstFrame() { reportFirstFrame() }
 
             override fun onPlayerError(error: PlaybackException) { reportFailure() }
         }
@@ -449,7 +459,7 @@ private fun CloudVideoSurface(
         }
     }
     AndroidView(factory = { context ->
-        val display = if (inPager) TextureView(context) else SurfaceView(context)
+        val display = if (inPager) createPagerVideoView(context) else SurfaceView(context)
         display.also { surface = it }
     }, modifier = (ratio?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize())
         .semantics { contentDescription = "클라우드 동영상 재생 화면" })

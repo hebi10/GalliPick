@@ -1,6 +1,7 @@
 package com.hebi.gallipick.ui
 
 import android.content.Context
+import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.view.SurfaceView
 import android.view.TextureView
@@ -76,6 +77,12 @@ internal class PreviewPlaybackCoordinator {
     }
 }
 
+internal fun createPagerVideoView(context: Context): TextureView =
+    TextureView(context).apply {
+        // An offscreen page can be laid out without drawing. Give it a buffer before its first draw.
+        setSurfaceTexture(SurfaceTexture(false))
+    }
+
 private class LocalVideoSession(val player: ExoPlayer, private val listener: Player.Listener) {
     var released = false
         private set
@@ -130,6 +137,7 @@ private fun VideoPreviewContent(
     var duration by remember { mutableLongStateOf(0L) }
     var failed by remember(attempt) { mutableStateOf(false) }
     var prepared by remember { mutableStateOf(false) }
+    var firstFrameRendered by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPosition by remember { mutableFloatStateOf(0f) }
@@ -146,6 +154,7 @@ private fun VideoPreviewContent(
         }
         playing = false
         prepared = false
+        firstFrameRendered = false
         scrubbing = false
         coordinator?.release(playbackOwner)
     }
@@ -193,6 +202,10 @@ private fun VideoPreviewContent(
                     if (session?.player !== player || videoSize.height <= 0) return
                     videoAspect = (videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
                         .takeIf { it.isFinite() && it > 0f }
+                }
+
+                override fun onRenderedFirstFrame() {
+                    if (session?.player === player) firstFrameRendered = true
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
@@ -249,7 +262,7 @@ private fun VideoPreviewContent(
                             // TextureView follows the pager's offset and clipping while being swiped.
                             if (inPager) {
                                 AndroidView(
-                                    factory = { TextureView(it).also(current.player::setVideoTextureView) },
+                                    factory = { createPagerVideoView(it).also(current.player::setVideoTextureView) },
                                     onRelease = { if (!current.released) current.player.clearVideoTextureView(it) },
                                     modifier = video,
                                 )
@@ -262,7 +275,9 @@ private fun VideoPreviewContent(
                             }
                         }
                     }
-                    if (!prepared) CircularProgressIndicator(Modifier.semantics { contentDescription = "영상을 여는 중" })
+                    if (!prepared || (inPager && !firstFrameRendered)) {
+                        CircularProgressIndicator(Modifier.semantics { contentDescription = "영상을 여는 중" })
+                    }
                 }
             }
         }
