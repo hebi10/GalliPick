@@ -524,7 +524,11 @@ class AdaptiveMediaReviewTest {
             MediaDetail(item, {}, {}, onRequestCloud = { signInRequests++ },
                 cloudDetailAccess = DetailCloudAccess.SIGN_IN)
         } }
-        compose.onNodeWithText("로그인하여 보관").performScrollTo().assertIsEnabled().performClick()
+        val signIn = hasText("로그인하여 보관")
+        val action = compose.onNode(signIn)
+        val scrollableAction = signIn and hasAnyAncestor(hasScrollAction())
+        if (compose.onAllNodes(scrollableAction).fetchSemanticsNodes().isNotEmpty()) action.performScrollTo()
+        action.assertIsDisplayed().assertIsEnabled().performClick()
         compose.onNodeWithText("보관 시작").assertDoesNotExist()
         assertEquals(1, signInRequests)
     }

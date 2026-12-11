@@ -9,7 +9,8 @@ import android.provider.MediaStore
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
@@ -550,7 +551,9 @@ class ReferenceNavigationFlowTest {
             compose.onNodeWithText("파일 상세").assertDoesNotExist()
             compose.onNodeWithText("세부정보").performClick()
             compose.onNodeWithText("파일 상세").assertIsDisplayed()
-            compose.onNodeWithText("저장 위치").assertIsDisplayed()
+            val detail = hasAnyAncestor(isDialog())
+            compose.onNode(hasText("저장 위치") and detail).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("클라우드") and detail).assertIsDisplayed()
             compose.onNodeWithText("닫기").performClick()
             photoThumb.assertIsSelected()
             compose.onNodeWithContentDescription("뒤로").performClick()
@@ -768,7 +771,7 @@ class ReferenceNavigationFlowTest {
             CloudBackupTransport("https://fixture.invalid", emptySet()))
         compose.setContent {
             GalliPickTheme {
-                Surface(Modifier.requiredSize(420.dp, 850.dp)) {
+                Surface(Modifier.sizeIn(maxWidth = 420.dp, maxHeight = 850.dp).fillMaxSize()) {
                     FilesScreenContent(
                         state = AppUiState(access = MediaAccess.FULL, items = items,
                             filtered = items, selected = selected.value, catalogReady = true),
@@ -785,10 +788,13 @@ class ReferenceNavigationFlowTest {
                 }
             }
         }
-        compose.onNode(galleryFile(local.displayName)).performTouchInput { longClick(durationMillis = 1100) }
-        compose.onNodeWithContentDescription("${second.displayName} 선택").performClick()
+        compose.onNode(galleryFile(local.displayName)).assertIsDisplayed()
+            .performTouchInput { longClick(durationMillis = 1100) }
+        compose.onNodeWithContentDescription("${local.displayName} 선택").assertIsOn()
+        compose.onNodeWithContentDescription("${second.displayName} 선택")
+            .assertIsDisplayed().performClick().assertIsOn()
         compose.onNodeWithText("2개 선택").assertIsDisplayed()
-        compose.onNodeWithText("클라우드에 보관").performClick()
+        compose.onNodeWithText("클라우드에 보관").assertIsDisplayed().performClick()
         compose.onNodeWithText("파일 2개를 클라우드에 보관할까요?").assertIsDisplayed()
         compose.onNodeWithText("휴대폰에 있는 원본도 그대로 보관합니다.").assertIsDisplayed()
         compose.onNodeWithText("취소").performClick()
