@@ -210,11 +210,13 @@ internal fun ZoomablePhoto(
                 .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
                 contentScale = ContentScale.Fit)
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            IconAction("사진 축소", Icons.Outlined.ZoomOut) { scale = max(1f, scale / 1.5f); offset = boundedOffset(offset, scale) }
-            Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-            IconAction("사진 확대", Icons.Outlined.ZoomIn) { scale = min(6f, scale * 1.5f); offset = boundedOffset(offset, scale) }
-            TextButton(onClick = { scale = 1f; offset = Offset.Zero }) { Text("맞춤") }
+        if (!pagingGestures) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                IconAction("사진 축소", Icons.Outlined.ZoomOut) { scale = max(1f, scale / 1.5f); offset = boundedOffset(offset, scale) }
+                Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                IconAction("사진 확대", Icons.Outlined.ZoomIn) { scale = min(6f, scale * 1.5f); offset = boundedOffset(offset, scale) }
+                TextButton(onClick = { scale = 1f; offset = Offset.Zero }) { Text("맞춤") }
+            }
         }
         if (!compact) {
             Text("두 손가락으로 확대하고 끌어서 이동", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.bodySmall, color = Muted)

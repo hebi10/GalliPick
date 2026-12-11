@@ -4,6 +4,7 @@ on:
     paths:
       - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/MediaGalleryViewerTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/AdaptiveMediaReviewTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/DuplicateClarityTest.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/ABPhotoCompare.kt'
@@ -47,6 +48,8 @@ jobs:
         com.hebi.gallipick.ui.GalliDesignSystemTest#monoCatBrandMarkShowsTheApprovedSmilingFaceInLightAndDark,
         com.hebi.gallipick.ui.GalliDesignSystemTest#brandFaceAssetPreservesTransparentCornersAndSmallIconClarity,
         com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
+        com.hebi.gallipick.ui.MediaGalleryViewerTest,
+        com.hebi.gallipick.ui.AdaptiveFilesTest,
         com.hebi.gallipick.ui.TrashReviewDialogTest,
         com.hebi.gallipick.ui.CloudAccountExitUiTest,
         com.hebi.gallipick.ui.Stage6AccessibilityTest#trashConfirmationActionsRemainVisibleWithLargeText,

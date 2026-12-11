@@ -2,6 +2,8 @@ package com.hebi.gallipick.ui
 
 import android.os.SystemClock
 import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -104,6 +106,8 @@ internal fun CloudVideoViewerContent(
     backup: CloudBackup,
     modifier: Modifier = Modifier,
     offline: Boolean = false,
+    inPager: Boolean = false,
+    active: Boolean = true,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var refresh by remember(uid, original.uploadId) { mutableIntStateOf(0) }
@@ -207,9 +211,18 @@ internal fun CloudVideoViewerContent(
         }
     }
 
-    LaunchedEffect(capability, player) {
+    LaunchedEffect(active, player) {
+        if (!active) {
+            resumeAfterRenewal = false
+            player?.pause()
+            playing = false
+            scrubbing = false
+        }
+    }
+
+    LaunchedEffect(capability, player, active) {
         val stream = capability ?: return@LaunchedEffect
-        val active = player ?: return@LaunchedEffect
+        val media = player ?: return@LaunchedEffect
         while (true) {
             if (!stream.mayRead()) {
                 resumeAfterRenewal = false
@@ -217,8 +230,8 @@ internal fun CloudVideoViewerContent(
                 message = "해당 클라우드 계정의 이용 권한을 확인해 주세요."
                 break
             }
-            val wantsPlayback = active.playWhenReady && active.playbackState != Player.STATE_ENDED
-            if (ready && !scrubbing) positionMs = active.currentPosition.videoMillis()
+            val wantsPlayback = active && media.playWhenReady && media.playbackState != Player.STATE_ENDED
+            if (active && ready && !scrubbing) positionMs = media.currentPosition.videoMillis()
             playing = wantsPlayback
             if (wantsPlayback && stream.shouldRenew(SystemClock.elapsedRealtime() + 2_000L)) {
                 // Renew before the old reader refuses another range, then resume at the same position.
@@ -259,7 +272,8 @@ internal fun CloudVideoViewerContent(
                         sizeBytes = original.sizeBytes,
                         mimeType = original.mimeType,
                         initialPositionMs = if (durationMs > 0) safeCloudVideoPosition(positionMs, durationMs) else positionMs,
-                        playWhenReady = resumeAfterRenewal,
+                        playWhenReady = active && resumeAfterRenewal,
+                        inPager = inPager,
                         onView = { view -> player = view },
                         onReady = { length ->
                             durationMs = length
@@ -302,20 +316,20 @@ internal fun CloudVideoViewerContent(
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 TextAction(if (playing) "일시정지" else "재생", {
-                    val active = player
+                    val media = player
                     val stream = capability
-                    if (active != null && stream != null) {
-                        if (active.playWhenReady && active.playbackState != Player.STATE_ENDED) {
-                            active.pause()
+                    if (active && media != null && stream != null) {
+                        if (media.playWhenReady && media.playbackState != Player.STATE_ENDED) {
+                            media.pause()
                             playing = false
                         } else if (stream.shouldRenew(SystemClock.elapsedRealtime())) {
                             reconnect()
                         } else {
                             if (positionMs >= durationMs && durationMs > 0) {
-                                active.seekTo(0L)
+                                media.seekTo(0L)
                                 positionMs = 0
                             }
-                            active.play()
+                            media.play()
                             playing = true
                         }
                     }
@@ -336,7 +350,7 @@ internal fun CloudVideoViewerContent(
                         scrubbing = false
                     },
                     valueRange = 0f..max(1, durationMs).toFloat(),
-                    enabled = durationMs > 0,
+                    enabled = active && durationMs > 0,
                     modifier = Modifier.weight(1f)
                         .semantics { contentDescription = "클라우드 동영상 재생 위치" },
                 )
@@ -361,13 +375,14 @@ private fun CloudVideoSurface(
     mimeType: String,
     initialPositionMs: Int,
     playWhenReady: Boolean,
+    inPager: Boolean,
     onView: (ExoPlayer?) -> Unit,
     onReady: (Int) -> Unit,
     onBuffering: (Boolean) -> Unit,
     onCompleted: () -> Unit,
     onFailed: () -> Unit,
 ) {
-    var surface by remember { mutableStateOf<SurfaceView?>(null) }
+    var surface by remember { mutableStateOf<View?>(null) }
     var ratio by remember { mutableStateOf<Float?>(null) }
     val reportView by rememberUpdatedState(onView)
     val reportReady by rememberUpdatedState(onReady)
@@ -409,7 +424,10 @@ private fun CloudVideoSurface(
             media.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             media.addListener(listener)
-            media.setVideoSurfaceView(display)
+            when (display) {
+                is TextureView -> media.setVideoTextureView(display)
+                is SurfaceView -> media.setVideoSurfaceView(display)
+            }
             media.setMediaSource(ProgressiveMediaSource.Factory(dataSource).createMediaSource(item), initialPositionMs.toLong())
             media.playWhenReady = playWhenReady
             reportView(media)
@@ -423,12 +441,16 @@ private fun CloudVideoSurface(
             reportView(null)
             display.keepScreenOn = false
             media.removeListener(listener)
-            media.clearVideoSurfaceView(display)
+            when (display) {
+                is TextureView -> media.clearVideoTextureView(display)
+                is SurfaceView -> media.clearVideoSurfaceView(display)
+            }
             media.release()
         }
     }
     AndroidView(factory = { context ->
-        SurfaceView(context).also { surface = it }
+        val display = if (inPager) TextureView(context) else SurfaceView(context)
+        display.also { surface = it }
     }, modifier = (ratio?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize())
         .semantics { contentDescription = "클라우드 동영상 재생 화면" })
 }

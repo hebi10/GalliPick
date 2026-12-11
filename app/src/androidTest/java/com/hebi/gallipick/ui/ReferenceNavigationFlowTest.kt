@@ -794,11 +794,14 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithContentDescription("${second.displayName} 선택")
             .assertIsDisplayed().performClick().assertIsOn()
         compose.onNodeWithText("2개 선택").assertIsDisplayed()
-        compose.onNodeWithText("클라우드에 보관").assertIsDisplayed().performClick()
+        val selectionActions = hasAnyAncestor(hasTestTag("files-selection-actions"))
+        compose.onNode(hasText("클라우드") and selectionActions).assertIsDisplayed().performClick()
         compose.onNodeWithText("파일 2개를 클라우드에 보관할까요?").assertIsDisplayed()
         compose.onNodeWithText("휴대폰에 있는 원본도 그대로 보관합니다.").assertIsDisplayed()
         compose.onNodeWithText("취소").performClick()
         compose.onNodeWithText("2개 선택").assertIsDisplayed()
+        compose.onNode(hasText("해제") and selectionActions).performClick()
+        compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
     }
 
     @Test fun localGalleryReturnsToTheCurrentFileAfterCatalogRefresh() {

@@ -64,7 +64,7 @@ class ReviewExperienceTest {
                 ), showSearch = true)
             }
         }
-        compose.onNodeWithText("휴지통으로").assertDoesNotExist()
+        compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
         compose.onNode(galleryFile(longVideo.displayName))
             .performTouchInput { longClick(durationMillis = 2_100) }
         compose.onNodeWithText("1개 선택").assertIsDisplayed()
@@ -75,14 +75,14 @@ class ReviewExperienceTest {
         compose.onNode(galleryFile(longVideo.displayName)).assertIsDisplayed()
         compose.onNode(galleryFile(giantPhoto.displayName)).assertDoesNotExist()
         compose.onNode(galleryFile(oldVideo.displayName)).assertDoesNotExist()
-        compose.onNodeWithText("휴지통으로").assertDoesNotExist()
+        compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("빠른 조건·저장한 조건").performClick()
         compose.onNodeWithText("1 GB 이상").performScrollTo().performClick()
         compose.onNode(galleryFile(giantPhoto.displayName)).assertIsDisplayed()
         compose.onNode(galleryFile(longVideo.displayName)).assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(selected = setOf(longVideo.uri)) }
-        compose.onNodeWithText("휴지통으로").assertDoesNotExist()
+        compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("빠른 조건·저장한 조건").performClick()
         compose.onNodeWithText("1년 이전 영상").performScrollTo().performClick()
@@ -119,7 +119,7 @@ class ReviewExperienceTest {
             GalliPickTheme { FilesScreenContent(state, false, {}, {}, {}, fileActions(onRefresh = { retry = true })) }
         }
         compose.onNode(galleryFile(item.displayName)).assertDoesNotExist()
-        compose.onNodeWithText("휴지통으로").assertDoesNotExist()
+        compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
         compose.onNodeWithText("조건에 맞는 파일이 없습니다").assertDoesNotExist()
         compose.onNodeWithText("파일을 불러오지 못했습니다").assertIsDisplayed()
         compose.onNodeWithText("다시 시도").performClick()
