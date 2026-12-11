@@ -96,8 +96,9 @@ class PhotoOcrNativeCaptureTest {
             }
             compose.onNodeWithText("사진 속 글자 검색 · 로컬 OCR").assertExists()
             capture(output, "01-ocr-scope", captures)
-            compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("서울")
-            compose.onNodeWithText("검색 완료").performClick()
+            val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
+            search.performTextInput("서울")
+            search.performImeAction()
             capture(output, "02-ocr-matching-results", captures)
             File(output, "stage13a-manifest.json").writeText(JSONObject()
                 .put("profile", args.getString("captureProfile") ?: "unknown")

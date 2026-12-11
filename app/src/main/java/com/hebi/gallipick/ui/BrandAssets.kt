@@ -36,7 +36,7 @@ internal fun GalliIllustration(scene: GalliScene, modifier: Modifier = Modifier)
 @Composable
 internal fun GalliBrandMark(modifier: Modifier = Modifier) {
     Image(
-        painter = painterResource(R.drawable.gp_brand_cat_face),
+        painter = painterResource(R.drawable.gp_cat_avatar_header),
         contentDescription = null,
         modifier = modifier,
         contentScale = ContentScale.Fit,

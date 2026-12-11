@@ -1,3 +1,5 @@
-<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="6%">
-    <bitmap android:src="@drawable/gp_cat_organize" android:gravity="fill" android:filter="true" android:antialias="true" />
-</inset>
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/gp_cat_avatar_mono"
+    android:gravity="fill"
+    android:filter="true"
+    android:antialias="true" />

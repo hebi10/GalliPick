@@ -129,10 +129,11 @@ class DuplicateClarityTest {
         val list = compose.onNodeWithContentDescription("중복 파일 목록")
         val scan = "최근 검사 기록 · 해시를 확인한 파일 14개 · 1개 건너뜀"
         val capacity = "정리 후보 용량 ${bytesLabel(group.items.last().sizeBytes)}"
-        list.performScrollToNode(hasText(scan))
-        compose.onNodeWithText(scan).assertIsDisplayed()
-        list.performScrollToNode(hasText(capacity))
-        compose.onNodeWithText(capacity).assertIsDisplayed()
+        // The compact summary puts both values on one line.
+        list.performScrollToNode(hasText(scan, substring = true))
+        compose.onNodeWithText(scan, substring = true).assertIsDisplayed()
+        list.performScrollToNode(hasText(capacity, substring = true))
+        compose.onNodeWithText(capacity, substring = true).assertIsDisplayed()
     }
 
     @Test fun keptFilesHaveNoCheckboxAndOnlyCheckedCandidatesReachTheTrashAction() {
@@ -170,8 +171,10 @@ class DuplicateClarityTest {
         // The selection bar resizes the lazy list, so reacquire its possibly recreated checkbox.
         carousel.performScrollToNode(hasContentDescription(candidateDescription))
         compose.onNodeWithContentDescription(candidateDescription).assertIsDisplayed().assertIsOn()
-        carousel.performScrollToNode(hasText("이동 대상 · 선택됨"))
-        compose.onNodeWithText("이동 대상 · 선택됨").assertIsDisplayed()
+        val selectedStatus = hasText("이동 대상 · 선택됨")
+        carousel.performScrollToNode(selectedStatus)
+        carousel.performScrollTo()
+        compose.onNode(selectedStatus).assertIsDisplayed()
         compose.runOnIdle { assertTrue(requested.isEmpty()) }
         compose.onNodeWithText("선택한 1개 휴지통으로 이동").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf(candidate.uri), requested.map { it.uri }) }

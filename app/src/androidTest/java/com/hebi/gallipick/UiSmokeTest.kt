@@ -74,15 +74,14 @@ class UiSmokeTest {
         File(directory, "launcher.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
         if (Build.VERSION.SDK_INT >= 33 && icon is AdaptiveIconDrawable) {
-            icon.monochrome?.let { monochrome ->
-                monochrome.setTint(0xFF25483F.toInt())
-                val themed = AdaptiveIconDrawable(ColorDrawable(0xFFCDE6D8.toInt()), monochrome)
-                val themedBitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
-                themed.setBounds(0, 0, 512, 512)
-                themed.draw(Canvas(themedBitmap))
-                File(directory, "launcher-themed.png").outputStream().use { themedBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                themedBitmap.recycle()
-            }
+            val monochrome = requireNotNull(icon.monochrome)
+            monochrome.setTint(0xFF303338.toInt())
+            val themed = AdaptiveIconDrawable(ColorDrawable(compose.activity.getColor(R.color.launcher_background)), monochrome)
+            val themedBitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+            themed.setBounds(0, 0, 512, 512)
+            themed.draw(Canvas(themedBitmap))
+            File(directory, "launcher-themed.png").outputStream().use { themedBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            themedBitmap.recycle()
         }
     }
 }
