@@ -42,36 +42,22 @@ class PhotoOcrWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }) return@withContext Result.success()
 
             repo.refresh()
-            val photoRows = repo.dao.allMedia()
-                .filter { it.kind == "PHOTO" && !it.isTrashed && it.sizeBytes > 0 }
-                .sortedWith(compareBy<CachedMedia> { it.dateAddedMs }.thenBy { it.uri })
-            val epochs = repo.dao.allVolumeVersions().associate { it.volume to it.version }
-            val eligible = photoRows.filter { epochs[it.volume] != null }
-            val cache = repo.dao.allOcrIndex()
-                .associateBy { Triple(it.uri, it.fingerprint, it.volumeVersion) }
-            val remaining = eligible.filter {
-                cache[Triple(it.uri, it.fingerprint, epochs[it.volume])] == null
-            }
-            var completed = eligible.count {
-                cache[Triple(it.uri, it.fingerprint, epochs[it.volume])]?.status != null &&
-                    cache[Triple(it.uri, it.fingerprint, epochs[it.volume])]?.status != "FAILED"
-            }
-            var skipped = eligible.count {
-                cache[Triple(it.uri, it.fingerprint, epochs[it.volume])]?.status == "FAILED"
-            }
+            val initial = plan(repo)
+            var completed = initial.completed
+            var skipped = initial.skipped
+            var sawStaleItem = false
             if (!repo.updateOcrSession(token) {
-                    it.copy(total = eligible.size, completed = completed, skipped = skipped)
+                    it.copy(total = initial.total, completed = completed, skipped = skipped)
                 }) return@withContext Result.success()
 
             val start = SystemClock.elapsedRealtime()
-            for (row in remaining) {
+            for ((row, epoch) in initial.remaining) {
                 coroutineContext.ensureActive()
                 if (isStopped) return@withContext Result.success()
                 if (SystemClock.elapsedRealtime() - start >= 90_000L) {
                     repo.continueOcrIndex(token)
                     return@withContext Result.success()
                 }
-                val epoch = epochs[row.volume] ?: continue
                 val value = try {
                     val before = repo.reader.current(row.uri)
                     if (before == null || before.isTrashed || before.fingerprint != row.fingerprint ||
@@ -96,20 +82,34 @@ class PhotoOcrWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     value.isBlank() -> OcrResultStatus.NO_TEXT
                     else -> OcrResultStatus.SUCCESS
                 }
-                val saved = repo.saveOcrIndexIfCurrent(token,
-                    CachedOcrIndex(row.uri, row.fingerprint, epoch,
-                        value.orEmpty().take(20_000), status.name))
-                if (!saved) return@withContext Result.success()
-                if (status == OcrResultStatus.FAILED) skipped++ else completed++
+                val checkpoint = repo.saveOcrIndexIfCurrent(
+                    token,
+                    CachedOcrIndex(row.uri, row.fingerprint, epoch, value.orEmpty().take(20_000), status.name),
+                )
+                if (checkpoint == PhotoCheckpointResult.INACTIVE_SESSION) return@withContext Result.success()
+                if (checkpoint == PhotoCheckpointResult.STALE_ITEM) sawStaleItem = true
+                val indexed = checkpoint == PhotoCheckpointResult.SAVED && status != OcrResultStatus.FAILED
+                if (indexed) completed++ else skipped++
                 if (!repo.updateOcrSession(token) {
                         it.copy(completed = completed, skipped = skipped,
-                            message = if (status == OcrResultStatus.FAILED)
-                                "읽을 수 없는 사진은 검색 대상에서 제외했습니다."
-                            else "사진의 글자를 기기에 저장했습니다.")
+                            message = if (indexed) "사진의 글자를 기기에 저장했습니다."
+                                      else "글자를 분석할 수 없는 사진은 건너뛰었습니다.")
                     }) return@withContext Result.success()
             }
+            var total = initial.total
+            if (sawStaleItem) {
+                repo.refresh()
+                val latest = plan(repo)
+                if (latest.remaining.isNotEmpty()) {
+                    repo.continueOcrIndex(token)
+                    return@withContext Result.success()
+                }
+                total = latest.total
+                completed = latest.completed
+                skipped = latest.skipped
+            }
             repo.updateOcrSession(token) {
-                it.copy(phase = OcrPhase.COMPLETE.name, total = eligible.size,
+                it.copy(phase = OcrPhase.COMPLETE.name, total = total,
                     completed = completed, skipped = skipped,
                     message = "접근 가능한 사진의 글자 분석을 마쳤습니다. 제외된 항목은 재시도할 수 있습니다.")
             }
@@ -126,6 +126,35 @@ class PhotoOcrWorker(context: Context, params: WorkerParameters) : CoroutineWork
             korean.close()
             latin.close()
         }
+    }
+
+    private suspend fun plan(repo: MediaRepository): OcrPlan {
+        val epochs = repo.dao.allVolumeVersions().associate { it.volume to it.version }
+        val statuses = repo.dao.allOcrIndex()
+            .associate { Triple(it.uri, it.fingerprint, it.volumeVersion) to it.status }
+        val remaining = mutableListOf<OcrCandidate>()
+        var completed = 0
+        var skipped = 0
+        for (photo in repo.dao.allMedia()) {
+            if (photo.kind != "PHOTO" || photo.isTrashed || photo.sizeBytes <= 0) continue
+            val epoch = epochs[photo.volume] ?: continue
+            when (statuses[Triple(photo.uri, photo.fingerprint, epoch)]) {
+                null -> remaining += OcrCandidate(photo, epoch)
+                OcrResultStatus.FAILED.name -> skipped++
+                else -> completed++
+            }
+        }
+        return OcrPlan(
+            remaining.sortedWith(compareBy<OcrCandidate> { it.photo.dateAddedMs }.thenBy { it.photo.uri }),
+            completed,
+            skipped,
+        )
+    }
+
+    private data class OcrCandidate(val photo: CachedMedia, val epoch: String)
+
+    private data class OcrPlan(val remaining: List<OcrCandidate>, val completed: Int, val skipped: Int) {
+        val total: Int get() = remaining.size + completed + skipped
     }
 
     private suspend fun recognize(uri: Uri, korean: TextRecognizer, latin: TextRecognizer): String {

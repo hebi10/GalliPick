@@ -83,16 +83,21 @@ class PhotoAnalysisWorker(context: Context, params: WorkerParameters) : Coroutin
                 } catch (_: Exception) {
                     null
                 }
-                if (!repository.savePhotoHashIfCurrent(token, CachedPhotoHash(
+                val checkpoint = repository.savePhotoHashIfCurrent(
+                    token,
+                    CachedPhotoHash(
                         photo.uri, photo.fingerprint, epoch, features?.first,
                         features?.second ?: PhotoSharpness.UNKNOWN_SCORE,
-                        features?.third ?: PhotoExposure.UNKNOWN_SCORE
-                    ))) return@withContext Result.success()
-                if (features == null) skipped++ else completed++
+                        features?.third ?: PhotoExposure.UNKNOWN_SCORE,
+                    ),
+                )
+                if (checkpoint == PhotoCheckpointResult.INACTIVE_SESSION) return@withContext Result.success()
+                val analyzed = checkpoint == PhotoCheckpointResult.SAVED && features != null
+                if (analyzed) completed++ else skipped++
                 if (!repository.updatePhotoSession(token) { it.copy(
                         completed = completed, skipped = skipped,
-                        message = if (features == null) "읽을 수 없는 사진은 제외했습니다."
-                                  else "사진의 시각적 특징을 저장했습니다."
+                        message = if (analyzed) "사진의 시각적 특징을 저장했습니다."
+                                  else "분석할 수 없는 사진은 건너뛰었습니다."
                     ) }) return@withContext Result.success()
             }
             repository.refresh()

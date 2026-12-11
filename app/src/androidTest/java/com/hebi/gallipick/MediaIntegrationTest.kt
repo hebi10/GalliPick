@@ -2,6 +2,7 @@ package com.hebi.gallipick
 
 import android.Manifest
 import android.content.ContentValues
+import android.database.DatabaseUtils
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -12,13 +13,18 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.hebi.gallipick.data.CachedMedia
 import com.hebi.gallipick.data.MediaRepository
+import com.hebi.gallipick.domain.OcrPhase
+import com.hebi.gallipick.domain.PhotoAnalysisPhase
 import com.hebi.gallipick.domain.ScanPhase
 import com.hebi.gallipick.domain.TrashIdentity
 import com.hebi.gallipick.domain.TrashOutcome
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import org.junit.After
 import org.junit.Assert.*
@@ -110,6 +116,59 @@ class MediaIntegrationTest {
         assertEquals(1, app.contentResolver.delete(keeperUri, null, null))
         created.remove(keeperUri)
         assertFalse(repository.hasSurvivingCopy(group, group.items.filterNot { it.uri == keeper.uri }.map { it.uri }.toSet()))
+    }
+
+    @Test fun photoAnalysisCompletesWhenACatalogRowDisappearsDuringTheBatch() = runBlocking {
+        val previousToken = repository.dao.photoAnalysisSession()?.token
+        withCatalogRowRemovedAfterFirstCheckpoint("photo_perceptual_hash") {
+            repository.startPhotoAnalysis()
+            val session = withTimeoutOrNull(45_000) {
+                repository.dao.observePhotoAnalysis().filterNotNull().first {
+                    it.token != previousToken &&
+                        (it.phase == PhotoAnalysisPhase.COMPLETE.name || it.phase == PhotoAnalysisPhase.FAILED.name)
+                }
+            } ?: repository.dao.photoAnalysisSession()
+            assertEquals(session?.message, PhotoAnalysisPhase.COMPLETE.name, session?.phase)
+            val indexed = repository.dao.allPhotoHashes().map { it.uri }.toSet()
+            assertTrue(indexed.containsAll(created.map(Uri::toString)))
+        }
+    }
+
+    @Test fun ocrCompletesWhenACatalogRowDisappearsDuringTheBatch() = runBlocking {
+        val previousToken = repository.dao.ocrSession()?.token
+        withCatalogRowRemovedAfterFirstCheckpoint("photo_ocr_index") {
+            repository.startOcrIndex()
+            val session = withTimeoutOrNull(45_000) {
+                repository.dao.observeOcrSession().filterNotNull().first {
+                    it.token != previousToken &&
+                        (it.phase == OcrPhase.COMPLETE.name || it.phase == OcrPhase.FAILED.name)
+                }
+            } ?: repository.dao.ocrSession()
+            assertEquals(session?.message, OcrPhase.COMPLETE.name, session?.phase)
+            val indexed = repository.dao.allOcrIndex().map { it.uri }.toSet()
+            assertTrue(indexed.containsAll(created.map(Uri::toString)))
+        }
+    }
+
+    private suspend fun withCatalogRowRemovedAfterFirstCheckpoint(table: String, runScan: suspend () -> Unit) {
+        val fixtureUris = created.map(Uri::toString).toSet()
+        val (first, next) = repository.dao.allMedia().filter { it.uri in fixtureUris }
+            .sortedWith(compareBy<CachedMedia> { it.dateAddedMs }.thenBy { it.uri })
+        val db = repository.database.openHelper.writableDatabase
+        // Remove the next fixture from the catalog after the worker takes its snapshot.
+        // A later refresh can rediscover that MediaStore URI and schedule its new work.
+        db.execSQL("""
+            CREATE TRIGGER change_catalog_during_scan AFTER INSERT ON $table
+            WHEN NEW.uri = ${DatabaseUtils.sqlEscapeString(first.uri)}
+            BEGIN
+                DELETE FROM media_cache WHERE uri = ${DatabaseUtils.sqlEscapeString(next.uri)};
+            END
+        """.trimIndent())
+        try {
+            runScan()
+        } finally {
+            db.execSQL("DROP TRIGGER change_catalog_during_scan")
+        }
     }
 
     @Test fun protectionSurvivesRefreshAndCacheClear() = runBlocking {

@@ -2,6 +2,7 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/androidTest/java/com/hebi/gallipick/MediaIntegrationTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/MediaGalleryViewerTest.kt'
@@ -58,6 +59,8 @@ jobs:
         com.hebi.gallipick.ui.ReferenceFilesFilterTest#gridLongPressEntersSelectionAndKeepsTheCornerIndicatorAccessible,
         com.hebi.gallipick.ui.FileToolbarTest,
         com.hebi.gallipick.ui.PhotoOcrFilesScreenTest,
+        com.hebi.gallipick.MediaIntegrationTest#photoAnalysisCompletesWhenACatalogRowDisappearsDuringTheBatch,
+        com.hebi.gallipick.MediaIntegrationTest#ocrCompletesWhenACatalogRowDisappearsDuringTheBatch,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#cloudSourceCanBeOpenedWithoutDeviceMediaPermission,
         com.hebi.gallipick.ui.CleanupHistoryScreenTest,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
