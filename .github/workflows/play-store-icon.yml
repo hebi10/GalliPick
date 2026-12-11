@@ -48,10 +48,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Render GalliPick icon from the checked-in cat illustration
+      - name: Render GalliPick icon from the checked-in cat avatar
         run: |
           java scripts/design/GenerateStoreIcon.java \
-            app/src/main/res/drawable-nodpi/gp_cat_organize.png \
+            app/src/main/res/drawable-nodpi/gp_cat_avatar_mono.png \
             icon-out/app-icon.png
           python3 scripts/release/play_store_icon.py --icon icon-out/app-icon.png
       - uses: actions/upload-artifact@v4

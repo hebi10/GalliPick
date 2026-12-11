@@ -48,7 +48,7 @@ class AdaptiveOverviewTest {
         }
 
         val face = BitmapFactory.decodeResource(
-            compose.activity.resources, R.drawable.gp_brand_cat_face,
+            compose.activity.resources, R.drawable.gp_cat_avatar_header,
         )
         try {
             assertEquals(192, face.width)

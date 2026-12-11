@@ -10,7 +10,7 @@ from play_store_icon import validate_icon, apply
 
 ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = ROOT / "scripts/design/GenerateStoreIcon.java"
-SOURCE = ROOT / "app/src/main/res/drawable-nodpi/gp_cat_organize.png"
+SOURCE = ROOT / "app/src/main/res/drawable-nodpi/gp_cat_avatar_mono.png"
 
 
 class StoreIconTests(unittest.TestCase):

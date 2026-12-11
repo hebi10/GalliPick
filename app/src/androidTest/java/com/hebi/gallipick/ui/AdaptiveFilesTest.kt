@@ -36,7 +36,7 @@ class AdaptiveFilesTest {
         } }
         compose.onNodeWithContentDescription("파일 상세 패널").assertDoesNotExist()
         val original = compose.onNodeWithContentDescription("미디어 파일 목록").fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithText(items.first().displayName).performClick()
+        compose.onNode(galleryFile(items.first().displayName)).performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
         compose.onNodeWithContentDescription("미디어 파일 목록").assertDoesNotExist()
         compose.onNodeWithText("파일 상세").assertDoesNotExist()
