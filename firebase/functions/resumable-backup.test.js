@@ -210,6 +210,45 @@ test('bad bytes never produce a catalogue original and cleanup frees only this r
     assert.deepEqual(fixture.deleted, []);
 });
 
+test('repeated composition failures release the failed reservation once after outstanding grants drain', async () => {
+    const fixture = harness();
+    const globalAllocation = { path: 'Control/pilot', byteLimit: 1_000, fileLimit: 10 };
+    const service = fixture.service({ globalAllocation });
+    const previous = await service.begin(other, media);
+    await service.getPart(other, { uploadId: previous.uploadId, partIndex: 0 });
+    fixture.put(fixture.signed.at(-1).name, video);
+    await service.finish(other, previous);
+    await service.verify(fixture.jobs[0]);
+
+    const active = await service.begin(primary, media);
+    await service.getPart(primary, { uploadId: active.uploadId, partIndex: 0 });
+    const partName = fixture.signed.at(-1).name;
+    fixture.put(partName, video);
+    await service.finish(primary, active);
+    const failedJob = fixture.jobs[1];
+    fixture.bucket.combine = async () => { throw new Error('Storage composition failed'); };
+    for (const delay of [1, 2, 4, 8]) {
+        await assert.rejects(service.verify(failedJob), /Storage composition failed/);
+        assert.equal((await service.status(primary, active)).state, 'VERIFYING');
+        fixture.advance(delay * 60_000);
+    }
+
+    await service.verify(failedJob);
+    assert.equal((await service.status(primary, active)).state, 'FAILED');
+    await service.cleanup(failedJob);
+    assert.equal(fixture.records.get(`Allocation/${primary}`).allocatedBytes, media.sizeBytes);
+    assert.deepEqual(fixture.objects.get(partName).data, video);
+
+    fixture.advance(11 * 60_000);
+    await service.processPending({ timeBudgetMs: 10_000 });
+    await service.cleanup(failedJob);
+    assert.equal((await service.status(primary, active)).state, 'CANCELLED');
+    assert.deepEqual(fixture.records.get(`Allocation/${primary}`), { allocatedBytes: 0, files: 0 });
+    assert.deepEqual(fixture.records.get(globalAllocation.path), { allocatedBytes: media.sizeBytes, files: 1 });
+    assert.equal((await service.download(other, previous)).sha256, sha256);
+    assert.notEqual((await service.begin(primary, media)).transferId, active.transferId);
+});
+
 test('private and ordinary v2 catalogues share capacity without sharing keys or object access', async () => {
     const fixture = harness();
     fixture.setQuota(video.length);
