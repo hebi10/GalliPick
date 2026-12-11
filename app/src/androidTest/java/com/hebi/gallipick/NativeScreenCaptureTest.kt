@@ -403,8 +403,8 @@ class NativeScreenCaptureTest {
         saveViewport("01-home")
 
         navigate("파일")
-        val original = hasContentDescription(Stage7aFixtureMedia.STORE_VIDEO_NAME) or
-            hasText(Stage7aFixtureMedia.STORE_VIDEO_NAME)
+        val galleryVideo = Stage7aFixtureMedia.STORE_PORTRAIT_VIDEO_NAME
+        val original = hasContentDescription(galleryVideo) or hasText(galleryVideo)
         compose.onNode(
             hasContentDescription("미디어 파일 목록") or hasContentDescription("기기와 클라우드 미디어 파일 목록"),
         ).performScrollToNode(original)
@@ -413,7 +413,7 @@ class NativeScreenCaptureTest {
         compose.onAllNodesWithTag("media-gallery-pager").onFirst().assertIsDisplayed()
         compose.onAllNodesWithTag("media-gallery-thumbnails").onFirst().assertIsDisplayed()
         awaitStoreThumbnails(minimumReady = 2)
-        captureStorePlayback("02-video-viewer", setOf(Stage7aFixtureMedia.STORE_VIDEO_NAME))
+        captureStorePlayback("02-video-viewer", setOf(galleryVideo))
         compose.onNodeWithContentDescription("뒤로").performClick()
 
         navigate("정리")
