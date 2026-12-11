@@ -42,9 +42,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.AppThemeMode
 import com.hebi.gallipick.data.cloud.CloudBackup
@@ -52,6 +52,7 @@ import com.hebi.gallipick.data.cloud.GalleryEntry
 import com.hebi.gallipick.data.cloud.GalleryEntryKey
 import com.hebi.gallipick.domain.MediaKind
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 internal fun MediaGalleryViewer(
@@ -63,6 +64,7 @@ internal fun MediaGalleryViewer(
     onShowDetails: (GalleryEntry) -> Unit,
     offline: Boolean = false,
     autoLoadCloudThumbnails: Boolean = true,
+    preloadCloudOriginals: Boolean = false,
     mediaActive: Boolean = true,
     onCurrentEntryChange: (GalleryEntry) -> Unit = {},
 ) {
@@ -111,9 +113,7 @@ internal fun MediaGalleryViewer(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         IconAction("뒤로", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onDismiss)
-                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                            Text(activeEntry.displayName, style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             if (visibleEntries.size > 1) {
                                 Text("${currentPage + 1} / ${visibleEntries.size}",
                                     style = MaterialTheme.typography.labelMedium, color = Muted)
@@ -131,14 +131,23 @@ internal fun MediaGalleryViewer(
                     HorizontalPager(
                         state = pager,
                         modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("media-gallery-pager"),
+                        beyondViewportPageCount = 1,
                         key = { galleryItemKey(visibleEntries[it]) },
                     ) { index ->
                         val entry = visibleEntries[index]
-                        if (index == currentPage && (mediaActive || entry.kind != MediaKind.VIDEO)) {
-                            GalleryMediaPage(entry, regularBackup, accountUid, showCloudOriginal, offline)
-                        } else {
-                            GalleryMediaThumbnail(entry, regularBackup, accountUid, loadCloudThumbnails,
-                                Modifier.fillMaxSize(), ContentScale.Fit)
+                        val selected = index == currentPage
+                        val preload = abs(index - currentPage) == 1 &&
+                            (entry.device != null || (preloadCloudOriginals && !offline))
+                        val showPreview = (selected || preload) && (mediaActive || entry.kind != MediaKind.VIDEO)
+                        val page = if (selected) Modifier else Modifier.clearAndSetSemantics {}
+                        Box(page.fillMaxSize()) {
+                            if (showPreview) {
+                                GalleryMediaPage(entry, regularBackup, accountUid,
+                                    selected && showCloudOriginal, offline, active = selected)
+                            } else {
+                                GalleryMediaThumbnail(entry, regularBackup, accountUid, loadCloudThumbnails,
+                                    Modifier.fillMaxSize(), ContentScale.Fit)
+                            }
                         }
                     }
                     LazyRow(
@@ -177,15 +186,18 @@ private fun GalleryMediaPage(
     accountUid: String?,
     showCloudOriginal: Boolean,
     offline: Boolean,
+    active: Boolean,
 ) {
     val local = entry.device.takeUnless { showCloudOriginal }
     val cloud = entry.cloud
     val page = Modifier.fillMaxSize()
     if (local != null) {
-        if (entry.kind == MediaKind.VIDEO) VideoPreview(local, page)
+        if (entry.kind == MediaKind.VIDEO) VideoPreview(local, page, inPager = true, active = active)
         else PhotoPreview(local, page, compact = true, pagingGestures = true)
     } else if (cloud != null && accountUid != null && backup != null) {
-        if (entry.kind == MediaKind.VIDEO) CloudVideoViewerContent(accountUid, cloud, backup, page, offline)
+        if (entry.kind == MediaKind.VIDEO) {
+            CloudVideoViewerContent(accountUid, cloud, backup, page, offline, inPager = true, active = active)
+        }
         else CloudPhotoViewerContent(accountUid, cloud, backup, page, offline, compact = true, pagingGestures = true)
     } else {
         Box(page.padding(24.dp), contentAlignment = Alignment.Center) {

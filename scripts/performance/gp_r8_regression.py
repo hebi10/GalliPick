@@ -21,6 +21,7 @@ PHOTO_A = "gp_r8_a.png"
 PHOTO_B = "gp_r8_b.png"
 PHOTO_C = "gp_r8_c.png"
 VIDEO = "gp_r8_video.mp4"
+VIDEO_THUMBNAIL = "축소판: " + VIDEO
 GALLERY_DETAILS = "세부정보"
 DATA = f"/data/user/0/{PACKAGE}"
 DUPLICATE_WORKER = "com.hebi.gallipick.data.DuplicateScanWorker"
@@ -69,12 +70,16 @@ def tap(*labels, seconds=45, enabled=False):
 
 def active_video_position(hierarchy):
     """Require the correct gallery item, enabled pause and advancing playback."""
-    if (find_control(hierarchy, VIDEO) is None
-            or find_control(hierarchy, "뒤로") is None
+    if (find_control(hierarchy, "뒤로") is None
             or find_control(hierarchy, GALLERY_DETAILS) is None
             or find_control(hierarchy, "일시정지", enabled=True) is None):
         return None
-    for node in ElementTree.fromstring(hierarchy).iter("node"):
+    nodes = list(ElementTree.fromstring(hierarchy).iter("node"))
+    if not any(node.get("package") == PACKAGE and node.get("checked") == "true"
+               and node.find(f"node[@content-desc='{VIDEO_THUMBNAIL}']") is not None
+               for node in nodes):
+        return None
+    for node in nodes:
         if node.get("package") != PACKAGE:
             continue
         match = re.fullmatch(r"(\d+):([0-5]\d)\s*/\s*(\d+):([0-5]\d)", node.get("text", ""))
@@ -368,7 +373,7 @@ def main():
             wait_label(VIDEO)
             tap("닫기")
             wait_label(GALLERY_DETAILS)
-            wait_label(VIDEO)
+            wait_label(VIDEO_THUMBNAIL)
             tap("재생", seconds=60, enabled=True)
             wait_for_video_progress()
             tap("일시정지", seconds=15, enabled=True)

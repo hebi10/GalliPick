@@ -476,7 +476,7 @@ class CloudFilesUnifiedTest {
             }
         }
         chooseSource("cloud")
-        compose.onNodeWithText("휴지통으로", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
         compose.runOnIdle { org.junit.Assert.assertEquals(0, trashCount) }
     }
 
@@ -503,7 +503,7 @@ class CloudFilesUnifiedTest {
         compose.onNode(galleryFile(device.displayName)).assertDoesNotExist()
         compose.onNodeWithText("현재 결과", substring = true).assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(selected = setOf(device.uri)) }
-        compose.onNodeWithText("휴지통으로", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
     }
 
     @Test fun unifiedBulkSelectionUsesOnlyShownEligibleDeviceFilesAndClearsOnSourceChange() {

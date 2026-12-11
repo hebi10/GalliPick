@@ -283,7 +283,7 @@ class TrashReviewFlowTest {
             compose.onAllNodesWithText("파일").onFirst().performClick()
             if (verifyCloudCopy == null) {
                 compose.runOnIdle { vm.toggleSelection(uri.toString()) }
-                compose.onNodeWithText("휴지통으로").performClick()
+                compose.onNode(hasText("휴지통") and hasAnyAncestor(hasTestTag("files-selection-actions"))).performClick()
             } else {
                 compose.runOnIdle {
                     val item = vm.ui.value.items.single { it.uri == uri.toString() }

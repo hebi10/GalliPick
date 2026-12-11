@@ -810,6 +810,7 @@ internal fun FilesScreenContent(
                 },
                 offline = !cloudFiles.online,
                 autoLoadCloudThumbnails = autoLoadThumbnails,
+                preloadCloudOriginals = cloudFiles.unmetered,
                 mediaActive = detailCloud == null && galleryLocalDetails == null,
                 onCurrentEntryChange = selectGalleryEntry,
             )
