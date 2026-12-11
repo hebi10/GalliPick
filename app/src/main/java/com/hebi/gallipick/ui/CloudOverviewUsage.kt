@@ -146,8 +146,11 @@ internal fun CloudOverviewStorageCard(state: CloudOverviewStorageState?, showLib
             )
             usage != null -> {
                 if (checkoutPreparing) CloudStatusMessage("클라우드 요금제는 준비 중입니다.")
-                CloudOverviewStorageDetails(usage)
-                if (error != null) CloudStatusMessage("마지막으로 확인한 저장공간입니다.")
+                CloudOverviewStorageDetails(usage, confirmed = !checking && error == null)
+                when {
+                    checking -> CloudStatusMessage("저장공간 사용량을 확인하는 중입니다.")
+                    error != null -> CloudStatusMessage("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
+                }
                 if (showLibraryStatus) CloudStatusMessage("현재 계정에서 보관함을 열 수 없습니다.")
             }
             checking -> CloudStatusMessage(
@@ -195,7 +198,7 @@ internal fun RefreshPendingCloudStorage(connection: CloudAccountConnection?) {
 }
 
 @Composable
-private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage) {
+private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Boolean) {
     val context = LocalContext.current
     val used = Formatter.formatShortFileSize(context, usage.usedBytes)
     val fraction = usage.usedFraction
@@ -226,19 +229,27 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage) {
             }
         }
         usage.remainingBytes?.let { remaining ->
-            CloudUsageRow("남은 용량", Formatter.formatShortFileSize(context, remaining))
+            CloudUsageRow(
+                "남은 용량", Formatter.formatShortFileSize(context, remaining),
+                caution = confirmed && remaining == 0L,
+            )
         }
         usage.verifiedMediaCount?.let { count ->
-            Text("일반 보관함의 검증 항목 ${NumberFormat.getIntegerInstance().format(count)}개",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
+            val libraryStatus = if (confirmed && count == 0) {
+                "일반 보관함에 저장된 파일이 없습니다."
+            } else {
+                "일반 보관함의 검증 항목 ${NumberFormat.getIntegerInstance().format(count)}개"
+            }
+            Text(libraryStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
-private fun CloudUsageRow(label: String, value: String) {
+private fun CloudUsageRow(label: String, value: String, caution: Boolean = false) {
+    val accent = if (caution) GalliTone.Caution.colors.accent else null
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.bodySmall)
-        Text(value, style = MaterialTheme.typography.bodySmall)
+        Text(label, Modifier.weight(1f), color = accent ?: Muted, style = MaterialTheme.typography.bodySmall)
+        Text(value, color = accent ?: Ink, style = MaterialTheme.typography.bodySmall)
     }
 }

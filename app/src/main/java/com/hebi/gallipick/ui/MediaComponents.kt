@@ -416,24 +416,28 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionButton("파일 열기", { onOpen(item) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.OpenInNew)
                             ActionButton(protectLabel, { onProtect(!item.isProtected) }, Modifier.fillMaxWidth(),
-                                enabled = !folderProtected, icon = Icons.Outlined.Shield)
+                                enabled = !folderProtected, icon = Icons.Outlined.Shield,
+                                tone = GalliTone.Safe.takeUnless { item.isProtected })
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionButton("파일 열기", { onOpen(item) }, Modifier.weight(1f), icon = Icons.Outlined.OpenInNew)
                             ActionButton(protectLabel, { onProtect(!item.isProtected) }, Modifier.weight(1f),
-                                enabled = !folderProtected, icon = Icons.Outlined.Shield)
+                                enabled = !folderProtected, icon = Icons.Outlined.Shield,
+                                tone = GalliTone.Safe.takeUnless { item.isProtected })
                         }
                     }
                 }
                 if (folderProtected || item.isProtected) {
-                    Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(12.dp),
+                    val safe = GalliTone.Safe.colors
+                    Row(Modifier.fillMaxWidth()
+                        .background(safe.container, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GalliIllustration(GalliScene.PROTECT, Modifier.size(60.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("정리에서 보호 중", style = MaterialTheme.typography.titleSmall, color = Ink)
+                            Text("정리에서 보호 중", style = MaterialTheme.typography.titleSmall, color = safe.onContainer)
                             Text(if (folderProtected) "폴더 보호는 설정의 보호 폴더에서 해제할 수 있습니다." else "이 파일은 정리 선택에서 제외됩니다.",
-                                color = Muted, style = MaterialTheme.typography.bodySmall)
+                                color = safe.onContainer, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

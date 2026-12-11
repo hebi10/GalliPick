@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.domain.CleanupHistoryAction
 import com.hebi.gallipick.domain.CleanupHistoryEntry
@@ -92,7 +93,7 @@ internal fun CleanupHistoryScreen(
                             historyDateFormat.format(date),
                             Modifier.padding(top = 16.dp, bottom = 4.dp)
                                 .testTag("cleanup-history-date-$date").semantics { heading() },
-                            color = Muted, style = MaterialTheme.typography.titleSmall,
+                            color = Ink, style = MaterialTheme.typography.titleSmall,
                         )
                     }
                     itemsIndexed(records, key = { _, entry -> "record-${entry.id}" }) { index, entry ->
@@ -106,30 +107,42 @@ internal fun CleanupHistoryScreen(
     if (deleteId != null) {
         AlertDialog(
             onDismissRequest = { deleteId = null },
+            shape = RoundedCornerShape(GalliUiMetrics.dialogCorner),
+            containerColor = AppSurface,
             title = { Text("정리 기록 삭제") },
-            text = { Text("선택한 작업의 기록을 지웁니다.") },
+            text = { Text("선택한 작업의 기록을 지웁니다. 사진과 동영상은 그대로 보관합니다.") },
             confirmButton = {
-                TextButton(onClick = {
-                    val id = deleteId
-                    deleteId = null
-                    if (id != null) onDelete(id)
-                }) { Text("삭제 확인") }
+                ActionButton(
+                    "삭제 확인",
+                    onClick = {
+                        val id = deleteId
+                        deleteId = null
+                        if (id != null) onDelete(id)
+                    },
+                    filled = true, tone = GalliTone.Destructive,
+                )
             },
-            dismissButton = { TextButton(onClick = { deleteId = null }) { Text("취소") } },
+            dismissButton = { TextAction("취소", { deleteId = null }) },
         )
     }
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
+            shape = RoundedCornerShape(GalliUiMetrics.dialogCorner),
+            containerColor = AppSurface,
             title = { Text("전체 정리 기록 삭제") },
-            text = { Text("기기에 저장된 정리 기록 ${entries.size}건을 모두 지웁니다.") },
+            text = { Text("기기에 저장된 정리 기록 ${entries.size}건을 모두 지웁니다. 사진과 동영상은 그대로 보관합니다.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmClear = false
-                    onClear()
-                }, enabled = entries.isNotEmpty()) { Text("전체 삭제 확인") }
+                ActionButton(
+                    "전체 삭제 확인",
+                    onClick = {
+                        confirmClear = false
+                        onClear()
+                    },
+                    enabled = entries.isNotEmpty(), filled = true, tone = GalliTone.Destructive,
+                )
             },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("취소") } },
+            dismissButton = { TextAction("취소", { confirmClear = false }) },
         )
     }
 }
@@ -150,7 +163,7 @@ private fun CleanupHistoryRow(entry: CleanupHistoryEntry, zone: ZoneId, onDelete
         Modifier.fillMaxWidth().testTag("cleanup-history-entry-${entry.id}").padding(vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.padding(top = 6.dp).size(36.dp).background(Panel, RoundedCornerShape(10.dp)),
+        Box(Modifier.padding(top = 6.dp).size(36.dp).background(Panel, RoundedCornerShape(GalliUiMetrics.buttonCorner)),
             contentAlignment = Alignment.Center) {
             GalliIcon(if (restore) Icons.Outlined.Restore else Icons.Outlined.DeleteOutline, null,
                 Modifier.size(20.dp), tint = Ink)
@@ -168,10 +181,10 @@ private fun CleanupHistoryRow(entry: CleanupHistoryEntry, zone: ZoneId, onDelete
                     modifier = Modifier.testTag("cleanup-history-entry-options-${entry.id}"),
                 )
             }
-            Text(result, style = MaterialTheme.typography.bodyMedium)
+            Text(result, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(time, color = Muted, style = MaterialTheme.typography.bodySmall)
                 Text("$amount ${bytesLabel(entry.confirmedBytes)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text(time, color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

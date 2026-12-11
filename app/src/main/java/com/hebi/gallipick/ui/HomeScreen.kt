@@ -71,10 +71,52 @@ internal fun HomeScreen(
         val wide = maxWidth >= 720.dp * fontScale
         val twoColumns = maxWidth >= 330.dp * fontScale
         val recent = remember(state.cleanupHistory) { state.cleanupHistory.maxByOrNull { it.occurredAtMs } }
-        val prioritizeStorage = !wide && recent != null && state.access != MediaAccess.NONE
-        val statusCards: @Composable () -> Unit = {
+        val permissionNotice: @Composable () -> Unit = {
             if (state.access == MediaAccess.NONE) HomePermissionNotice(requestAccess, openPermissionSettings)
-            if (prioritizeStorage) HomeStorageSummary(state, cloudStorage)
+        }
+        Column(
+            Modifier.align(Alignment.TopCenter).fillMaxHeight()
+                .widthIn(max = 1220.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (tabletLayout) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        Modifier.weight(1.1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        HomeWelcome(cleanup)
+                        permissionNotice()
+                        HomeStorageSummary(state, cloudStorage, showBreakdown = true)
+                    }
+                    HomeQuickActions(
+                        browse, duplicates, Modifier.weight(1f),
+                        twoColumns = true, tabletTiles = true,
+                    )
+                }
+            } else {
+                HomeWelcome(cleanup)
+                permissionNotice()
+                if (wide) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        HomeStorageSummary(state, cloudStorage, Modifier.weight(1f))
+                        HomeQuickActions(browse, duplicates, Modifier.weight(1f), twoColumns = true)
+                    }
+                } else {
+                    HomeStorageSummary(state, cloudStorage)
+                    HomeQuickActions(browse, duplicates, twoColumns = twoColumns)
+                }
+            }
             if (recent != null && openHistory != null) {
                 val action = if (recent.action == CleanupHistoryAction.RESTORE) "복원" else "휴지통 이동"
                 CleanupNavigationRow("최근 정리 내역", "$action ${recent.confirmedCount}개 · ${dateLabel(recent.occurredAtMs)}",
@@ -95,55 +137,8 @@ internal fun HomeScreen(
                     open = resumeReview,
                 )
             }
-        }
-        Column(
-            Modifier.align(Alignment.TopCenter).fillMaxHeight()
-                .widthIn(max = 1220.dp).fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (tabletLayout) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(
-                        Modifier.weight(1.1f),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        HomeWelcome(cleanup)
-                        statusCards()
-                        if (openAdRemoval != null) {
-                            CloudActionGroup(CloudRoute.BILLING_SIGN_IN) { openAdRemoval() }
-                        }
-                        HomeStorageSummary(state, cloudStorage, showBreakdown = true)
-                    }
-                    HomeQuickActions(
-                        browse, duplicates, Modifier.weight(1f),
-                        twoColumns = true, tabletTiles = true,
-                    )
-                }
-            } else {
-                HomeWelcome(cleanup)
-                statusCards()
-                if (openAdRemoval != null) {
-                    CloudActionGroup(CloudRoute.BILLING_SIGN_IN) { openAdRemoval() }
-                }
-                if (wide) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        HomeStorageSummary(state, cloudStorage, Modifier.weight(1f))
-                        HomeQuickActions(browse, duplicates, Modifier.weight(1f), twoColumns = true)
-                    }
-                } else {
-                    if (!prioritizeStorage) HomeStorageSummary(state, cloudStorage)
-                    HomeQuickActions(browse, duplicates, twoColumns = twoColumns)
-                }
+            if (openAdRemoval != null) {
+                CloudActionGroup(CloudRoute.BILLING_SIGN_IN) { openAdRemoval() }
             }
         }
     }
@@ -221,6 +216,7 @@ private fun HomeWelcome(cleanup: () -> Unit) {
 internal data class HomeCloudStorage(
     val usage: CloudSubscriptionStorageUsage? = null,
     val checking: Boolean = false,
+    val showingLastKnownUsage: Boolean = false,
 )
 
 @Composable
@@ -247,7 +243,11 @@ internal fun rememberHomeCloudStorage(connection: CloudAccountConnection?): Home
     val activeUsage = usage.takeUnless { expired }
     val loading = planLookupUid == uid || storageRead?.let { it.uid == uid && it.refreshing } == true
     val awaitingFirstPlan = snapshot?.storagePlan == null && snapshot?.storageFailure?.isCloudStorageAccessDenied() != true
-    return HomeCloudStorage(activeUsage, checking = loading && (activeUsage != null || awaitingFirstPlan))
+    return HomeCloudStorage(
+        usage = activeUsage,
+        checking = loading && (activeUsage != null || awaitingFirstPlan),
+        showingLastKnownUsage = activeUsage != null && snapshot?.storageFailure != null,
+    )
 }
 
 @Composable
@@ -264,9 +264,8 @@ private fun HomeStorageSummary(
     val mediaCountReady = state.access != MediaAccess.NONE && state.catalogError == null && !state.loading &&
         (state.catalogReady || state.items.isNotEmpty())
     Column(
-        modifier.galliCardSurface(AppSurface)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier.galliCardSurface(AppSurface).padding(GalliUiMetrics.cardPadding),
+        verticalArrangement = Arrangement.spacedBy(GalliUiMetrics.cardSpacing),
     ) {
         val deviceUsage = if (total > 0L) {
             "${bytesLabel(used)} / ${bytesLabel(total)} ($usedPercent%)"
@@ -308,7 +307,11 @@ private fun HomeStorageSummary(
                 val cloudFraction = (cloudUsage.usedBytes.toDouble() / cloudUsage.quotaBytes).toFloat()
                 HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", "$cloudUsed / $cloudQuota ($cloudPercent%)")
                 HomeStorageGauge("클라우드 저장공간 사용률", cloudFraction)
-                if (cloudStorage.checking) Text(checkingLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
+                when {
+                    cloudStorage.checking -> CloudStatusMessage(checkingLabel)
+                    cloudStorage.showingLastKnownUsage ->
+                        CloudStatusMessage("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
+                }
             }
         }
     }

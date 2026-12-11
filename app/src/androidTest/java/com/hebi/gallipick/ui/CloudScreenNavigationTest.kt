@@ -29,11 +29,13 @@ import com.hebi.gallipick.data.cloud.CloudAccountSession
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudBackupAccessState
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
+import com.hebi.gallipick.data.cloud.CloudBackupNetworkFailure
 import com.hebi.gallipick.data.cloud.CloudBackupTransport
 import com.hebi.gallipick.data.cloud.CloudBilling
 import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingSession
+import com.hebi.gallipick.data.cloud.cloudBackupNetworkError
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +68,7 @@ class CloudScreenNavigationTest {
                 override suspend fun loadPlan(): CloudBillingPlan = when (reads.incrementAndGet()) {
                     1 -> initialPlan
                     2 -> freshPlan.await()
+                    3 -> throw cloudBackupNetworkError(CloudBackupNetworkFailure.CONNECTION)
                     else -> error("Unexpected storage read")
                 }
 
@@ -115,13 +118,26 @@ class CloudScreenNavigationTest {
             compose.waitUntil(5_000) { reads.get() == 2 && connection.storageUsage.read.value?.refreshing == true }
             refresh.assertIsNotEnabled()
             previousValue.assertIsDisplayed()
+            val checking = compose.onNodeWithText("저장공간 사용량을 확인하는 중입니다.")
+            checking.assertExists()
 
             freshPlan.complete(initialPlan.copy(usedBytes = updatedBytes))
             compose.waitUntil(5_000) { connection.storageUsage.read.value?.refreshing == false }
             refresh.assertIsEnabled()
-            compose.onNodeWithText(Formatter.formatShortFileSize(context, updatedBytes)).assertIsDisplayed()
+            val updatedValue = compose.onNodeWithText(Formatter.formatShortFileSize(context, updatedBytes))
+            updatedValue.assertIsDisplayed()
             previousValue.assertDoesNotExist()
+            checking.assertDoesNotExist()
             assertEquals(2, reads.get())
+
+            refresh.performClick()
+            compose.waitUntil(5_000) { connection.storageUsage.read.value?.failure != null }
+            refresh.assertIsEnabled()
+            updatedValue.assertExists()
+            compose.onNodeWithText("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
+                .performScrollTo().assertIsDisplayed()
+            checking.assertDoesNotExist()
+            assertEquals(3, reads.get())
 
             compose.onNodeWithTag("cloud-route-ACCOUNT_MANAGEMENT").performScrollTo().performClick()
             refresh.assertDoesNotExist()

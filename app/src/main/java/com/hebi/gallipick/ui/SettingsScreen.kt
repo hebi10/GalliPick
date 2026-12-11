@@ -156,7 +156,8 @@ internal fun SettingsScreen(
                     AppThemeMode.entries.forEach { mode ->
                         val selected = state.themeMode == mode
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget).clip(RoundedCornerShape(10.dp))
+                            Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+                                .clip(RoundedCornerShape(GalliUiMetrics.buttonCorner))
                                 .background(if (selected) Panel else androidx.compose.ui.graphics.Color.Transparent)
                                 .selectable(selected = selected, role = Role.RadioButton, onClick = { vm.setThemeMode(mode) },
                                     indication = null, interactionSource = remember { MutableInteractionSource() })
@@ -214,7 +215,7 @@ internal fun SettingsScreen(
                     val protected = path in state.protectedFolders
                     val inherited = state.protectedFolders.firstOrNull { it.isNotEmpty() && it != path && path.startsWith(it) }
                     Column(
-                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(12.dp),
+                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         val label = if (protected) "보호 해제" else if (inherited != null) "상위 보호" else "보호"
@@ -248,6 +249,7 @@ internal fun SettingsScreen(
                     ActionButton("광고 개인정보 선택 변경", onAdsPrivacyOptions, Modifier.fillMaxWidth())
                 }
             }
+            SettingsGroupTitle("클라우드")
             SettingsSection("시크릿 클라우드") {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -267,13 +269,11 @@ internal fun SettingsScreen(
                 }, Modifier.fillMaxWidth())
                 if (secretPasswordRegistered) CloudStatusMessage("비밀번호를 설정했습니다")
             }
-            if (cloudConnection != null) {
-                if (cloudAccount != null) {
-                    SettingsSection("계정 관리") {
-                        Text("$appName 클라우드 계정 및 연관 데이터 탈퇴를 요청할 수 있습니다.",
-                            color = Muted, style = MaterialTheme.typography.bodySmall)
-                        CloudAccountDeletionButton(cloudConnection)
-                    }
+            if (cloudConnection != null && cloudAccount != null) {
+                SettingsSection("계정 관리") {
+                    Text("$appName 클라우드 계정 및 연관 데이터 탈퇴를 요청할 수 있습니다.",
+                        color = Muted, style = MaterialTheme.typography.bodySmall)
+                    CloudAccountDeletionButton(cloudConnection)
                 }
             }
             SettingsGroupTitle("지원")
@@ -355,7 +355,7 @@ private fun ErrorReportSettings() {
 @Composable
 internal fun ClearAnalysisCacheDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
-        onDismissRequest = onDismiss, shape = RoundedCornerShape(20.dp),
+        onDismissRequest = onDismiss, shape = RoundedCornerShape(GalliUiMetrics.dialogCorner),
         containerColor = AppSurface, titleContentColor = Ink, textContentColor = Muted,
         title = { Text("분석 캐시를 비울까요?") },
         text = { Text("중복 분석 결과와 해시 캐시를 초기화합니다. 다음 검사에서 다시 분석하며 사진·동영상 원본과 보호 설정은 유지합니다.") },
@@ -382,6 +382,7 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
         "사진 글자 검색 데이터" -> Icons.Outlined.TextFields
         "오류 보고하기" -> Icons.Outlined.Email
         "시크릿 클라우드" -> Icons.Outlined.Lock
+        "계정 관리" -> Icons.Outlined.ManageAccounts
         else -> Icons.Outlined.Shield
     }
     Column(
@@ -390,7 +391,8 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(32.dp).background(Panel, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(32.dp).background(Panel, RoundedCornerShape(GalliUiMetrics.buttonCorner)),
+                contentAlignment = Alignment.Center) {
                 GalliIcon(icon, null, Modifier.size(20.dp))
             }
             Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
