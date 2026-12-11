@@ -83,15 +83,20 @@ class Stage6AccessibilityTest {
             MediaKind.PHOTO, "image/jpeg", "Pictures/", 1024, 800, 600, 0, 100, 100, 100,
         )
         var selected: String? = null
+        val listView = mutableStateOf(false)
         val actions = FilesScreenActions(
             {}, {}, { selected = it }, {}, {}, {}, { _, _ -> }, {},
+            setFileListView = { listView.value = it },
         )
         compose.setContent {
             GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.6f)) {
                     Box(Modifier.requiredSize(320.dp, 480.dp).testTag("stage6-files-viewport")) {
                         FilesScreenContent(
-                            AppUiState(access = MediaAccess.FULL, items = listOf(item), filtered = listOf(item)),
+                            AppUiState(
+                                access = MediaAccess.FULL, items = listOf(item), filtered = listOf(item),
+                                fileListView = listView.value,
+                            ),
                             false, {}, {}, {}, actions,
                         )
                     }
@@ -99,10 +104,13 @@ class Stage6AccessibilityTest {
             }
         }
         val viewport = compose.onNodeWithTag("stage6-files-viewport").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("목록 보기").performClick()
         val label = compose.onNodeWithText(item.displayName).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("Long media titles must remain within the viewport", label.left >= viewport.left && label.right <= viewport.right + 1f)
+        compose.onNodeWithContentDescription("격자 보기").performClick()
+        compose.onNodeWithText(item.displayName).assertDoesNotExist()
         compose.onNodeWithContentDescription(item.displayName + " 선택").assertDoesNotExist()
-        compose.onNode(hasText(item.displayName) and hasClickAction())
+        compose.onNode(hasContentDescription(item.displayName) and hasClickAction())
             .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
             .performSemanticsAction(SemanticsActions.OnLongClick)
         compose.runOnIdle { assertEquals(item.uri, selected) }

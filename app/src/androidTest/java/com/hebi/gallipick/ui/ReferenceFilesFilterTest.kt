@@ -72,8 +72,9 @@ class ReferenceFilesFilterTest {
     @Test fun narrowFilesGridShowsThreePhotoColumnsAndCanSwitchToReadableList() {
         val items = (1L..7L).map(::media)
         val listView = mutableStateOf(false)
+        val filter = mutableStateOf(MediaFilter())
         var bulkSelected = emptyList<MediaItem>()
-        val actions = FilesScreenActions({}, { bulkSelected = it }, {}, {}, {}, {}, { _, _ -> }, {},
+        val actions = FilesScreenActions({ filter.value = it }, { bulkSelected = it }, {}, {}, {}, {}, { _, _ -> }, {},
             setFileListView = { listView.value = it })
         compose.setContent {
             GalliPickTheme {
@@ -81,7 +82,7 @@ class ReferenceFilesFilterTest {
                     Box(Modifier.requiredSize(420.dp, 760.dp)) {
                         FilesScreenContent(
                             AppUiState(access = MediaAccess.FULL, items = items, filtered = items,
-                                fileListView = listView.value),
+                                fileListView = listView.value, filter = filter.value),
                             false, {}, {}, {}, actions,
                         )
                     }
@@ -89,9 +90,10 @@ class ReferenceFilesFilterTest {
             }
         }
 
-        val a = compose.onNodeWithText("sample-1.jpg").fetchSemanticsNode().boundsInRoot
-        val b = compose.onNodeWithText("sample-2.jpg").fetchSemanticsNode().boundsInRoot
-        val c = compose.onNodeWithText("sample-3.jpg").fetchSemanticsNode().boundsInRoot
+        val a = compose.onNodeWithContentDescription("sample-1.jpg").fetchSemanticsNode().boundsInRoot
+        val b = compose.onNodeWithContentDescription("sample-2.jpg").fetchSemanticsNode().boundsInRoot
+        val c = compose.onNodeWithContentDescription("sample-3.jpg").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("sample-1.jpg").assertDoesNotExist()
         assertTrue("Reference media grid should show 3 photos per row", a.left < b.left && b.left < c.left)
         assertTrue("First three selections should share a grid row", kotlin.math.abs(a.top - c.top) < 1f)
         compose.onNodeWithContentDescription("파일 목록 요약").assertExists()
@@ -103,7 +105,10 @@ class ReferenceFilesFilterTest {
         compose.onNodeWithText("2 KB · 1970.01.01").assertExists()
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("격자 보기").performClick()
-        compose.onNodeWithText("sample-1.jpg").assertExists()
+        compose.onNodeWithText("sample-1.jpg").assertDoesNotExist()
+        compose.onNodeWithContentDescription("sample-1.jpg").assertIsDisplayed()
+        compose.runOnIdle { filter.value = MediaFilter(query = "sample-1") }
+        compose.onNodeWithText("sample-1.jpg").assertIsDisplayed()
     }
 
     @Test fun fileSearchStartsClosedAndUsesTheHeaderButton() {
@@ -169,8 +174,8 @@ class ReferenceFilesFilterTest {
             }
         }
 
-        val firstTile = compose.onNode(hasText(item.displayName) and hasClickAction())
-        val secondTile = compose.onNode(hasText(another.displayName) and hasClickAction())
+        val firstTile = compose.onNode(hasContentDescription(item.displayName) and hasClickAction())
+        val secondTile = compose.onNode(hasContentDescription(another.displayName) and hasClickAction())
         val checkbox = compose.onNodeWithContentDescription("sample-1.jpg 선택")
         checkbox.assertDoesNotExist()
         compose.onNodeWithText("한 줄 3개 표시 · 설정 6개").assertIsDisplayed()
@@ -183,7 +188,7 @@ class ReferenceFilesFilterTest {
         compose.onNodeWithText("파일 상세").assertDoesNotExist()
         compose.onNodeWithContentDescription("뒤로").performClick()
         checkbox.assertDoesNotExist()
-        compose.onNode(hasText(protected.displayName) and hasClickAction())
+        compose.onNode(hasContentDescription(protected.displayName) and hasClickAction())
             .assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick))
         firstTile.performTouchInput {
             down(center)
@@ -230,7 +235,7 @@ class ReferenceFilesFilterTest {
         val list = compose.onNodeWithContentDescription("미디어 파일 목록").fetchSemanticsNode()
         val scroll = list.config[SemanticsProperties.VerticalScrollAxisRange]
         val before = compose.runOnIdle { scroll.value() }
-        val start = compose.onAllNodes(hasText("sample-", substring = true) and hasClickAction())
+        val start = compose.onAllNodes(hasContentDescription("sample-", substring = true) and hasClickAction())
             .fetchSemanticsNodes().map { it.boundsInRoot.intersect(list.boundsInRoot) }
             .filterNot { it.isEmpty }.maxBy { it.center.y }.center - origin
 
@@ -253,7 +258,7 @@ class ReferenceFilesFilterTest {
         val list = compose.onNodeWithContentDescription("미디어 파일 목록")
         val before = list.fetchSemanticsNode().boundsInRoot
         val first = items.first()
-        val start = compose.onNode(hasText(first.displayName) and hasClickAction())
+        val start = compose.onNode(hasContentDescription(first.displayName) and hasClickAction())
             .fetchSemanticsNode().boundsInRoot.center - origin
 
         root.performTouchInput {
@@ -294,9 +299,13 @@ class ReferenceFilesFilterTest {
 
         val root = compose.onRoot()
         val origin = root.fetchSemanticsNode().boundsInRoot.topLeft
-        val firstPosition = compose.onNode(hasText(first.displayName) and hasClickAction())
+        val firstPosition = compose.onNode(
+            (hasText(first.displayName) or hasContentDescription(first.displayName)) and hasClickAction(),
+        )
             .fetchSemanticsNode().boundsInRoot.center - origin
-        val thirdPosition = compose.onNode(hasText(third.displayName) and hasClickAction())
+        val thirdPosition = compose.onNode(
+            (hasText(third.displayName) or hasContentDescription(third.displayName)) and hasClickAction(),
+        )
             .fetchSemanticsNode().boundsInRoot.center - origin
         root.performTouchInput {
             down(firstPosition)

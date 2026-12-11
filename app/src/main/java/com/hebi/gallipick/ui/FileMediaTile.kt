@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.domain.DateField
@@ -78,6 +79,7 @@ internal fun MediaTile(
     listView: Boolean = false,
     dateMs: Long = item.capturedAt,
     tabletGrid: Boolean = false,
+    showGridName: Boolean = false,
     ocrText: String? = null,
     ocrQuery: String = "",
     hasCloudOriginal: Boolean = false,
@@ -87,6 +89,8 @@ internal fun MediaTile(
     var tileFocused by remember(item.uri) { mutableStateOf(false) }
     val selectable = allowSelection && !item.isTrashed && item.canTrash()
     val showSelection = selectionMode && allowSelection
+    val hiddenGridName = !listView && !showGridName
+    val mediaType = if (item.kind == MediaKind.VIDEO) "동영상" else "사진"
     val tileAction = Modifier.onFocusChanged { tileFocused = it.isFocused }.then(
         if (selectionMode && selectable) {
             Modifier.semantics { contentDescription = "${item.displayName} 선택" }
@@ -98,7 +102,11 @@ internal fun MediaTile(
                     true
                 }
             } else Modifier
-            selectionAction.clickable(
+            val label = if (hiddenGridName) Modifier.semantics {
+                contentDescription = item.displayName
+                stateDescription = mediaType
+            } else Modifier
+            label.then(selectionAction).clickable(
                 role = Role.Button,
                 onClickLabel = "갤러리에서 열기",
                 onClick = onOpen,
@@ -167,13 +175,11 @@ internal fun MediaTile(
                     )
                 }
             }
-            Text(item.displayName, style = if (tabletGrid) MaterialTheme.typography.bodySmall
-                else MaterialTheme.typography.labelSmall, maxLines = if (tabletGrid) 2 else 1,
-                overflow = if (tabletGrid) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
-                modifier = Modifier.fillMaxWidth())
-            if (tabletGrid) {
-                Text(bytesLabel(item.sizeBytes), style = MaterialTheme.typography.labelSmall,
-                    color = Muted, maxLines = 1)
+            if (showGridName) {
+                Text(item.displayName, style = if (tabletGrid) MaterialTheme.typography.bodySmall
+                    else MaterialTheme.typography.labelSmall, maxLines = if (tabletGrid) 2 else 1,
+                    overflow = if (tabletGrid) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.fillMaxWidth())
             }
             if (ocrText != null) {
                 Text("인식된 글자: " + PhotoOcrIndexPolicy.snippet(ocrText, ocrQuery, 72),

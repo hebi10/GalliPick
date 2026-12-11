@@ -53,6 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.GallerySourceFilter
 import com.hebi.gallipick.domain.FileGroupMode
+import com.hebi.gallipick.domain.FilterPreset
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
@@ -74,6 +75,7 @@ internal fun FilterDialog(
     onSourceFilterChange: (GallerySourceFilter) -> Unit = {},
     searchMode: FileSearchMode = FileSearchMode.FILES,
     onRequestCloudSubscription: (() -> Unit)? = null,
+    presets: List<FilterPreset> = emptyList(),
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -85,7 +87,7 @@ internal fun FilterDialog(
             contentAlignment = Alignment.Center,
         ) {
             FilterDialogContent(current, items, onApply, onDismiss, Modifier.fillMaxSize(),
-                cloudItems, sourceFilter, onSourceFilterChange, searchMode, onRequestCloudSubscription)
+                cloudItems, sourceFilter, onSourceFilterChange, searchMode, onRequestCloudSubscription, presets)
         }
     }
 }
@@ -104,6 +106,7 @@ internal fun FilterDialogContent(
     onSourceFilterChange: (GallerySourceFilter) -> Unit = {},
     searchMode: FileSearchMode = FileSearchMode.FILES,
     onRequestCloudSubscription: (() -> Unit)? = null,
+    presets: List<FilterPreset> = emptyList(),
 ) {
     val photoTextSearch = searchMode == FileSearchMode.OCR
     var kind by rememberSaveable(current) { mutableStateOf(current.kind) }
@@ -250,6 +253,9 @@ internal fun FilterDialogContent(
                     sortDirection = SortDirection.ASCENDING
                 }
             }
+        }
+        if (!photoTextSearch && presets.isNotEmpty()) {
+            FilterDropdown("저장한 조건", "조건 선택", presets.map { it.filter to it.name }, onApply)
         }
         if (selectedSource != null) {
             FilterGroup("저장 위치") {

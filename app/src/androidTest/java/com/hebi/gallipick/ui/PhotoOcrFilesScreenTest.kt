@@ -71,11 +71,11 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("사진 속 글자").performClick()
         val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
         search.performTextInput("서울")
-        compose.onNode(hasText("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()
-        compose.onNode(hasText("passport.jpg") and hasText("인식된 글자: 서울 여권 증명")).assertExists()
-        compose.onNodeWithText("receipt.jpg").assertDoesNotExist()
+        compose.onNode(hasContentDescription("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()
+        compose.onNode(hasContentDescription("passport.jpg") and hasText("인식된 글자: 서울 여권 증명")).assertExists()
+        compose.onNodeWithContentDescription("receipt.jpg").assertDoesNotExist()
 
-        compose.onNode(hasText("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).performClick()
+        compose.onNode(hasContentDescription("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
         compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
@@ -99,7 +99,7 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("현재 결과 1개 선택").performClick()
         compose.onNodeWithText("파일명·폴더").performClick()
         compose.runOnIdle { assertTrue(current.value.selected.isEmpty()) }
-        compose.onNodeWithText("receipt.jpg").assertExists()
+        compose.onNodeWithContentDescription("receipt.jpg").assertExists()
     }
 
     @Test fun partialAccessDoesNotExposeStaleOcrText() {
@@ -122,7 +122,7 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("사진 속 글자").performClick()
         compose.onNodeWithText("0장 분석됨", substring = true).assertExists()
         compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("주소")
-        compose.onNodeWithText("private.jpg").assertDoesNotExist()
+        compose.onNodeWithContentDescription("private.jpg").assertDoesNotExist()
     }
 
     @Test fun photoTextSearchIgnoresVideoFileConditionsAndShowsOnlyMatchingFilterControls() {
@@ -146,7 +146,7 @@ class PhotoOcrFilesScreenTest {
 
         compose.onNodeWithText("사진 속 글자").performClick()
         compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("서울")
-        compose.onNodeWithText(photo.displayName).assertExists()
+        compose.onNodeWithContentDescription(photo.displayName).assertExists()
         compose.onNodeWithContentDescription("파일 조건 선택").performClick()
         compose.onNodeWithText("고급 조건 열기").performScrollTo().performClick()
         compose.onNodeWithText("모든 폴더  ▾").assertExists()
@@ -156,7 +156,7 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("취소").performClick()
         compose.onNodeWithText("파일명·폴더").performClick()
         compose.onNodeWithContentDescription("파일 이름 또는 폴더 검색").assertTextContains("some-video")
-        compose.onNodeWithText(photo.displayName).assertDoesNotExist()
+        compose.onNodeWithContentDescription(photo.displayName).assertDoesNotExist()
     }
 
     private fun item(id: String, name: String) = MediaItem(

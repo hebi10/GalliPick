@@ -77,6 +77,7 @@ internal fun DeviceFilesList(
                         MediaTile(item, item.uri in selectedUris,
                             { actions.toggleSelection(item.uri) }, { onOpen(item) },
                             activeFilter.sortField, tabletGrid = tabletGrid,
+                            showGridName = !showOcrText && activeFilter.query.isNotBlank(),
                             selectionMode = selectionMode,
                             ocrText = if (showOcrText)
                                 ocrRows[item.uri]?.recognizedText else null,
@@ -88,6 +89,7 @@ internal fun DeviceFilesList(
                     MediaTile(item, item.uri in selectedUris,
                         { actions.toggleSelection(item.uri) }, { onOpen(item) },
                         activeFilter.sortField, tabletGrid = tabletGrid,
+                        showGridName = !showOcrText && activeFilter.query.isNotBlank(),
                         selectionMode = selectionMode,
                         ocrText = if (showOcrText)
                             ocrRows[item.uri]?.recognizedText else null,

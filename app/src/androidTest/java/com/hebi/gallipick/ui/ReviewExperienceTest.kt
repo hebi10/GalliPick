@@ -11,7 +11,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -66,35 +65,35 @@ class ReviewExperienceTest {
             }
         }
         compose.onNodeWithText("휴지통으로").assertDoesNotExist()
-        compose.onNode(hasText(longVideo.displayName) and hasClickAction())
+        compose.onNode(galleryFile(longVideo.displayName))
             .performTouchInput { longClick(durationMillis = 2_100) }
         compose.onNodeWithText("1개 선택").assertIsDisplayed()
         saveScreenshot("review-files-populated")
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("빠른 조건·저장한 조건").performClick()
         compose.onNodeWithText("10분 이상 영상").performClick()
-        compose.onNodeWithText(longVideo.displayName).assertIsDisplayed()
-        compose.onNodeWithText(giantPhoto.displayName).assertDoesNotExist()
-        compose.onNodeWithText(oldVideo.displayName).assertDoesNotExist()
+        compose.onNode(galleryFile(longVideo.displayName)).assertIsDisplayed()
+        compose.onNode(galleryFile(giantPhoto.displayName)).assertDoesNotExist()
+        compose.onNode(galleryFile(oldVideo.displayName)).assertDoesNotExist()
         compose.onNodeWithText("휴지통으로").assertDoesNotExist()
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("빠른 조건·저장한 조건").performClick()
         compose.onNodeWithText("1 GB 이상").performScrollTo().performClick()
-        compose.onNodeWithText(giantPhoto.displayName).assertIsDisplayed()
-        compose.onNodeWithText(longVideo.displayName).assertDoesNotExist()
+        compose.onNode(galleryFile(giantPhoto.displayName)).assertIsDisplayed()
+        compose.onNode(galleryFile(longVideo.displayName)).assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(selected = setOf(longVideo.uri)) }
         compose.onNodeWithText("휴지통으로").assertDoesNotExist()
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("빠른 조건·저장한 조건").performClick()
         compose.onNodeWithText("1년 이전 영상").performScrollTo().performClick()
-        compose.onNodeWithText(oldVideo.displayName).assertIsDisplayed()
-        compose.onNodeWithText(recentPhoto.displayName).assertDoesNotExist()
+        compose.onNode(galleryFile(oldVideo.displayName)).assertIsDisplayed()
+        compose.onNode(galleryFile(recentPhoto.displayName)).assertDoesNotExist()
         compose.onNodeWithContentDescription("파일 이름 또는 폴더 검색").performTextInput("missing")
         compose.onNodeWithText("검색 완료").performClick()
         compose.onNodeWithText("조건에 맞는 파일이 없습니다").assertIsDisplayed()
         compose.onNodeWithContentDescription("검색어 지우기").performClick()
         compose.onNodeWithText("검색 완료").performClick()
-        compose.onNodeWithText(oldVideo.displayName).assertIsDisplayed()
+        compose.onNode(galleryFile(oldVideo.displayName)).assertIsDisplayed()
     }
 
     @Test fun fileGridReturnsToItsPositionAfterCatalogRevalidation() {
@@ -104,12 +103,12 @@ class ReviewExperienceTest {
         compose.setContent {
             GalliPickTheme { FilesScreenContent(state.value, false, {}, {}, {}, fileActions()) }
         }
-        compose.onNodeWithContentDescription("미디어 파일 목록").performScrollToNode(hasText("file-040.jpg"))
-        compose.onNodeWithText("file-040.jpg").assertIsDisplayed()
+        compose.onNodeWithContentDescription("미디어 파일 목록").performScrollToNode(galleryFile("file-040.jpg"))
+        compose.onNode(galleryFile("file-040.jpg")).assertIsDisplayed()
         compose.runOnIdle { state.value = populated.copy(loading = true, items = emptyList(), filtered = emptyList()) }
         compose.onNodeWithText("미디어를 불러오고 있습니다").assertIsDisplayed()
         compose.runOnIdle { state.value = populated }
-        compose.onNodeWithText("file-040.jpg").assertIsDisplayed()
+        compose.onNode(galleryFile("file-040.jpg")).assertIsDisplayed()
     }
 
     @Test fun catalogFailureShowsRetryInsteadOfStaleMediaOrEmptySuccess() {
@@ -119,7 +118,7 @@ class ReviewExperienceTest {
         compose.setContent {
             GalliPickTheme { FilesScreenContent(state, false, {}, {}, {}, fileActions(onRefresh = { retry = true })) }
         }
-        compose.onNodeWithText(item.displayName).assertDoesNotExist()
+        compose.onNode(galleryFile(item.displayName)).assertDoesNotExist()
         compose.onNodeWithText("휴지통으로").assertDoesNotExist()
         compose.onNodeWithText("조건에 맞는 파일이 없습니다").assertDoesNotExist()
         compose.onNodeWithText("파일을 불러오지 못했습니다").assertIsDisplayed()

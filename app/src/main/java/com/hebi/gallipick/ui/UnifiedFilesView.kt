@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.outlined.InsertDriveFile
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -121,13 +123,15 @@ internal fun UnifiedFilesList(
                     }
                     items(group.items, key = ::galleryItemKey) { item ->
                         UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, false, tabletGrid,
-                            backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails)
+                            backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails,
+                            showGridName = filter.query.isNotBlank())
                     }
                 }
             } else {
                 items(entries, key = ::galleryItemKey) { item ->
                     UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, false, tabletGrid,
-                        backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails)
+                        backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails,
+                        showGridName = filter.query.isNotBlank())
                 }
             }
             if (pageEndKey != null) {
@@ -182,6 +186,7 @@ private fun UnifiedMediaTile(
     backup: CloudBackup? = null,
     accountUid: String? = null,
     autoLoadThumbnails: Boolean = true,
+    showGridName: Boolean = false,
 ) {
     val local = entry.device
     if (local != null) {
@@ -194,13 +199,14 @@ private fun UnifiedMediaTile(
             listView = listView,
             dateMs = GalleryFileQuery.dateOf(entry, dateField) ?: 0L,
             tabletGrid = tabletGrid,
+            showGridName = showGridName,
             hasCloudOriginal = entry.source == GallerySource.BOTH,
             allowSelection = sourceFilter != GallerySourceFilter.CLOUD,
             selectionMode = selectionMode,
         )
     } else {
         val original = checkNotNull(entry.cloud)
-        CloudOnlyTile(original, listView, tabletGrid, backup, accountUid, autoLoadThumbnails) {
+        CloudOnlyTile(original, listView, tabletGrid, showGridName, backup, accountUid, autoLoadThumbnails) {
             openEntry(entry)
         }
     }
@@ -208,9 +214,14 @@ private fun UnifiedMediaTile(
 
 @Composable
 private fun CloudOnlyTile(
-    original: CloudOriginal, listView: Boolean, tabletGrid: Boolean,
+    original: CloudOriginal, listView: Boolean, tabletGrid: Boolean, showGridName: Boolean,
     backup: CloudBackup?, accountUid: String?, autoLoadThumbnails: Boolean, open: () -> Unit,
 ) {
+    val mediaType = when {
+        original.mimeType.startsWith("video/") -> "동영상"
+        original.mimeType.startsWith("image/") -> "사진"
+        else -> "파일"
+    }
     if (listView) {
         Row(
             Modifier.fillMaxWidth().galliCardSurface().padding(6.dp),
@@ -229,13 +240,19 @@ private fun CloudOnlyTile(
             }
         }
     } else {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            CloudThumbnail(original, Modifier.fillMaxWidth().aspectRatio(1f), backup, accountUid, autoLoadThumbnails, open)
-            Text(original.displayName, style = if (tabletGrid) MaterialTheme.typography.bodySmall
-                else MaterialTheme.typography.labelSmall, maxLines = if (tabletGrid) 2 else 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().plainClick(action = open))
-            if (tabletGrid) Text(bytesLabel(original.sizeBytes), style = MaterialTheme.typography.labelSmall,
-                color = Muted, maxLines = 1)
+        Column(
+            Modifier.fillMaxWidth().plainClick(action = open).semantics {
+                if (!showGridName) contentDescription = original.displayName
+                stateDescription = mediaType
+            },
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            CloudThumbnail(original, Modifier.fillMaxWidth().aspectRatio(1f), backup, accountUid, autoLoadThumbnails)
+            if (showGridName) {
+                Text(original.displayName, style = if (tabletGrid) MaterialTheme.typography.bodySmall
+                    else MaterialTheme.typography.labelSmall, maxLines = if (tabletGrid) 2 else 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -243,7 +260,7 @@ private fun CloudOnlyTile(
 @Composable
 private fun CloudThumbnail(
     original: CloudOriginal, modifier: Modifier,
-    backup: CloudBackup?, accountUid: String?, autoLoadThumbnails: Boolean, open: () -> Unit,
+    backup: CloudBackup?, accountUid: String?, autoLoadThumbnails: Boolean, open: (() -> Unit)? = null,
 ) {
     Box(modifier) {
         when {
@@ -253,12 +270,20 @@ private fun CloudThumbnail(
             original.mimeType.startsWith("video/") ->
                 CloudVideoThumbnail(original, accountUid, backup, Modifier.fillMaxSize(), open,
                     autoLoad = autoLoadThumbnails)
-            else -> Box(Modifier.fillMaxSize().background(Panel).plainClick(action = open)
+            else -> Box(Modifier.fillMaxSize().background(Panel)
+                .then(if (open != null) Modifier.plainClick(action = open) else Modifier)
                 .semantics { contentDescription = "클라우드 파일: ${original.displayName}" }) {
                 GalliIcon(Icons.Outlined.InsertDriveFile, null, Modifier.align(Alignment.Center).size(32.dp), tint = Muted)
             }
         }
         CloudFileBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
+        original.durationMs?.takeIf { original.mimeType.startsWith("video/") && it > 0 }?.let { duration ->
+            Text(durationLabel(duration), color = MaterialTheme.colorScheme.onPrimary,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                    .background(Ink, RoundedCornerShape(GalliUiMetrics.buttonCorner))
+                    .padding(horizontal = 6.dp, vertical = 2.dp))
+        }
     }
 }
 

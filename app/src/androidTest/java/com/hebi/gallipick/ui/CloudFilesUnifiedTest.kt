@@ -24,7 +24,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -107,10 +106,11 @@ class CloudFilesUnifiedTest {
             }
         }
         chooseSource("cloud")
-        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertExists()
+        compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
         compose.onNodeWithContentDescription("클라우드에 보관됨").assertExists()
-        compose.onNodeWithText("local-photo.jpg").assertDoesNotExist()
-        compose.onNodeWithText("cloud-holiday.jpg").performClick()
+        compose.onNode(galleryFile("local-photo.jpg")).assertDoesNotExist()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
         compose.onNodeWithText("지금은 클라우드 원본을 열 수 없습니다.").assertIsDisplayed()
         compose.onNodeWithText("기기 원본").assertDoesNotExist()
@@ -145,18 +145,18 @@ class CloudFilesUnifiedTest {
             }
         }
 
-        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
-        compose.onNodeWithText("cloud-video.mp4").assertExists()
-        compose.onNodeWithText("local-photo.jpg").assertDoesNotExist()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertExists()
+        compose.onNode(galleryFile("cloud-video.mp4")).assertExists()
+        compose.onNode(galleryFile("local-photo.jpg")).assertDoesNotExist()
         compose.onNodeWithTag("files-kind-filter").performClick()
         compose.onNodeWithTag("files-kind-video").performClick()
-        compose.onNodeWithText("cloud-video.mp4").assertExists()
-        compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
+        compose.onNode(galleryFile("cloud-video.mp4")).assertExists()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertDoesNotExist()
         compose.runOnIdle { assertTrue(publishedFilters.isEmpty()) }
 
         chooseSource("device")
-        compose.onNodeWithText("local-photo.jpg").assertExists()
-        compose.onNodeWithText("cloud-video.mp4").assertDoesNotExist()
+        compose.onNode(galleryFile("local-photo.jpg")).assertExists()
+        compose.onNode(galleryFile("cloud-video.mp4")).assertDoesNotExist()
         compose.runOnIdle { assertTrue(publishedFilters.isEmpty()) }
     }
 
@@ -200,19 +200,19 @@ class CloudFilesUnifiedTest {
             }
         }
         chooseSource("cloud")
-        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
-        compose.onNodeWithText("local-photo.jpg").assertDoesNotExist()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertExists()
+        compose.onNode(galleryFile("local-photo.jpg")).assertDoesNotExist()
         chooseSource("device")
-        compose.onNodeWithText("local-photo.jpg").assertExists()
-        compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
+        compose.onNode(galleryFile("local-photo.jpg")).assertExists()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertDoesNotExist()
         compose.onNode(
             hasText("기기") and hasAnyAncestor(hasContentDescription("미디어 파일 목록")),
             useUnmergedTree = true,
         ).assertDoesNotExist()
         compose.onNodeWithContentDescription("클라우드에 보관됨").assertDoesNotExist()
         chooseSource("all")
-        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
-        compose.onNodeWithText("local-photo.jpg").assertExists()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertExists()
+        compose.onNode(galleryFile("local-photo.jpg")).assertExists()
     }
 
     @Test fun emptyCloudCatalogInAllSourcesStillOffersMissingDevicePermission() {
@@ -283,7 +283,7 @@ class CloudFilesUnifiedTest {
             compose.onNodeWithText("다시 시도").performClick()
             compose.onNodeWithText("클라우드 파일을 불러오지 못했습니다").assertDoesNotExist()
             compose.onNodeWithText("클라우드 일부 항목을 확인하지 못했습니다.").assertDoesNotExist()
-            compose.onNodeWithText(media.first().displayName).assertIsDisplayed()
+            compose.onNode(galleryFile(media.first().displayName)).assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, retries) }
         } finally {
             samples.forEach { sample -> app.contentResolver.delete(sample.uri, null, null) }
@@ -308,7 +308,7 @@ class CloudFilesUnifiedTest {
             }
         }
         compose.onNodeWithText("클라우드 파일을 불러오지 못했습니다").assertDoesNotExist()
-        compose.onNodeWithText("local-photo.jpg").assertIsDisplayed()
+        compose.onNode(galleryFile("local-photo.jpg")).assertIsDisplayed()
         chooseSource("cloud")
         compose.runOnIdle {
             assertEquals(0, plansOpened)
@@ -317,14 +317,14 @@ class CloudFilesUnifiedTest {
         }
         compose.onNodeWithText("클라우드 파일을 불러오지 못했습니다").assertDoesNotExist()
         compose.onNodeWithText("클라우드 파일을 표시할 수 없습니다").assertDoesNotExist()
-        compose.onNodeWithText("local-photo.jpg").assertIsDisplayed()
+        compose.onNode(galleryFile("local-photo.jpg")).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, plansOpened)
             cloud.value = cloud.value.copy(accountUid = null, catalogIssue = null)
         }
         chooseSource("cloud")
         compose.runOnIdle { assertEquals(2, plansOpened) }
-        compose.onNodeWithText("local-photo.jpg").performClick()
+        compose.onNode(galleryFile("local-photo.jpg")).performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
         compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("요금제·이용 권한 확인").performClick()
@@ -362,7 +362,7 @@ class CloudFilesUnifiedTest {
 
         compose.runOnIdle { cloud.value = CloudFilesUiState(enabled = true, accountUid = "other") }
         compose.onNodeWithText(title).assertDoesNotExist()
-        compose.onNodeWithText("local-photo.jpg").assertIsDisplayed()
+        compose.onNode(galleryFile("local-photo.jpg")).assertIsDisplayed()
     }
 
     @Test fun deniedReadForAnEntitledAccountOffersAccountSettings() {
@@ -380,7 +380,7 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithText("Google 계정의 클라우드 보관함 접근 권한을 확인해 주세요.").assertIsDisplayed()
         compose.onNodeWithText("계정 확인").performClick()
         compose.onNodeWithText("클라우드 파일을 불러오지 못했습니다").assertDoesNotExist()
-        compose.onNodeWithText("local-photo.jpg").assertIsDisplayed()
+        compose.onNode(galleryFile("local-photo.jpg")).assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, openedCloud) }
     }
 
@@ -420,11 +420,11 @@ class CloudFilesUnifiedTest {
 
             for (source in listOf("all", "cloud")) {
                 chooseSource(source)
-                compose.onAllNodesWithText(device.displayName).assertCountEquals(1)
+                compose.onAllNodes(galleryFile(device.displayName)).assertCountEquals(1)
                 compose.onAllNodesWithContentDescription("클라우드에 보관됨").assertCountEquals(1)
-                compose.onNodeWithText(original.displayName).assertDoesNotExist()
+                compose.onNode(galleryFile(original.displayName)).assertDoesNotExist()
 
-                compose.onNodeWithText(device.displayName).performClick()
+                compose.onNode(galleryFile(device.displayName)).performClick()
                 compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
                 compose.onNodeWithText("파일 상세").assertDoesNotExist()
                 waitForDevicePhoto(device.displayName)
@@ -499,8 +499,8 @@ class CloudFilesUnifiedTest {
                 }
             }
         }
-        compose.onNodeWithText(saved.displayName).assertIsDisplayed()
-        compose.onNodeWithText(device.displayName).assertDoesNotExist()
+        compose.onNode(galleryFile(saved.displayName)).assertIsDisplayed()
+        compose.onNode(galleryFile(device.displayName)).assertDoesNotExist()
         compose.onNodeWithText("현재 결과", substring = true).assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(selected = setOf(device.uri)) }
         compose.onNodeWithText("휴지통으로", substring = true).assertDoesNotExist()
@@ -573,7 +573,12 @@ class CloudFilesUnifiedTest {
         compose.onNodeWithText("표시 $total/${total}개").assertIsDisplayed()
         compose.onNodeWithContentDescription("기기와 클라우드 미디어 파일 목록")
             .performScrollToKey("device:${devices.first().uri}")
-        compose.onNodeWithText(devices.first().displayName).assertIsDisplayed()
+        val firstName = devices.first().displayName
+        if (listView) {
+            compose.onNodeWithText(firstName).assertIsDisplayed()
+        } else {
+            compose.onNode(galleryFile(firstName)).assertIsDisplayed()
+        }
     }
 
     @Test fun offlineCloudCatalogStaysBrowsableWithoutDevicePermission() {
@@ -590,7 +595,7 @@ class CloudFilesUnifiedTest {
             }
         }
         chooseSource("cloud")
-        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertExists()
         compose.onNodeWithText("오프라인", substring = true).assertExists()
     }
 
@@ -625,14 +630,14 @@ class CloudFilesUnifiedTest {
             compose.onNodeWithText(title).assertDoesNotExist()
             compose.onNodeWithText(reopen).assertDoesNotExist()
         }
-        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertExists()
         compose.onNodeWithText("자동 썸네일 요청을 제한했습니다", substring = true).assertDoesNotExist()
         compose.onNodeWithText("이번 화면에서 허용").assertDoesNotExist()
 
         compose.runOnIdle { showingFiles.value = false }
-        compose.onNodeWithText("cloud-holiday.jpg").assertDoesNotExist()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertDoesNotExist()
         compose.runOnIdle { showingFiles.value = true }
-        compose.onNodeWithText("cloud-holiday.jpg").assertExists()
+        compose.onNode(galleryFile("cloud-holiday.jpg")).assertExists()
         compose.onNodeWithText(title).assertDoesNotExist()
         compose.onNodeWithText(reopen).assertDoesNotExist()
     }
@@ -653,7 +658,7 @@ class CloudFilesUnifiedTest {
             }
         }
         chooseSource("cloud")
-        compose.onNodeWithText(saved.displayName).assertExists()
+        compose.onNode(galleryFile(saved.displayName)).assertExists()
         compose.onNodeWithText(title).assertDoesNotExist()
 
         compose.runOnIdle {
@@ -664,9 +669,9 @@ class CloudFilesUnifiedTest {
         }
         for (source in listOf("cloud", "all")) {
             chooseSource(source)
-            compose.onAllNodesWithText(device.displayName).assertCountEquals(1)
+            compose.onAllNodes(galleryFile(device.displayName)).assertCountEquals(1)
             compose.onAllNodesWithContentDescription("클라우드에 보관됨").assertCountEquals(1)
-            compose.onNodeWithText(saved.displayName).assertDoesNotExist()
+            compose.onNode(galleryFile(saved.displayName)).assertDoesNotExist()
             compose.onNodeWithText(title).assertDoesNotExist()
             compose.onNodeWithText("모바일 데이터로 썸네일 보기").assertDoesNotExist()
             compose.onNodeWithText("자동 썸네일 요청을 제한했습니다", substring = true).assertDoesNotExist()

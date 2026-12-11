@@ -91,14 +91,14 @@ internal fun FilterBounds(
         first = { fieldModifier ->
             OutlinedTextField(
                 value = minimum, onValueChange = onMinimum, label = { Text(minimumLabel) },
-                singleLine = true, shape = RoundedCornerShape(16.dp), modifier = fieldModifier,
+                singleLine = true, shape = RoundedCornerShape(GalliUiMetrics.buttonCorner), modifier = fieldModifier,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
         },
         second = { fieldModifier ->
             OutlinedTextField(
                 value = maximum, onValueChange = onMaximum, label = { Text(maximumLabel) },
-                singleLine = true, shape = RoundedCornerShape(16.dp), modifier = fieldModifier,
+                singleLine = true, shape = RoundedCornerShape(GalliUiMetrics.buttonCorner), modifier = fieldModifier,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
         },
@@ -151,7 +151,7 @@ internal fun <T> FilterDropdown(label: String, valueLabel: String, options: List
             if (expanded) {
                 Popup(popupPositionProvider = position, onDismissRequest = { expanded = false }, properties = PopupProperties(focusable = true)) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp), shadowElevation = 0.dp, tonalElevation = 0.dp,
+                        shape = RoundedCornerShape(GalliUiMetrics.dialogCorner), shadowElevation = 0.dp, tonalElevation = 0.dp,
                         border = BorderStroke(1.dp, Line),
                         modifier = Modifier.width(with(density) { anchorWidth.toDp() }).heightIn(max = 340.dp),
                     ) {

@@ -208,7 +208,8 @@ class NativeScreenCaptureTest {
                 )
                 val galleryOrigin = gallery.fetchSemanticsNode().boundsInRoot.topLeft
                 val tiles = compose.onAllNodes(
-                    SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and hasText("EXAMPLE_", substring = true),
+                    SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and
+                        (hasContentDescription("EXAMPLE_", substring = true) or hasText("EXAMPLE_", substring = true)),
                 ).fetchSemanticsNodes()
                 val first = tiles[0].boundsInRoot.center - galleryOrigin
                 val second = tiles[1].boundsInRoot.center - galleryOrigin
@@ -291,11 +292,11 @@ class NativeScreenCaptureTest {
 
             captureDetail("06-files-size-descending") {
                 navigate("파일")
-                chooseSort("용량 큰 순")
+                chooseSort("촬영일", "파일 크기")
             }
             captureDetail("07-files-video-duration-descending") {
                 navigate("파일")
-                chooseSort("영상 긴 순")
+                chooseSort("파일 크기", "동영상 길이")
             }
             captureDetail("08-files-filter-dialog") {
                 navigate("파일")
@@ -679,9 +680,12 @@ class NativeScreenCaptureTest {
         awaitCatalog()
     }
 
-    private fun chooseSort(label: String) {
-        compose.onNodeWithContentDescription("정렬 기준 선택").performClick()
+    private fun chooseSort(current: String, label: String) {
+        compose.onNodeWithContentDescription("파일 조건 선택").performClick()
+        compose.onNodeWithText("$current  ▾").performScrollTo().performClick()
         compose.onNodeWithText(label).performScrollTo().performClick()
+        compose.onNodeWithText("내림차순").performScrollTo().performClick()
+        compose.onNodeWithText("필터 적용").performClick()
         compose.waitForIdle()
     }
 
@@ -704,8 +708,9 @@ class NativeScreenCaptureTest {
         val mediaList = hasContentDescription("미디어 파일 목록") or
             hasContentDescription("기기와 클라우드 미디어 파일 목록")
         val examplePhoto = "EXAMPLE_scene_20.jpg"
-        compose.onNode(mediaList).performScrollToNode(hasText(examplePhoto))
-        compose.onNodeWithText(examplePhoto).performClick()
+        val photoTile = hasContentDescription(examplePhoto) or hasText(examplePhoto)
+        compose.onNode(mediaList).performScrollToNode(photoTile)
+        compose.onNode(photoTile).performClick()
         compose.onAllNodesWithTag("media-gallery-pager").onFirst().assertIsDisplayed()
         compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
