@@ -160,6 +160,7 @@ internal fun FilesScreenContent(
     var detailVersion by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
     val restrictedCloud = cloudFiles.catalogIssue?.blocksCachedCatalog == true
     val subscriptionCatalogIssue = cloudFiles.subscriptionCatalogIssue
+    val cloudSourceIssue = cloudFiles.catalogIssue.takeIf { cloudFiles.mayReadCatalog } ?: subscriptionCatalogIssue
     var detailCloudId by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
         mutableStateOf<String?>(null)
     }
@@ -527,7 +528,7 @@ internal fun FilesScreenContent(
                                                 CloudCatalogLoading(Modifier.padding(16.dp))
                                             }
                                         galleryFiltered.isEmpty() && sourceFilter == GallerySourceFilter.CLOUD &&
-                                            subscriptionCatalogIssue != null ->
+                                            cloudSourceIssue != null ->
                                             Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                                 EmptyState("클라우드 파일을 표시할 수 없습니다",
                                                     "기기 파일은 계속 열 수 있습니다.", action = {

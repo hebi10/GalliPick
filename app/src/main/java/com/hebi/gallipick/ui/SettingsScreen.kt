@@ -249,7 +249,7 @@ internal fun SettingsScreen(
                     ActionButton("광고 개인정보 선택 변경", onAdsPrivacyOptions, Modifier.fillMaxWidth())
                 }
             }
-            SettingsGroupTitle("클라우드")
+            SettingsGroupTitle("클라우드 설정")
             SettingsSection("시크릿 클라우드") {
                 Row(
                     Modifier.fillMaxWidth(),
