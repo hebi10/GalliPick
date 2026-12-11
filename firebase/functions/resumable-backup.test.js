@@ -234,7 +234,7 @@ test('repeated composition failures release the failed reservation once after ou
     }
 
     await service.verify(failedJob);
-    assert.equal((await service.status(primary, active)).state, 'FAILED');
+    assert.equal((await service.status(primary, active)).state, 'CANCELLED');
     await service.cleanup(failedJob);
     assert.equal(fixture.records.get(`Allocation/${primary}`).allocatedBytes, media.sizeBytes);
     assert.deepEqual(fixture.objects.get(partName).data, video);
@@ -352,17 +352,32 @@ test('verification resumes its saved SHA-256 state on another worker invocation'
     const second = Buffer.from('Second part');
     const media = { sha256: createHash('sha256').update(first).update(second).digest('hex'),
         sizeBytes: first.length + second.length, mimeType: 'video/mp4' };
-    const service = fixture.service();
+    let bucketUnavailable = false;
+    const service = fixture.service({ getBucket: async () => {
+        if (bucketUnavailable) throw new Error('Storage is temporarily unavailable');
+        return fixture.bucket;
+    } });
     const { uploadId } = await service.begin(primary, media);
     for (const [partIndex, bytes] of [first, second].entries()) {
         await service.getPart(primary, { uploadId, partIndex });
         fixture.put(fixture.signed.at(-1).name, bytes);
     }
     await service.finish(primary, { uploadId });
-    await service.verify(fixture.jobs[0], { maximumParts: 1 });
+    const job = fixture.jobs[0];
+    bucketUnavailable = true;
+    for (const delay of [1, 2, 4, 8]) {
+        await assert.rejects(service.verify(job), /Storage is temporarily unavailable/);
+        fixture.advance(delay * 60_000);
+    }
+    bucketUnavailable = false;
+    await service.verify(job, { maximumParts: 1 });
     assert.equal((await service.status(primary, { uploadId })).state, 'VERIFYING');
     assert.equal(fixture.compositions.length, 0);
-    await fixture.service().verify(fixture.jobs[0], { maximumParts: 1 });
+    bucketUnavailable = true;
+    await assert.rejects(service.verify(job), /Storage is temporarily unavailable/);
+    assert.equal((await service.status(primary, { uploadId })).state, 'VERIFYING');
+    fixture.advance(60_000);
+    await fixture.service().verify(job, { maximumParts: 1 });
     assert.equal((await service.status(primary, { uploadId })).state, 'VERIFIED');
     assert.equal(fixture.compositions.length, 1);
 });
