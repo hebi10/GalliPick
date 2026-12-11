@@ -15,6 +15,7 @@ const stagingDrainMs = 20 * minute;
 const workerLeaseMs = 12 * minute;
 const maximumPassParts = 12;
 const maximumCleanupObjects = 32;
+const maximumVerificationFailures = 5;
 const finishedJob = Number.MAX_SAFE_INTEGER;
 const pageSize = 100;
 const ownerPattern = /^[a-f0-9]{64}$/;
@@ -183,7 +184,7 @@ export function createResumableBackupService({ db, getBucket, authorizeOwner, al
             if (record.state === 'VERIFIED' || record.state === 'VERIFYING') return { record };
             if (record.state !== 'RESUMABLE' || record.expiresAtMs <= now()) throw unavailable();
             await quotaState(transaction, owner);
-            const changed = { ...record, state: 'VERIFYING' };
+            const changed = { ...record, state: 'VERIFYING', verificationFailures: 0 };
             const dueAtMs = now();
             save(transaction, owner, changed, dueAtMs);
             return { record: changed, job: keyForJob(changed, owner, dueAtMs) };
@@ -306,8 +307,15 @@ export function createResumableBackupService({ db, getBucket, authorizeOwner, al
                 await updateWorker(job, record, { state: 'RESUMABLE', generations: verifiedParts, hashState }, record.expiresAtMs);
                 return;
             }
+            const verificationFailures = (record.verificationFailures ?? 0) + 1;
+            if (verificationFailures >= maximumVerificationFailures) {
+                await updateWorker(job, record, { state: 'FAILED', verificationFailures,
+                    hashState: null, generations: [] }, now());
+                return;
+            }
             const progress = isComposing ? {} : { generations: verifiedParts, hashState };
-            await updateWorker(job, record, progress, now() + minute);
+            const retryDelayMs = minute * 2 ** (verificationFailures - 1);
+            await updateWorker(job, record, { ...progress, verificationFailures }, now() + retryDelayMs);
             throw error;
         }
     }
@@ -318,16 +326,20 @@ export function createResumableBackupService({ db, getBucket, authorizeOwner, al
         if (!record) return;
         const stop = performance.now() + timeBudgetMs;
         const keys = names(job.owner, record);
-        const intermediate = intermediateKeys(record.partCount, keys);
+        const unpublished = intermediateKeys(record.partCount, keys);
+        if (record.composing === true && record.state !== 'VERIFIED') {
+            // Composition can finish in storage before the catalog commit fails.
+            unpublished.push(keys.final);
+        }
         const granted = record.issuedParts;
-        const total = granted.length + intermediate.length;
+        const total = granted.length + unpublished.length;
         let cursor = record.cleanupCursor ?? 0;
         const end = Math.min(total, cursor + maximumCleanupObjects);
         try {
             const bucket = await getBucket();
             while (cursor < end && performance.now() < stop) {
                 if (cursor < granted.length) await retireStagedPart(bucket, keys.part(granted[cursor]));
-                else await removeStagedObject(bucket, intermediate[cursor - granted.length]);
+                else await removeStagedObject(bucket, unpublished[cursor - granted.length]);
                 cursor += 1;
             }
             if (cursor < total) {
