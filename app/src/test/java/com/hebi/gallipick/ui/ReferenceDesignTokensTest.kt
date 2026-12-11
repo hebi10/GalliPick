@@ -35,8 +35,9 @@ class ReferenceDesignTokensTest {
     @Test fun commonDimensionsKeepReferenceSpacingAndAccessibleTargets() {
         assertEquals(48.dp, GalliUiMetrics.touchTarget)
         assertEquals(56.dp, GalliUiMetrics.headerHeight)
-        assertEquals(12.dp, GalliUiMetrics.buttonCorner)
-        assertEquals(16.dp, GalliUiMetrics.cardCorner)
+        assertEquals(8.dp, GalliUiMetrics.buttonCorner)
+        assertEquals(12.dp, GalliUiMetrics.cardCorner)
+        assertEquals(16.dp, GalliUiMetrics.dialogCorner)
         assertEquals(14.dp, GalliUiMetrics.navigationCorner)
         assertEquals(14.dp, GalliUiMetrics.cardPadding)
         assertEquals(10.dp, GalliUiMetrics.cardSpacing)

@@ -19,6 +19,17 @@ internal data class GalliPalette(
     val ink: Color, val muted: Color, val line: Color, val panel: Color,
     val background: Color, val surface: Color, val selectedContainer: Color, val iconContainer: Color,
     val primary: Color, val onPrimary: Color,
+    val safe: GalliToneColors, val destructive: GalliToneColors, val caution: GalliToneColors,
+)
+
+internal enum class GalliTone { Safe, Destructive, Caution }
+
+@Immutable
+internal data class GalliToneColors(
+    val accent: Color,
+    val onAccent: Color,
+    val container: Color,
+    val onContainer: Color,
 )
 
 // Stage 10-A: neutral colors; role names describe UI behavior, not former hues.
@@ -27,6 +38,9 @@ internal val LightPalette = GalliPalette(
     panel = Color(0xFFECEEF1), background = Color(0xFFF7F8FA), surface = Color.White,
     selectedContainer = Color(0xFFECEEF1), iconContainer = Color(0xFFE8EAED),
     primary = Color(0xFF23262B), onPrimary = Color.White,
+    safe = GalliToneColors(Color(0xFF41634B), Color.White, Color(0xFFE6EFE7), Color(0xFF36553F)),
+    destructive = GalliToneColors(Color(0xFF944837), Color.White, Color(0xFFF8E8E1), Color(0xFF753B2D)),
+    caution = GalliToneColors(Color(0xFF76510D), Color.White, Color(0xFFF9EDD2), Color(0xFF68470D)),
 )
 
 internal val DarkPalette = GalliPalette(
@@ -34,13 +48,17 @@ internal val DarkPalette = GalliPalette(
     panel = Color(0xFF292D31), background = Color(0xFF111315), surface = Color(0xFF1C1F22),
     selectedContainer = Color(0xFF292D31), iconContainer = Color(0xFF34383D),
     primary = Color(0xFFE7E9EC), onPrimary = Color(0xFF17191C),
+    safe = GalliToneColors(Color(0xFFAFC9B2), Color(0xFF1E3828), Color(0xFF223A2D), Color(0xFFC2DCC3)),
+    destructive = GalliToneColors(Color(0xFFFFB6A5), Color(0xFF552013), Color(0xFF472A24), Color(0xFFFFDDD3)),
+    caution = GalliToneColors(Color(0xFFE4BF75), Color(0xFF3C2C0B), Color(0xFF3F3115), Color(0xFFF4D697)),
 )
 
 internal object GalliUiMetrics {
     val touchTarget = 48.dp
     val headerHeight = 56.dp
-    val buttonCorner = 12.dp
-    val cardCorner = 16.dp
+    val buttonCorner = 8.dp
+    val cardCorner = 12.dp
+    val dialogCorner = 16.dp
     val navigationCorner = 14.dp
     val cardPadding = 14.dp
     val cardSpacing = 10.dp
@@ -59,6 +77,15 @@ internal val SelectedContainer: Color @Composable get() = LocalGalliPalette.curr
 internal val IconContainer: Color @Composable get() = LocalGalliPalette.current.iconContainer
 internal val Primary: Color @Composable get() = LocalGalliPalette.current.primary
 internal val OnPrimary: Color @Composable get() = LocalGalliPalette.current.onPrimary
+internal val GalliTone.colors: GalliToneColors
+    @Composable get() {
+        val palette = LocalGalliPalette.current
+        return when (this) {
+            GalliTone.Safe -> palette.safe
+            GalliTone.Destructive -> palette.destructive
+            GalliTone.Caution -> palette.caution
+        }
+    }
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,9 +133,11 @@ fun GalliPickTheme(themeMode: AppThemeMode = AppThemeMode.SYSTEM, content: @Comp
         MaterialTheme(
             colorScheme = colors,
             shapes = Shapes(
-                RoundedCornerShape(8.dp), RoundedCornerShape(GalliUiMetrics.buttonCorner),
-                RoundedCornerShape(14.dp), RoundedCornerShape(GalliUiMetrics.cardCorner),
-                RoundedCornerShape(20.dp),
+                extraSmall = RoundedCornerShape(4.dp),
+                small = RoundedCornerShape(GalliUiMetrics.buttonCorner),
+                medium = RoundedCornerShape(GalliUiMetrics.cardCorner),
+                large = RoundedCornerShape(GalliUiMetrics.dialogCorner),
+                extraLarge = RoundedCornerShape(GalliUiMetrics.dialogCorner),
             ),
             typography = typography.copy(
                 headlineLarge = typography.headlineLarge.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp),
