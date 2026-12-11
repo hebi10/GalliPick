@@ -210,6 +210,99 @@ test('bad bytes never produce a catalogue original and cleanup frees only this r
     assert.deepEqual(fixture.deleted, []);
 });
 
+test('repeated composition failures release the failed reservation once after outstanding grants drain', async () => {
+    const fixture = harness();
+    const globalAllocation = { path: 'Control/pilot', byteLimit: 1_000, fileLimit: 10 };
+    const service = fixture.service({ globalAllocation });
+    const previous = await service.begin(other, media);
+    await service.getPart(other, { uploadId: previous.uploadId, partIndex: 0 });
+    fixture.put(fixture.signed.at(-1).name, video);
+    await service.finish(other, previous);
+    await service.verify(fixture.jobs[0]);
+
+    const active = await service.begin(primary, media);
+    await service.getPart(primary, { uploadId: active.uploadId, partIndex: 0 });
+    const partName = fixture.signed.at(-1).name;
+    fixture.put(partName, video);
+    await service.finish(primary, active);
+    const failedJob = fixture.jobs[1];
+    fixture.bucket.combine = async () => { throw new Error('Storage composition failed'); };
+    for (const delay of [1, 2, 4, 8]) {
+        await assert.rejects(service.verify(failedJob), /Storage composition failed/);
+        assert.equal((await service.status(primary, active)).state, 'VERIFYING');
+        fixture.advance(delay * 60_000);
+    }
+
+    await service.verify(failedJob);
+    assert.equal((await service.status(primary, active)).state, 'CANCELLED');
+    await service.cleanup(failedJob);
+    assert.equal(fixture.records.get(`Allocation/${primary}`).allocatedBytes, media.sizeBytes);
+    assert.deepEqual(fixture.objects.get(partName).data, video);
+
+    fixture.advance(11 * 60_000);
+    await service.processPending({ timeBudgetMs: 10_000 });
+    await service.cleanup(failedJob);
+    assert.equal((await service.status(primary, active)).state, 'CANCELLED');
+    assert.deepEqual(fixture.records.get(`Allocation/${primary}`), { allocatedBytes: 0, files: 0 });
+    assert.deepEqual(fixture.records.get(globalAllocation.path), { allocatedBytes: media.sizeBytes, files: 1 });
+    assert.equal((await service.download(other, previous)).sha256, sha256);
+    assert.notEqual((await service.begin(primary, media)).transferId, active.transferId);
+});
+
+test('a transient error after composition can still publish and retain the verified object', async () => {
+    const fixture = harness();
+    const service = fixture.service({ checkQuotaOnPublish: true });
+    const active = await service.begin(primary, media);
+    await service.getPart(primary, { uploadId: active.uploadId, partIndex: 0 });
+    fixture.put(fixture.signed.at(-1).name, video);
+    await service.finish(primary, active);
+    const combine = fixture.bucket.combine.bind(fixture.bucket);
+    fixture.bucket.combine = async (...args) => {
+        await combine(...args);
+        throw new Error('Composition response was interrupted');
+    };
+    const job = fixture.jobs[0];
+    await assert.rejects(service.verify(job), /Composition response was interrupted/);
+    fixture.advance(60_000);
+    await service.verify(job);
+    fixture.advance(25 * 60_000);
+    await service.cleanup(job);
+    assert.equal((await service.status(primary, active)).state, 'VERIFIED');
+    assert.equal((await service.download(primary, active)).sha256, sha256);
+    assert.equal(fixture.records.get(`Allocation/${primary}`).allocatedBytes, media.sizeBytes);
+    assert.equal(fixture.compositions.length, 1);
+    assert.deepEqual(fixture.deleted, []);
+});
+
+test('cleanup discards a composed object whose reservation could never be published', async () => {
+    const fixture = harness();
+    const service = fixture.service({ checkQuotaOnPublish: true });
+    const active = await service.begin(primary, media);
+    await service.getPart(primary, { uploadId: active.uploadId, partIndex: 0 });
+    fixture.put(fixture.signed.at(-1).name, video);
+    await service.finish(primary, active);
+    const combine = fixture.bucket.combine.bind(fixture.bucket);
+    fixture.bucket.combine = async (...args) => {
+        await combine(...args);
+        fixture.setQuota(0);
+    };
+    const job = fixture.jobs[0];
+    for (const delay of [1, 2, 4, 8]) {
+        await assert.rejects(service.verify(job), { code: 'resource-exhausted' });
+        fixture.advance(delay * 60_000);
+    }
+    await service.verify(job);
+    const candidate = fixture.compositions[0];
+    assert.ok(fixture.objects.has(candidate));
+    await assert.rejects(service.download(primary, active), { code: 'not-found' });
+
+    fixture.advance(11 * 60_000);
+    await service.cleanup(job);
+    assert.equal((await service.status(primary, active)).state, 'CANCELLED');
+    assert.deepEqual(fixture.deleted, [candidate]);
+    assert.deepEqual(fixture.records.get(`Allocation/${primary}`), { allocatedBytes: 0, files: 0 });
+});
+
 test('private and ordinary v2 catalogues share capacity without sharing keys or object access', async () => {
     const fixture = harness();
     fixture.setQuota(video.length);
@@ -259,17 +352,32 @@ test('verification resumes its saved SHA-256 state on another worker invocation'
     const second = Buffer.from('Second part');
     const media = { sha256: createHash('sha256').update(first).update(second).digest('hex'),
         sizeBytes: first.length + second.length, mimeType: 'video/mp4' };
-    const service = fixture.service();
+    let bucketUnavailable = false;
+    const service = fixture.service({ getBucket: async () => {
+        if (bucketUnavailable) throw new Error('Storage is temporarily unavailable');
+        return fixture.bucket;
+    } });
     const { uploadId } = await service.begin(primary, media);
     for (const [partIndex, bytes] of [first, second].entries()) {
         await service.getPart(primary, { uploadId, partIndex });
         fixture.put(fixture.signed.at(-1).name, bytes);
     }
     await service.finish(primary, { uploadId });
-    await service.verify(fixture.jobs[0], { maximumParts: 1 });
+    const job = fixture.jobs[0];
+    bucketUnavailable = true;
+    for (const delay of [1, 2, 4, 8]) {
+        await assert.rejects(service.verify(job), /Storage is temporarily unavailable/);
+        fixture.advance(delay * 60_000);
+    }
+    bucketUnavailable = false;
+    await service.verify(job, { maximumParts: 1 });
     assert.equal((await service.status(primary, { uploadId })).state, 'VERIFYING');
     assert.equal(fixture.compositions.length, 0);
-    await fixture.service().verify(fixture.jobs[0], { maximumParts: 1 });
+    bucketUnavailable = true;
+    await assert.rejects(service.verify(job), /Storage is temporarily unavailable/);
+    assert.equal((await service.status(primary, { uploadId })).state, 'VERIFYING');
+    fixture.advance(60_000);
+    await fixture.service().verify(job, { maximumParts: 1 });
     assert.equal((await service.status(primary, { uploadId })).state, 'VERIFIED');
     assert.equal(fixture.compositions.length, 1);
 });
