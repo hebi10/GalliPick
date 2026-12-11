@@ -214,10 +214,14 @@ test('retry is fail-closed until both operator permission and trusted worker are
 
 test('retry requeues only the same previously requested failed job and creates a single audit record', async () => {
     const f = fixture();
-    f.db.rows.set(exitPath, record());
+    f.db.rows.set(exitPath, { ...record(), stage: 'PURGE_REVIEWS', stageIndex: 1 });
+    const request = (await f.service.list(auth())).deletionRequests[0];
+    assert.equal(request.stage, 'PURGE_REVIEWS');
     const result = await f.service.retry(auth(), retryData());
     assert.deepEqual(result, { accepted: true, repeated: false, status: 'RETRY' });
     assert.equal(f.db.rows.get(exitPath).status, 'RETRY');
+    assert.equal(f.db.rows.get(exitPath).stage, 'PURGE_REVIEWS');
+    assert.equal(f.db.rows.get(exitPath).stageIndex, 1);
     assert.equal(f.db.rows.get(exitPath).consecutiveFailures, 0);
     assert.equal(f.db.rows.get(exitPath).nextAttemptAtMs, nowMs);
     assert.equal(f.db.rows.get(exitPath).uid, 'account-with-pending-deletion');

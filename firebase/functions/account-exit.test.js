@@ -4,6 +4,7 @@ import test from 'node:test';
 import { BackupError } from './backup.js';
 import { ACCOUNT_EXIT_COLLECTION, ACCOUNT_EXIT_GRACE_MS, accountExitPaths,
     createAccountExitService } from './account-exit.js';
+import { CLOUD_PURGE_REVIEW_COLLECTION, CLOUD_PURGE_SOURCES } from './cloud-expiry-purge-review.js';
 
 const SHA = value => createHash('sha256').update(value).digest('hex');
 const minute = 60_000;
@@ -143,6 +144,9 @@ function seedUserData(h, uid = 'member-one') {
     for (const name of accountExitPaths.billingTokenCollections) {
         h.db.records.set(`${name}/token-${owner}`, { owner });
     }
+    for (const { scope } of CLOUD_PURGE_SOURCES) {
+        h.db.records.set(`${CLOUD_PURGE_REVIEW_COLLECTION}/${scope}-${owner}`, { owner });
+    }
     for (const mode of ['live', 'license-test']) {
         const path = `gallipickAdminManualGrants/${mode}-${owner}`;
         h.db.records.set(path, { ownerId: owner, mode, source: 'ADMIN_MANUAL',
@@ -241,6 +245,9 @@ test('Cloud-only deletion removes all owner originals and metadata while retaini
     }
     for (const name of accountExitPaths.billingDocumentRoots) assert.ok(h.db.records.has(`${name}/${owner}`));
     for (const name of accountExitPaths.billingTokenCollections) assert.ok(h.db.records.has(`${name}/token-${owner}`));
+    for (const { scope } of CLOUD_PURGE_SOURCES) {
+        assert.ok(h.db.records.has(`${CLOUD_PURGE_REVIEW_COLLECTION}/${scope}-${owner}`));
+    }
     for (const mode of ['live', 'license-test']) {
         const path = `gallipickAdminManualGrants/${mode}-${owner}`;
         assert.ok(h.db.records.has(path));
@@ -263,7 +270,7 @@ test('Cloud-only deletion removes all owner originals and metadata while retaini
 test('account deletion removes both environments, vault, large-part data and auth only after verification', async () => {
     const h = harness();
     const owner = seedUserData(h);
-    seedUserData(h, 'member-two');
+    const other = seedUserData(h, 'member-two');
     await h.service.request(googleAuth(), confirmation('ACCOUNT'));
     h.tick(ACCOUNT_EXIT_GRACE_MS);
     await drainJob(h);
@@ -275,6 +282,9 @@ test('account deletion removes both environments, vault, large-part data and aut
         assert.equal(h.db.records.has(path), false);
         assert.equal(h.db.records.has(`${path}/history/fixture`), false);
     }
+    for (const { scope } of CLOUD_PURGE_SOURCES) {
+        assert.ok(h.db.records.has(`${CLOUD_PURGE_REVIEW_COLLECTION}/${scope}-${other}`));
+    }
     assert.ok([...h.bucket.objects.values()].every(file => !file.name.includes(`/${owner}/`)));
     assert.ok([...h.db.records.keys()].some(path => path.includes(SHA('member-two'))));
     await assert.rejects(h.service.assertActive(googleAuth()), errorCode('permission-denied'));
@@ -282,6 +292,23 @@ test('account deletion removes both environments, vault, large-part data and aut
     assert.equal(completed.uid, undefined);
     assert.equal(completed.scope, 'ACCOUNT');
     assert.equal(completed.status, 'COMPLETED');
+});
+
+test('an account exit already at the auth checkpoint verifies purge review metadata before deleting auth', async () => {
+    const h = harness();
+    const owner = SHA('member-one');
+    const reviewPath = `${CLOUD_PURGE_REVIEW_COLLECTION}/${CLOUD_PURGE_SOURCES[0].scope}-${owner}`;
+    await h.service.request(googleAuth(), confirmation('ACCOUNT'));
+    const ref = h.db.doc(`${ACCOUNT_EXIT_COLLECTION}/${owner}`);
+    const record = (await ref.get()).data();
+    await ref.set({ ...record, stage: 'AUTH' });
+    h.db.records.set(reviewPath, { owner });
+    h.tick(ACCOUNT_EXIT_GRACE_MS);
+    await h.service.processOne(ref, { steps: 1 });
+    assert.deepEqual(h.deletedUsers, []);
+    await drainJob(h);
+    assert.deepEqual(h.deletedUsers, ['member-one']);
+    assert.equal(h.db.records.has(reviewPath), false);
 });
 
 test('transient Storage failure pauses deletion and never erases Firebase auth before retry', async () => {

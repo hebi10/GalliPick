@@ -7,6 +7,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { createAccountExitService, ACCOUNT_EXIT_COLLECTION, ACCOUNT_EXIT_GRACE_MS,
     accountExitPaths } from './account-exit.js';
+import { CLOUD_PURGE_REVIEW_COLLECTION, CLOUD_PURGE_SOURCES } from './cloud-expiry-purge-review.js';
 
 const projectId = 'demo-gallipick-exit-qa';
 const required = ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST', 'FIREBASE_STORAGE_EMULATOR_HOST'];
@@ -48,6 +49,8 @@ test('Firestore, Auth and Storage emulators delete only the verified owner and p
             object('cloud02/license-test/users', first, 'v2/files/three.bin'),
         ];
         const otherObject = object('cloud02/production/users', second, 'remain.jpg');
+        const reviewRefs = owner => CLOUD_PURGE_SOURCES.map(({ scope }) =>
+            db.doc(`${CLOUD_PURGE_REVIEW_COLLECTION}/${scope}-${owner}`));
         try {
             await auth.createUser({ uid: firstUid, email: 'exit-a@example.test' });
             await auth.createUser({ uid: secondUid, email: 'exit-b@example.test' });
@@ -61,6 +64,11 @@ test('Firestore, Auth and Storage emulators delete only the verified owner and p
             });
             await db.doc(`gallipickProductionBackupAccounts/${second}`).set({ allocatedBytes: 1, files: 1 });
             await db.doc(`gallipickProductionBillingAccounts/${second}`).set({ revision: 1 });
+            for (const owner of [first, second]) {
+                for (const review of reviewRefs(owner)) {
+                    await review.set({ owner, status: 'NEEDS_PLAY_RECHECK' });
+                }
+            }
             for (const [scope, mode] of [
                 ['gallipickProductionBilling', 'live'],
                 ['gallipickProductionLicenseBilling', 'license-test'],
@@ -119,6 +127,7 @@ test('Firestore, Auth and Storage emulators delete only the verified owner and p
             assert.equal((await db.doc(`gallipickProductionBackupVaultAccounts/${first}/originals/b`).get()).exists, false);
             assert.equal((await db.doc(`gallipickProductionBackupResumableAccountsJobs/${first}-job`).get()).exists, false);
             assert.equal((await db.doc(`gallipickProductionBillingAccounts/${first}`).get()).exists, true);
+            for (const review of reviewRefs(first)) assert.equal((await review.get()).exists, true);
             for (const scope of ['gallipickProductionBilling', 'gallipickProductionLicenseBilling']) {
                 assert.equal((await db.doc(`${scope}TokenEscrows/${'1'.repeat(64)}`).get()).exists, true);
             }
@@ -152,6 +161,8 @@ test('Firestore, Auth and Storage emulators delete only the verified owner and p
             assert.equal(finished.scope, 'ACCOUNT');
             assert.equal(finished.uid, undefined);
             assert.equal((await db.doc(`gallipickProductionBillingAccounts/${first}`).get()).exists, false);
+            for (const review of reviewRefs(first)) assert.equal((await review.get()).exists, false);
+            for (const review of reviewRefs(second)) assert.equal((await review.get()).exists, true);
             for (const scope of ['gallipickProductionBilling', 'gallipickProductionLicenseBilling']) {
                 assert.equal((await db.doc(`${scope}TokenEscrows/${'1'.repeat(64)}`).get()).exists, false);
             }
@@ -177,7 +188,9 @@ test('Firestore, Auth and Storage emulators delete only the verified owner and p
                     db.recursiveDelete(db.doc(`gallipickProductionBillingAccounts/${second}`)),
                     db.recursiveDelete(db.doc(`gallipickProductionBackupAccounts/${second}`)),
                     db.recursiveDelete(db.doc(`gallipickAdminManualGrants/live-${second}`)),
-                    db.recursiveDelete(db.doc(`gallipickProductionBillingTokenEscrows/${'2'.repeat(64)}`))]);
+                    db.recursiveDelete(db.doc(`gallipickProductionBillingTokenEscrows/${'2'.repeat(64)}`)),
+                    ...reviewRefs(second).map(review => db.recursiveDelete(review)),
+                ]);
             }
             await deleteApp(app);
         }

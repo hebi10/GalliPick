@@ -60,11 +60,23 @@ test('missing, revoked, or forged expiry evidence never permits purge', () => {
 
 function fakeDb() {
     const records = new Map();
+    let beforeWrite;
+    const notifyBeforeWrite = () => {
+        const callback = beforeWrite;
+        beforeWrite = undefined;
+        callback?.();
+    };
     const doc = path => ({
         id: path.split('/').at(-1),
         path,
-        async get() { return { id: path.split('/').at(-1), ref: doc(path), data: () => records.get(path) }; },
-        async set(value) { records.set(path, structuredClone(value)); },
+        async get() {
+            const record = records.get(path);
+            return { id: path.split('/').at(-1), ref: doc(path), data: () => record };
+        },
+        async set(value) {
+            notifyBeforeWrite();
+            records.set(path, structuredClone(value));
+        },
     });
     const collection = root => ({
         where(field, comparison, cutoff) {
@@ -83,7 +95,27 @@ function fakeDb() {
             } }; } };
         },
     });
-    return { records, doc, collection };
+    async function runTransaction(work) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const reads = new Map();
+            const writes = new Map();
+            const result = await work({
+                async get(ref) {
+                    const snapshot = await ref.get();
+                    reads.set(ref.path, snapshot.data());
+                    return snapshot;
+                },
+                set(ref, data) { writes.set(ref.path, data); },
+            });
+            if (writes.size) notifyBeforeWrite();
+            if ([...reads].some(([path, data]) => records.get(path) !== data)) continue;
+            for (const [path, data] of writes) records.set(path, structuredClone(data));
+            return result;
+        }
+        throw new Error('The review transaction did not settle');
+    }
+    return { records, doc, collection, runTransaction,
+        beforeNextWrite(callback) { beforeWrite = callback; } };
 }
 
 test('periodic scan writes review markers only and retains all original, user and billing records', async () => {
@@ -112,4 +144,17 @@ test('purge review may only run against the production project', () => {
     assert.throws(() => createCloudPurgeReviewService({
         db: fakeDb(), now: () => nowMs, project: 'gallipick-dev',
     }), /Production-scoped/);
+});
+
+test('a concurrent full account exit prevents the periodic scan from recreating a review marker', async () => {
+    const db = fakeDb();
+    db.records.set(`gallipickProductionBillingAccounts/${owner}`, billing());
+    db.records.set(`gallipickProductionBillingAccounts/${other}`, billing());
+    db.beforeNextWrite(() => db.records.set(`gallipickAccountExitRequests/${owner}`, {
+        scope: 'ACCOUNT', status: 'REQUESTED',
+    }));
+    const service = createCloudPurgeReviewService({ db, now: () => nowMs, project: 'gallipick-production' });
+    assert.deepEqual(await service.review(), { scanned: 2, needsPlayRecheck: 1, held: 1 });
+    assert.equal(db.records.has(`${CLOUD_PURGE_REVIEW_COLLECTION}/gallipickProductionBilling-${owner}`), false);
+    assert.ok(db.records.has(`${CLOUD_PURGE_REVIEW_COLLECTION}/gallipickProductionBilling-${other}`));
 });
