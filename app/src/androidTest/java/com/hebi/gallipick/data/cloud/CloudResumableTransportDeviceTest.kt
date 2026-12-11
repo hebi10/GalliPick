@@ -62,10 +62,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -579,37 +582,24 @@ class CloudResumableTransportDeviceTest {
         val sha256 = MediaHasher.sha256(bytes.inputStream())
         val uploadId = "$sha256-$size"
         val ownerHash = MediaHasher.sha256(uid.byteInputStream())
-        val objectUrl = "https://storage.googleapis.com/$storageBucket/${namespace.objectPrefix}/$ownerHash/$uploadId"
-        val uploadUrl = "$objectUrl?X-Goog-Signature=fixture"
+        val objectRoot = "https://storage.googleapis.com/$storageBucket/${namespace.objectPrefix}/$ownerHash"
+        val objectUrl = "$objectRoot/$uploadId"
         val generation = "12345"
         val downloadUrl = "$objectUrl?generation=$generation&X-Goog-Algorithm=GOOG4-RSA-SHA256" +
             "&X-Goog-Credential=fixture&X-Goog-Date=20261208T000000Z&X-Goog-Expires=120" +
             "&X-Goog-SignedHeaders=host&X-Goog-Signature=${"a".repeat(128)}"
-        val headers = mapOf(
-            "Content-Type" to mimeType,
-            "x-goog-content-length-range" to "$size,$size",
-            "x-goog-if-generation-match" to "0",
-        )
         val verifiedAtMs = 1_700_000_000_000L
         val original = CloudOriginal(uploadId, name, mimeType, size, sha256, verifiedAtMs)
         val metadata = JSONObject()
             .put("uploadId", uploadId).put("displayName", name).put("mimeType", mimeType)
             .put("sizeBytes", size).put("sha256", sha256).put("verifiedAtMs", verifiedAtMs)
         val calls = ArrayDeque<Request>()
-        calls.addLast(Request("$callableEndpoint/beginBackup", "POST", result(
-            "state" to "UPLOAD", "uploadId" to uploadId, "uploadUrl" to uploadUrl, "headers" to JSONObject(headers),
-        ), protocolVersion = 1) {
-            assertEquals(name, it.getString("displayName"))
-            assertEquals(mimeType, it.getString("mimeType"))
-            assertEquals(size, it.getLong("sizeBytes"))
-            assertEquals(sha256, it.getString("sha256"))
-        })
-        calls.addLast(Request(uploadUrl, "PUT", status = HttpURLConnection.HTTP_OK, size = size,
-            headers = headers, digest = MessageDigest.getInstance("SHA-256").digest(bytes)))
+        val (beginUpload, putUpload, finishUpload) = ordinaryUploadRequests(original, objectUrl, bytes)
+        calls.addLast(beginUpload)
+        calls.addLast(putUpload)
         calls.addLast(Request("$callableEndpoint/listBackups", "POST", result("items" to JSONArray()),
             protocolVersion = 1) { assertTrue(!it.has("cursor")) })
-        calls.addLast(Request("$callableEndpoint/finishBackup", "POST", result("state" to "VERIFIED"),
-            protocolVersion = 1) { assertEquals(uploadId, it.getString("uploadId")) })
+        calls.addLast(finishUpload)
         calls.addLast(Request("$callableEndpoint/listBackups", "POST", result("items" to JSONArray().put(metadata)),
             protocolVersion = 1) { assertTrue(!it.has("cursor")) })
         calls.addLast(Request("$callableEndpoint/getBackupDownload", "POST",
@@ -640,6 +630,15 @@ class CloudResumableTransportDeviceTest {
         transport.download(download, listed, restored) {}
         assertArrayEquals(bytes, restored.toByteArray())
         if (mimeType == "image/jpeg") {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val clip = instrumentation.context.assets.open("preview-baseline.mp4").use { it.readBytes() }
+            val clipHash = MediaHasher.sha256(clip.inputStream())
+            val clipId = "$clipHash-${clip.size}"
+            val clipName = "gallipick-preview-upload-${System.nanoTime()}.mp4"
+            val video = CloudOriginal(clipId, clipName, mime, clip.size.toLong(), clipHash, verifiedAtMs)
+            val (beginVideo, putVideo, finishVideo) = ordinaryUploadRequests(video, "$objectRoot/$clipId", clip)
+            calls.addLast(beginVideo)
+            calls.addLast(putVideo)
             calls.addLast(Request("$callableEndpoint/getBackupDownload", "POST",
                 JSONObject().put("result", JSONObject(metadata.toString())
                     .put("downloadUrl", downloadUrl).put("generation", generation)).toString(),
@@ -647,27 +646,104 @@ class CloudResumableTransportDeviceTest {
             calls.addLast(Request(downloadUrl, "GET", headers = mapOf("Accept-Encoding" to "identity"),
                 responseHeaders = mapOf("Content-Length" to size.toString(), "x-goog-generation" to generation),
                 responseBytes = bytes))
+            calls.addLast(finishVideo)
             val product = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)
             val access = CloudBackupAccessState(currentUid = { uid }).apply {
                 observe(uid, CloudBillingPlan(enabled = true, products = listOf(product), activeProductId = product.productId,
                     activeBasePlanId = product.basePlanId, quotaBytes = product.quotaBytes,
-                    expiresAtMs = System.currentTimeMillis() + 60_000L, testPurchasesOnly = false,
-                    backupAvailable = true, maxOriginalBytes = CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES,
+                    expiresAtMs = Long.MAX_VALUE, testPurchasesOnly = false,
+                    uploadAllowed = true, backupAvailable = true, maxOriginalBytes = CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES,
                     backupObjectPrefix = namespace.objectPrefix, cloudReadAllowed = true))
             }
-            val backup = CloudBackup(InstrumentationRegistry.getInstrumentation().targetContext,
-                MutableStateFlow(CloudAccountIdentity(uid, null, null)), { uid }, { auth }, transport, access)
-            val preview = backup.previewPhoto(listed, uid)
+            val context = instrumentation.targetContext
+            val resolver = context.contentResolver
+            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val localUri = checkNotNull(resolver.insert(collection, ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, clipName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/GalliPick_TEST/")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }))
             try {
-                assertEquals(16, preview.width)
-                assertEquals(12, preview.height)
-                val pixel = preview.getPixel(8, 6)
-                assertTrue(Color.blue(pixel) > 200 && Color.red(pixel) < 30 && Color.green(pixel) < 30)
+                checkNotNull(resolver.openOutputStream(localUri)).use { it.write(clip) }
+                assertEquals(1, resolver.update(localUri, ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null))
+                val item = checkNotNull(MediaStoreReader(context).current(localUri.toString()))
+                val previewStarted = CompletableDeferred<Unit>()
+                val uploadAwaitingVerification = CompletableDeferred<Unit>()
+                val allowPreview = CompletableDeferred<Unit>()
+                val allowVerification = CompletableDeferred<Unit>()
+                var tokenRequests = 0
+                val backup = CloudBackup(context, MutableStateFlow(CloudAccountIdentity(uid, null, null)), { uid }, {
+                    when (++tokenRequests) {
+                        1 -> {
+                            previewStarted.complete(Unit)
+                            allowPreview.await()
+                        }
+                        3 -> {
+                            uploadAwaitingVerification.complete(Unit)
+                            allowVerification.await()
+                        }
+                    }
+                    auth
+                }, transport, access)
+                assertTrue(backup.accessFor(uid)?.allowsUpload(System.currentTimeMillis()) == true)
+                coroutineScope {
+                    val preview = async { backup.previewPhoto(listed, uid) }
+                    withTimeout(15_000L) { previewStarted.await() }
+                    val upload = async { backup.upload(item, uid) }
+                    withTimeout(15_000L) {
+                        select<Unit> {
+                            uploadAwaitingVerification.onAwait { }
+                            upload.onAwait { error("Upload stopped before verification while preview was active: $it") }
+                        }
+                    }
+                    allowPreview.complete(Unit)
+                    val bitmap = withTimeout(15_000L) { preview.await() }
+                    try {
+                        assertEquals(16, bitmap.width)
+                        assertEquals(12, bitmap.height)
+                        val pixel = bitmap.getPixel(8, 6)
+                        assertTrue(Color.blue(pixel) > 200 && Color.red(pixel) < 30 && Color.green(pixel) < 30)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    assertTrue("The upload must still be active when preview finishes", upload.isActive)
+                    allowVerification.complete(Unit)
+                    assertEquals(CloudBackupResult.VERIFIED, withTimeout(15_000L) { upload.await() })
+                    assertEquals(clipId, backup.verifiedGalleryUploads.value.single().match.cloudUploadId)
+                }
             } finally {
-                preview.recycle()
+                resolver.delete(localUri, null, null)
             }
         }
         assertTrue("Every scripted request must be used", calls.isEmpty())
+    }
+
+    private fun ordinaryUploadRequests(original: CloudOriginal, objectUrl: String, bytes: ByteArray): List<Request> {
+        val uploadUrl = "$objectUrl?X-Goog-Signature=fixture"
+        val size = original.sizeBytes
+        val headers = mapOf(
+            "Content-Type" to original.mimeType,
+            "x-goog-content-length-range" to "$size,$size",
+            "x-goog-if-generation-match" to "0",
+        )
+        return listOf(
+            Request("$callableEndpoint/beginBackup", "POST", result(
+                "state" to "UPLOAD", "uploadId" to original.uploadId, "uploadUrl" to uploadUrl,
+                "headers" to JSONObject(headers),
+            ), protocolVersion = 1) {
+                assertEquals(original.displayName, it.getString("displayName"))
+                assertEquals(original.mimeType, it.getString("mimeType"))
+                assertEquals(size, it.getLong("sizeBytes"))
+                assertEquals(original.sha256, it.getString("sha256"))
+            },
+            Request(uploadUrl, "PUT", size = size, headers = headers,
+                digest = MessageDigest.getInstance("SHA-256").digest(bytes)),
+            Request("$callableEndpoint/finishBackup", "POST", result("state" to "VERIFIED"),
+                protocolVersion = 1) { assertEquals(original.uploadId, it.getString("uploadId")) },
+        )
     }
 
     private fun scriptedTransport(calls: ArrayDeque<Request>) = CloudBackupTransport(

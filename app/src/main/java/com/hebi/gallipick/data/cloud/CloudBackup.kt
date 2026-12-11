@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
@@ -89,6 +90,7 @@ internal class CloudBackup(
     private val appContext = context.applicationContext
     private val reader = MediaStoreReader(appContext)
     private val mutex = Mutex()
+    private val photoPreviewMutex = Mutex()
     private val restoreStore = CloudRestoreStore(appContext)
     private val _catalogRevision = MutableStateFlow(0L)
     val catalogRevision = _catalogRevision.asStateFlow()
@@ -396,9 +398,8 @@ internal class CloudBackup(
             }
         }
         val namespace = requireAccess(expectedUid).namespace
-        mutex.lock()
-        try {
-            return forAccount(expectedUid, 180_000L, namespace) { check ->
+        return photoPreviewMutex.withLock {
+            forAccount(expectedUid, 180_000L, namespace) { check ->
                 val token = tokenFor(expectedUid)
                 check()
                 val target = transport.getDownload(expectedUid, token, original, namespace)
@@ -417,8 +418,6 @@ internal class CloudBackup(
                     }
                 }
             }
-        } finally {
-            mutex.unlock()
         }
     }
 
