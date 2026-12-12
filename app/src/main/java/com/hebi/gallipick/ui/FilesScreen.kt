@@ -876,7 +876,6 @@ internal fun FilesScreenContent(
             CloudFileDetailDialog(
                 original = original, uid = cloudFiles.accountUid, backup = cloudFiles.backup,
                 offline = !cloudFiles.online, onDismiss = { detailCloudId = null },
-                onRestored = actions.refresh,
             )
         }
         if (showGallery) {

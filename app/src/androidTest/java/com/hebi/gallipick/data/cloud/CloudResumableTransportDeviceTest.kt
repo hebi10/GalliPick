@@ -1,8 +1,12 @@
 package com.hebi.gallipick.data.cloud
 
+import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
@@ -64,6 +68,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -575,6 +580,181 @@ class CloudResumableTransportDeviceTest {
         assertTrue(connections.all { it.disconnected })
     }
 
+    @Test fun cancelledRestoreAndRestartRemoveOnlyIncompleteCopies() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val journal = context.getSharedPreferences("cloud_restore", Context.MODE_PRIVATE)
+        val key = "pending_media_uri"
+        val store = CloudRestoreStore(context)
+        val name = "gp-cancelled-${System.nanoTime()}.mp4"
+        val original = CloudOriginal("fixture", name, mime, 12L, "fixture", 1L)
+        val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE) }
+        fun hasRow(uri: Uri): Boolean = checkNotNull(
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_PENDING), args, null),
+        ).use { it.moveToFirst() }
+        val started = CompletableDeferred<Uri>()
+        val writer = async {
+            store.save(original, CloudRestoreDestination.GALLERY, {}) { stream ->
+                stream.write(1)
+                started.complete(Uri.parse(checkNotNull(journal.getString(key, null))))
+                awaitCancellation()
+            }
+        }
+        val current = withTimeout(5_000L) { started.await() }
+        assertTrue(hasRow(current))
+        writer.cancelAndJoin()
+        assertTrue(!hasRow(current))
+        assertNull(journal.getString(key, null))
+
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val interrupted = checkNotNull(resolver.insert(collection, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/GalliPick/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }))
+        try {
+            assertTrue(journal.edit().putString(key, interrupted.toString()).commit())
+            CloudRestoreStore(context).recoverIncomplete()
+            assertTrue(!hasRow(interrupted))
+            assertNull(journal.getString(key, null))
+        } finally {
+            resolver.delete(interrupted, null, null)
+        }
+    }
+
+    @Test fun vaultExportRequiresFreshUnlockConsentAndAnExplicitFolder() = runBlocking {
+        checkVaultExport(VaultOutcome.SAVED)
+        checkVaultExport(VaultOutcome.BAD_PASSWORD)
+    }
+
+    @Test fun vaultExportDiscardsPendingCopiesOnIntegrityLockAndAccountFailures() = runBlocking {
+        checkVaultExport(VaultOutcome.CORRUPT_BYTES)
+        checkVaultExport(VaultOutcome.SESSION_REVOKED)
+        checkVaultExport(VaultOutcome.SCREEN_LOCKED)
+        checkVaultExport(VaultOutcome.ACCOUNT_CHANGED)
+    }
+
+    private enum class VaultOutcome { SAVED, BAD_PASSWORD, CORRUPT_BYTES, SESSION_REVOKED, SCREEN_LOCKED, ACCOUNT_CHANGED }
+
+    private suspend fun checkVaultExport(outcome: VaultOutcome) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val bytes = instrumentation.context.assets.open("preview-baseline.mp4").use { it.readBytes() }
+        val hash = MediaHasher.sha256(bytes.inputStream())
+        val size = bytes.size.toLong()
+        val name = "gp-export-${System.nanoTime()}.mp4"
+        val original = CloudOriginal("$hash-$size", name, mime, size, hash, 1_700_000_000_000L)
+        val calls = ArrayDeque<Request>()
+        val account = MutableStateFlow<CloudAccountIdentity?>(CloudAccountIdentity(uid, null, null))
+        var currentUid: String? = uid
+        var unlocked = true
+        fun backup(token: () -> String) = CloudBackup(context, account, { currentUid }, { auth },
+            scriptedTransport(calls, token))
+        val source = backup {
+            if (!unlocked) failBackup(CloudBackupResult.TEST_ACCESS_REQUIRED)
+            "o".repeat(43)
+        }
+        val vault = CloudSecretVault(scriptedTransport(calls), { auth }, ::backup)
+        val destination = CloudRestoreDestination.DOWNLOADS
+        val password = "example-only"
+        suspend fun reject(expected: CloudBackupResult, attempt: suspend () -> Unit) {
+            val failure = runCatching { attempt() }.exceptionOrNull()
+            assertEquals(expected, (failure as? CloudBackupException)?.result)
+            assertTrue(calls.isEmpty())
+        }
+        reject(CloudBackupResult.UNSUPPORTED_MEDIA) { source.restore(original, uid) }
+        reject(CloudBackupResult.TEST_ACCESS_REQUIRED) {
+            source.exportVaultOriginal(original, uid, vault, password, destination, false)
+        }
+        reject(CloudBackupResult.TEST_ACCESS_REQUIRED) {
+            source.exportVaultOriginal(original, uid, vault, password, null, true)
+        }
+        reject(CloudBackupResult.TEST_ACCESS_REQUIRED) {
+            source.exportVaultOriginal(original, uid, vault, "", destination, true)
+        }
+
+        val fresh = "n".repeat(43)
+        val endpoint = "$callableEndpoint/secretCloud"
+        val forbidden = HttpURLConnection.HTTP_FORBIDDEN
+        calls.addLast(Request(endpoint, "POST", result("token" to fresh, "expiresInMs" to 60_000L),
+            status = if (outcome == VaultOutcome.BAD_PASSWORD) forbidden else 200, protocolVersion = 1) {
+            assertEquals("unlock", it.getString("action"))
+            assertEquals(password, it.getString("password"))
+        })
+        val closed = CompletableDeferred<Unit>()
+        if (outcome != VaultOutcome.BAD_PASSWORD) {
+            val prefix = backupOwnerObjectPrefix(uid, CloudBackupNamespace.DEVELOPMENT, privateVault = true)
+            val generation = "12345"
+            val url = "https://storage.googleapis.com/$storageBucket/$prefix/${original.uploadId}" +
+                "?generation=$generation&X-Goog-Algorithm=GOOG4-RSA-SHA256" +
+                "&X-Goog-Credential=fixture&X-Goog-Date=20261208T000000Z&X-Goog-Expires=120" +
+                "&X-Goog-SignedHeaders=host&X-Goog-Signature=${"a".repeat(128)}"
+            fun downloadGrant(final: Boolean) = Request(endpoint, "POST", result(
+                "uploadId" to original.uploadId, "displayName" to name, "mimeType" to mime,
+                "sizeBytes" to size, "sha256" to hash, "downloadUrl" to url, "generation" to generation,
+            ), status = if (final && outcome == VaultOutcome.SESSION_REVOKED) forbidden else 200,
+                protocolVersion = 1) {
+                assertEquals("getBackupDownload", it.getString("action"))
+                assertEquals(original.uploadId, it.getString("uploadId"))
+                assertEquals(fresh, it.getString("token"))
+                if (final && outcome == VaultOutcome.SCREEN_LOCKED) unlocked = false
+                if (final && outcome == VaultOutcome.ACCOUNT_CHANGED) currentUid = null
+            }
+            calls.addLast(downloadGrant(final = false))
+            val received = if (outcome == VaultOutcome.CORRUPT_BYTES) bytes.reversedArray() else bytes
+            calls.addLast(Request(url, "GET", headers = mapOf("Accept-Encoding" to "identity"),
+                responseHeaders = mapOf("Content-Length" to "$size", "x-goog-generation" to generation),
+                responseBytes = received))
+            if (outcome != VaultOutcome.CORRUPT_BYTES) calls.addLast(downloadGrant(final = true))
+            calls.addLast(Request(endpoint, "POST", result("locked" to true), protocolVersion = 1) {
+                assertEquals("lock", it.getString("action"))
+                assertEquals(fresh, it.getString("token"))
+                closed.complete(Unit)
+            })
+        }
+
+        val exported = runCatching { source.exportVaultOriginal(original, uid, vault, password, destination, true) }
+        val resolver = context.contentResolver
+        try {
+            if (outcome != VaultOutcome.BAD_PASSWORD) withTimeout(5_000L) { closed.await() }
+            assertTrue(calls.isEmpty())
+            val expectedFailure = when (outcome) {
+                VaultOutcome.SAVED -> null
+                VaultOutcome.CORRUPT_BYTES -> CloudBackupResult.INTEGRITY_ERROR
+                VaultOutcome.ACCOUNT_CHANGED -> CloudBackupResult.ACCOUNT_CHANGED
+                else -> CloudBackupResult.TEST_ACCESS_REQUIRED
+            }
+            if (expectedFailure != null) {
+                assertEquals(expectedFailure, (exported.exceptionOrNull() as? CloudBackupException)?.result)
+            } else {
+                val uri = exported.getOrThrow()
+                assertArrayEquals(bytes, checkNotNull(resolver.openInputStream(uri)).use { it.readBytes() })
+                // A crash after publication but before clearing the journal must not delete the copy.
+                val journal = context.getSharedPreferences("cloud_restore", Context.MODE_PRIVATE)
+                assertTrue(journal.edit().putString("pending_media_uri", uri.toString()).commit())
+                CloudRestoreStore(context).recoverIncomplete()
+                assertNull(journal.getString("pending_media_uri", null))
+            }
+            val query = Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.DISPLAY_NAME} = ?")
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(name))
+            }
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val columns = arrayOf(MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.RELATIVE_PATH)
+            checkNotNull(resolver.query(collection, columns, query, null)).use { cursor ->
+                assertEquals(if (outcome == VaultOutcome.SAVED) 1 else 0, cursor.count)
+                if (cursor.moveToFirst()) {
+                    assertEquals(0, cursor.getInt(0))
+                    assertEquals("Download/GalliPick/", cursor.getString(1))
+                }
+            }
+        } finally {
+            exported.getOrNull()?.let { resolver.delete(it, null, null) }
+        }
+    }
+
     private suspend fun verifyOrdinaryMedia(name: String, mimeType: String, bytes: ByteArray) {
         val namespace = CloudBackupNamespace.PRODUCTION
         val size = bytes.size.toLong()
@@ -746,7 +926,8 @@ class CloudResumableTransportDeviceTest {
         )
     }
 
-    private fun scriptedTransport(calls: ArrayDeque<Request>) = CloudBackupTransport(
+    private fun scriptedTransport(calls: ArrayDeque<Request>, vaultToken: (() -> String)? = null) = CloudBackupTransport(
+        vaultSessionToken = vaultToken,
         endpoint = callableEndpoint,
         buckets = setOf(storageBucket),
         productionProtocol = true,
