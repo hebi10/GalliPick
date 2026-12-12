@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.hebi.gallipick.R
 import kotlinx.coroutines.launch
 
@@ -69,9 +70,8 @@ internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () ->
     }
 
     fun openMail(topic: SupportTopic) {
-        val uri = Uri.parse(
-            "mailto:$GALLIPICK_SUPPORT_EMAIL?subject=${Uri.encode(subject(topic))}&body=${Uri.encode(body(topic))}",
-        )
+        val uri = ("mailto:$GALLIPICK_SUPPORT_EMAIL?subject=${Uri.encode(subject(topic))}" +
+            "&body=${Uri.encode(body(topic))}").toUri()
         notice = null
         if (!startExternalActivity(context, Intent(Intent.ACTION_SENDTO, uri))) {
             mailUnavailable = topic
@@ -79,7 +79,7 @@ internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () ->
     }
 
     fun openLink(url: String) {
-        notice = if (startExternalActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))) {
+        notice = if (startExternalActivity(context, Intent(Intent.ACTION_VIEW, url.toUri()))) {
             null
         } else {
             "링크를 열 수 없습니다. 메일로 문의해 주세요."

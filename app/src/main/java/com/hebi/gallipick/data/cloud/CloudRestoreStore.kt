@@ -8,6 +8,8 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
@@ -88,7 +90,7 @@ internal class CloudRestoreStore(private val context: Context) {
                 val publish = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 if (resolver.update(uri, publish, null, null) != 1) failBackup(CloudBackupResult.DEVICE_STORAGE_ERROR)
                 published = true
-                journal.edit().remove(PENDING_URI).apply()
+                journal.edit { remove(PENDING_URI) }
                 uri
             } catch (_: IOException) {
                 failBackup(CloudBackupResult.DEVICE_STORAGE_ERROR)
@@ -97,7 +99,7 @@ internal class CloudRestoreStore(private val context: Context) {
             } finally {
                 if (pending != null && !published) {
                     // Retain the journal for retry if MediaStore is temporarily unavailable.
-                    runCatching { deleteIfPending(pending) }.onSuccess { journal.edit().remove(PENDING_URI).apply() }
+                    runCatching { deleteIfPending(pending) }.onSuccess { journal.edit { remove(PENDING_URI) } }
                 }
             }
         }
@@ -105,8 +107,9 @@ internal class CloudRestoreStore(private val context: Context) {
 
     private fun discardPreviousPending() {
         val value = journal.getString(PENDING_URI, null) ?: return
-        deleteIfPending(Uri.parse(value))
-        journal.edit().remove(PENDING_URI).commit()
+        deleteIfPending(value.toUri())
+        // Finish cleanup before recording the next pending copy.
+        journal.edit(commit = true) { remove(PENDING_URI) }
     }
 
     private fun deleteIfPending(uri: Uri) {
