@@ -1,5 +1,6 @@
 package com.hebi.gallipick.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,20 +16,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
 import com.hebi.gallipick.data.cloud.CloudBackup
 import com.hebi.gallipick.data.cloud.CloudOriginal
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun CloudFileDetailDialog(
@@ -37,11 +34,17 @@ internal fun CloudFileDetailDialog(
     backup: CloudBackup?,
     offline: Boolean,
     onDismiss: () -> Unit,
-    onRestored: () -> Unit = {},
 ) {
-    val scope = rememberCoroutineScope()
-    var saving by remember(original.uploadId, uid) { mutableStateOf(false) }
-    var message by remember(original.uploadId, uid) { mutableStateOf<String?>(null) }
+    val owner = LocalActivity.current as? ViewModelStoreOwner
+    val restore = remember(owner) { owner?.let { ViewModelProvider(it)[CloudFileRestoreViewModel::class.java].restore } }
+    val current = restore?.state?.takeIf { it.uid == uid }
+    val saving = current?.saving == true
+    val message = when {
+        saving && current?.uploadId == original.uploadId -> "창을 닫아도 원본 저장이 계속됩니다."
+        saving -> "다른 원본을 저장하고 있습니다."
+        current?.uploadId == original.uploadId -> current.message
+        else -> null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -71,25 +74,11 @@ internal fun CloudFileDetailDialog(
             ActionButton(
                 if (saving) "기기에 저장 중" else "기기에 저장",
                 {
-                    if (uid != null && backup != null && !offline && !saving) {
-                        saving = true
-                        message = null
-                        scope.launch {
-                            try {
-                                backup.restore(original, uid)
-                                onRestored()
-                                message = "원본 파일을 기기에 저장했습니다."
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                message = "기기에 저장하지 못했습니다. 연결과 저장 공간을 확인해 주세요."
-                            } finally {
-                                saving = false
-                            }
-                        }
+                    if (uid != null && backup != null && !offline) {
+                        restore?.start(uid, original.uploadId) { backup.restore(original, uid) }
                     }
                 },
-                enabled = !offline && uid != null && backup != null && !saving,
+                enabled = !offline && uid != null && backup != null && restore != null && !saving,
                 icon = Icons.Outlined.Download,
             )
         },

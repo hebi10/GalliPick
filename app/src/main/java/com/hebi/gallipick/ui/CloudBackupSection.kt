@@ -172,7 +172,7 @@ internal fun CloudOnlyConfirmationDialog(
 }
 
 @Composable
-private fun CloudStorageOption(
+internal fun CloudStorageOption(
     label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit,
 ) {
     Row(
@@ -217,11 +217,12 @@ internal fun CloudBackupControls(
     state: AppUiState,
     requestAccess: () -> Unit,
     accountLabel: String,
-    privateVault: Boolean = false,
+    vaultUpload: CloudManualUpload? = null,
     cloudOnlyAvailable: Boolean = false,
 ) {
+    val privateVault = backup.isPrivateVault
     val owner = CloudManualUploadOwner(uid, access.namespace)
-    val sharedUpload = if (privateVault) null else LocalCloudManualUpload.current
+    val sharedUpload = if (privateVault) vaultUpload else LocalCloudManualUpload.current
     val upload = sharedUpload ?: rememberCloudManualUpload()
     val activeUpload = upload.stateFor(owner)
     val canStart = activeUpload?.phase == null && upload.batchStateFor(owner)?.running != true
@@ -318,6 +319,9 @@ internal fun CloudBackupControls(
                 CloudOriginalTransferNotice(
                     accountLabel, bytesLabel(currentSelection.sizeBytes), privateVault, access.lastKnownRemainingBytes,
                 )
+                if (privateVault) vaultPreviewRestriction(currentSelection.sizeBytes)?.let {
+                    Text(it, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
             }
             ActionButton(
                 when (result) {

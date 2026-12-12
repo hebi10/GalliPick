@@ -64,6 +64,8 @@ import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.CloudSecretSession
+import com.hebi.gallipick.data.cloud.CloudSecretVault
+import com.hebi.gallipick.data.cloud.validVaultPassword
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -74,6 +76,7 @@ import kotlinx.coroutines.launch
 internal fun SecretCloudSection(
     connection: CloudAccountConnection,
     state: AppUiState,
+    onRestored: () -> Unit,
     requestAccess: () -> Unit,
 ) {
     val observedAccount by connection.session.account.collectAsStateWithLifecycle()
@@ -87,7 +90,9 @@ internal fun SecretCloudSection(
         else -> key(connection, account.uid, vault) {
             if (SecureVaultWindow()) {
                 SecretVaultAccess(connection, account.uid, vault::configured, vault::unlock) { session, lock ->
-                    SecretVaultGallery(session, account.uid, account.transferAccountLabel, state, requestAccess, lock)
+                    SecretVaultGallery(
+                        session, vault, account.uid, account.transferAccountLabel, state, onRestored, requestAccess, lock,
+                    )
                 }
             }
             else CloudAccountCard { CloudStatusMessage("이 화면에서 시크릿 클라우드를 안전하게 열 수 없습니다.") }
@@ -176,7 +181,7 @@ private fun SecretVaultAccess(
     readConfigured: suspend (String) -> Boolean,
     openSession: suspend (String, String, Boolean) -> CloudSecretSession,
     onRegistered: (() -> Unit)? = null,
-    gallery: @Composable (CloudSecretSession, () -> Unit) -> Unit,
+    gallery: @Composable (CloudSecretSession, (String?) -> Unit) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
@@ -304,13 +309,20 @@ private fun SecretVaultAccess(
         if (opened === session) lock()
     }
     if (session != null && foreground) {
-        key(session) { gallery(session, ::lock) }
+        key(session) {
+            gallery(session) { notice ->
+                if (opened === session) {
+                    lock()
+                    unlockError = notice
+                }
+            }
+        }
         return
     }
 
     val setup = configured == false
     val withinPasswordLimit = password.length <= 256 && password.toByteArray(Charsets.UTF_8).size <= 256
-    val validPassword = withinPasswordLimit && Character.codePointCount(password, 0, password.length) >= 8
+    val validPassword = validVaultPassword(password)
     val confirmed = !setup || password == confirmation
     CloudAccountCard {
         val statusError = probeError
@@ -373,7 +385,7 @@ private fun Exception.vaultSettingsUnavailableMessage(): String? =
     else null
 
 @Composable
-private fun VaultPasswordField(
+internal fun VaultPasswordField(
     value: String,
     onChange: (String) -> Unit,
     label: String,
@@ -396,17 +408,20 @@ private fun VaultPasswordField(
 @Composable
 private fun SecretVaultGallery(
     session: CloudSecretSession,
+    vault: CloudSecretVault,
     uid: String,
     accountLabel: String,
     state: AppUiState,
+    onRestored: () -> Unit,
     requestAccess: () -> Unit,
-    onLock: () -> Unit,
+    onLock: (String?) -> Unit,
 ) {
     val backup = session.backup
     val revision by backup.catalogRevision.collectAsStateWithLifecycle()
     var originals by remember { mutableStateOf(emptyList<CloudOriginal>()) }
     var mediaType by remember { mutableStateOf(VaultMediaType.ALL) }
     var selected by remember { mutableStateOf<CloudOriginal?>(null) }
+    var exporting by remember { mutableStateOf<CloudOriginal?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var listError by remember { mutableStateOf<String?>(null) }
@@ -427,7 +442,7 @@ private fun SecretVaultGallery(
             selected = null
             listError = when ((error as? CloudBackupException)?.result) {
                 CloudBackupResult.ACCOUNT_CHANGED, CloudBackupResult.TEST_ACCESS_REQUIRED -> {
-                    onLock()
+                    onLock(null)
                     null
                 }
                 else -> "시크릿 보관함을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요."
@@ -442,12 +457,14 @@ private fun SecretVaultGallery(
         originals.filter { prefix == null || it.mimeType.startsWith(prefix) }
     }
     val access = backup.accessFor(uid)
+    val vaultUpload = rememberCloudManualUpload()
+    val uploading = access?.let { vaultUpload.stateFor(CloudManualUploadOwner(uid, it.namespace))?.phase } != null
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CloudAccountCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("시크릿 보관함", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextAction("잠그기", onLock)
+                TextAction("잠그기", { onLock(null) })
             }
             when {
                 loading -> CloudStatusMessage("보관함을 확인하고 있습니다.")
@@ -477,8 +494,11 @@ private fun SecretVaultGallery(
                                 Text(if (video) "동영상" else "사진",
                                     style = MaterialTheme.typography.bodySmall, color = Muted)
                                 if (canOpen) TextAction(if (video) "앱에서 재생" else "사진 미리보기", { selected = original })
-                                else Text("이 원본은 현재 미리보기를 지원하지 않습니다.",
-                                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                                else Text(
+                                    vaultPreviewRestriction(original.sizeBytes) ?: "이 원본은 현재 미리보기를 지원하지 않습니다.",
+                                    style = MaterialTheme.typography.bodySmall, color = Muted,
+                                )
+                                if (!loading && !uploading) TextAction("원본 내보내기", { exporting = original })
                                 HorizontalDivider(color = Line)
                             }
                         }
@@ -488,9 +508,24 @@ private fun SecretVaultGallery(
             if (!loading && listError == null) TextAction("목록 새로고침", { refresh++ })
         }
         if (access != null && access.allowsManualUpload(System.currentTimeMillis())) {
-            CloudBackupControls(backup, uid, access, state, requestAccess, accountLabel, privateVault = true)
+            CloudBackupControls(backup, uid, access, state, requestAccess, accountLabel, vaultUpload = vaultUpload)
         } else {
             CloudAccountCard { CloudStatusMessage("현재 이용권으로 새 시크릿 원본을 업로드할 수 없습니다.") }
+        }
+    }
+    exporting?.let { original ->
+        key(original) {
+            VaultExportDialog(
+                original,
+                onDismiss = { exporting = null },
+                onExport = { password, destination, accepted ->
+                    backup.exportVaultOriginal(original, uid, vault, password, destination, accepted)
+                },
+                onFinish = { message, saved ->
+                    onLock(message)
+                    if (saved) onRestored()
+                },
+            )
         }
     }
     selected?.let { original ->
@@ -511,7 +546,7 @@ private fun vaultUnlockMessage(error: Exception, setup: Boolean): String {
     return when (failure?.result) {
         CloudBackupResult.TEST_ACCESS_REQUIRED -> if (setup) "비밀번호를 설정하지 못했습니다. 설정 상태를 다시 확인해 주세요."
             else "잠금을 해제하지 못했습니다. 비밀번호를 확인해 주세요."
-        CloudBackupResult.QUOTA_REACHED -> "요청 횟수가 많습니다. 잠시 후 다시 시도해 주세요."
+        CloudBackupResult.RATE_LIMITED, CloudBackupResult.QUOTA_REACHED -> cloudRequestLimitMessage(failure.retryAtMs)
         CloudBackupResult.ACCOUNT_CHANGED -> "계정이 변경됐습니다. 다시 로그인해 주세요."
         else -> "시크릿 클라우드 서버에 연결할 수 없습니다. 다시 시도해 주세요."
     }

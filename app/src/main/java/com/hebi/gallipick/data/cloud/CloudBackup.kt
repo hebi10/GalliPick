@@ -354,6 +354,44 @@ internal class CloudBackup(
 
     suspend fun restore(original: CloudOriginal, expectedUid: String): Uri {
         if (transport.isPrivateVault) failBackup(CloudBackupResult.UNSUPPORTED_MEDIA)
+        return restoreVerified(original, expectedUid, CloudRestoreDestination.GALLERY)
+    }
+
+    suspend fun exportVaultOriginal(
+        original: CloudOriginal,
+        expectedUid: String,
+        vault: CloudSecretVault,
+        password: String,
+        destination: CloudRestoreDestination?,
+        acceptPublicCopy: Boolean,
+    ): Uri {
+        if (!isPrivateVault || destination == null || !acceptPublicCopy || !validVaultPassword(password)) {
+            failBackup(CloudBackupResult.TEST_ACCESS_REQUIRED)
+        }
+        val namespace = requireAccess(expectedUid).namespace
+        if (!mutex.tryLock()) failBackup(CloudBackupResult.FAILED)
+        return try {
+            forAccount(expectedUid, null, namespace) { checkSource ->
+                // Unlock rotates the server token. Never reuse preview access to publish a copy.
+                vault.unlock(expectedUid, password, setup = false).use { fresh ->
+                    checkSource()
+                    if (!fresh.backup.isPrivateVault || fresh.backup === this ||
+                        fresh.backup.requireAccess(expectedUid).namespace != namespace
+                    ) failBackup(CloudBackupResult.TEST_ACCESS_REQUIRED)
+                    fresh.backup.restoreVerified(original, expectedUid, destination, checkSource)
+                }
+            }
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    private suspend fun restoreVerified(
+        original: CloudOriginal,
+        expectedUid: String,
+        destination: CloudRestoreDestination,
+        checkSource: (() -> Unit)? = null,
+    ): Uri {
         val access = requireAccess(expectedUid)
         val namespace = access.namespace
         val resumable = original.transferProtocolVersion == CLOUD_RESUMABLE_PROTOCOL_VERSION
@@ -366,11 +404,27 @@ internal class CloudBackup(
                 else -> 480_000L
             }
             forAccount(expectedUid, timeout, namespace) { check ->
-                val token = tokenFor(expectedUid)
-                check()
-                val target = transport.getDownload(expectedUid, token, original, namespace)
-                check()
-                restoreStore.save(original, check) { output -> transport.download(target, original, output, check) }
+                fun checkAccess() {
+                    check()
+                    checkSource?.invoke()
+                    if (productionAccess?.observations?.value?.mayReadCatalog == false) {
+                        failBackup(CloudBackupResult.TEST_ACCESS_REQUIRED)
+                    }
+                }
+                restoreStore.save(original, destination, ::checkAccess) { output ->
+                    // Issue the short-lived URL only once any previous pending write has finished.
+                    val token = tokenFor(expectedUid)
+                    checkAccess()
+                    val target = transport.getDownload(expectedUid, token, original, namespace)
+                    checkAccess()
+                    transport.download(target, original, output, ::checkAccess)
+                    if (isPrivateVault) {
+                        // A signed download can outlive a server-side lock or a session change.
+                        checkAccess()
+                        val current = transport.getDownload(expectedUid, tokenFor(expectedUid), original, namespace)
+                        if (current.generation != target.generation) failBackup(CloudBackupResult.INTEGRITY_ERROR)
+                    }
+                }
             }
         } finally {
             mutex.unlock()

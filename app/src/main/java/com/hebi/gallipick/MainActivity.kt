@@ -32,9 +32,11 @@ import com.hebi.gallipick.ui.SecretCloudSection
 import com.hebi.gallipick.ui.CloudAutoBackupSection
 import com.hebi.gallipick.ui.CloudBackupSection
 import com.hebi.gallipick.ui.CloudBillingSection
+import com.hebi.gallipick.ui.CloudFileRestoreViewModel
 import com.hebi.gallipick.ui.CloudLibrarySection
 import com.hebi.gallipick.ui.CloudSpaceSection
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
+import com.hebi.gallipick.data.cloud.CloudRestoreStore
 import com.hebi.gallipick.data.cloud.CloudSpaceAnalysis
 import com.hebi.gallipick.data.cloud.CloudSpaceBackupProof
 import com.hebi.gallipick.domain.MediaItem
@@ -48,6 +50,7 @@ import com.hebi.gallipick.ui.TrashReviewDialog
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
+    private val fileRestore: CloudFileRestoreViewModel by viewModels()
     private val mediaPermissionPreferences by lazy { getSharedPreferences("media_permission", MODE_PRIVATE) }
     private var mediaPermissionSettingsRequired by mutableStateOf(false)
 
@@ -77,6 +80,7 @@ class MainActivity : ComponentActivity() {
             val catalogReady by vm.repository.catalogReady.collectAsState()
             val isResumed = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
             LaunchedEffect(Unit) { trashReview.resumeVerification() }
+            LaunchedEffect(Unit) { CloudRestoreStore(applicationContext).recoverIncomplete() }
             LaunchedEffect(catalogReady) {
                 if (!catalogReady) trashReview.invalidateReview()
             }
@@ -115,8 +119,18 @@ class MainActivity : ComponentActivity() {
 
             val manualUpload = rememberCloudManualUpload(this@MainActivity)
             val cloudUid = cloudAccount?.session?.account?.collectAsState()?.value?.uid
-            LaunchedEffect(cloudUid) { manualUpload.clearForOtherAccount(cloudUid) }
+            val restore = fileRestore.restore
+            LaunchedEffect(cloudUid) {
+                manualUpload.clearForOtherAccount(cloudUid)
+                restore.clearForOtherAccount(cloudUid)
+            }
             val activityState by lifecycle.currentStateFlow.collectAsState()
+            LaunchedEffect(restore.state, activityState, cloudUid) {
+                if (!isResumed()) return@LaunchedEffect
+                val result = restore.consumeResult(cloudAccount?.session?.account?.value?.uid) ?: return@LaunchedEffect
+                if (result.saved) vm.refresh()
+                result.message?.let(vm::showMessage)
+            }
             val deviceCopyReview = manualUpload.pendingDeviceCopyReview
             LaunchedEffect(deviceCopyReview, activityState, cloudUid, catalogReady,
                 uiState.catalogReady, uiState.catalogError, uiState.loading, uiState.access) {
@@ -179,7 +193,7 @@ class MainActivity : ComponentActivity() {
                                     CloudBackupSection(cloudAccount, uiState, cloudOnlyAvailable = keepOnlyCloud != null) {
                                         permissionLauncher.launch(requiredPermissions())
                                     }
-                                CloudRoute.SECRET -> SecretCloudSection(cloudAccount, uiState) {
+                                CloudRoute.SECRET -> SecretCloudSection(cloudAccount, uiState, onRestored = vm::refresh) {
                                     permissionLauncher.launch(requiredPermissions())
                                 }
                                 CloudRoute.AUTO_BACKUP ->

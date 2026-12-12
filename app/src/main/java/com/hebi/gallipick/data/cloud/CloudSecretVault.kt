@@ -13,6 +13,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+internal fun validVaultPassword(value: String): Boolean =
+    value.length in 8..256 && Character.codePointCount(value, 0, value.length) >= 8 &&
+        value.toByteArray(Charsets.UTF_8).size <= 256
+
 internal class CloudSecretVault(
     private val control: CloudBackupTransport,
     private val tokenFor: suspend (String) -> String,
