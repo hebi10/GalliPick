@@ -114,16 +114,19 @@ def find_control(hierarchy, label, *, enabled=False):
     return None
 
 
-def launcher_anr_close_point(hierarchy):
-    """Recognize only the exact Quickstep system dialog observed in CI."""
+def startup_anr_action(hierarchy):
+    """Only allow the two external emulator dialogs captured during untimed setup."""
     nodes = list(ElementTree.fromstring(hierarchy).iter("node"))
-    if not any(node.get("package") == "android"
-               and node.get("resource-id") == "android:id/alertTitle"
-               and node.get("text") == "Quickstep isn't responding" for node in nodes):
+    titles = [node.get("text") for node in nodes if node.get("package") == "android"
+              and node.get("resource-id") == "android:id/alertTitle"]
+    if titles == ["Quickstep isn't responding"]:
+        owner, action, label = "com.android.launcher3", "android:id/aerr_close", "Close app"
+    elif titles == ["System UI isn't responding"]:
+        owner, action, label = "com.android.systemui", "android:id/aerr_wait", "Wait"
+    else:
         return None
     buttons = [node for node in nodes if node.get("package") == "android"
-               and node.get("resource-id") == "android:id/aerr_close"
-               and node.get("text") == "Close app"
+               and node.get("resource-id") == action and node.get("text") == label
                and node.get("enabled") == "true" and node.get("clickable") == "true"]
     if len(buttons) != 1:
         return None
@@ -131,22 +134,23 @@ def launcher_anr_close_point(hierarchy):
     if bounds:
         left, top, right, bottom = map(int, bounds.groups())
         if left < right and top < bottom:
-            return (left + right) // 2, (top + bottom) // 2
+            return owner, ((left + right) // 2, (top + bottom) // 2)
     return None
 
 
-def recover_launcher_anr(hierarchy):
-    point = launcher_anr_close_point(hierarchy)
-    if point is None:
+def recover_startup_anr(hierarchy):
+    action = startup_anr_action(hierarchy)
+    if action is None:
         return False
-    # Never dismiss arbitrary system/app ANRs. Confirm the actual foreground
-    # window belongs to launcher3 and the benchmark activity is already resumed.
+    owner, point = action
+    # Verify the ANR owner and resumed activity before touching the emulator.
     if adb("shell", "getprop", "ro.kernel.qemu", timeout=10) != "1" or adb("shell", "id", "-u", timeout=10) != "0":
         return False
     focus = adb("shell", "dumpsys", "window", timeout=15)
     windows = re.findall(r"(?m)^\s*mCurrentFocus=(.*)$", focus)
     apps = re.findall(r"(?m)^\s*mFocusedApp=(.*)$", focus)
-    if not windows or not re.fullmatch(r"Window\{[^}\r\n]* Application Not Responding: com\.android\.launcher3\}", windows[-1].strip()):
+    expected_window = r"Window\{[^}\r\n]* Application Not Responding: " + re.escape(owner) + r"\}"
+    if not windows or not re.fullmatch(expected_window, windows[-1].strip()):
         return False
     if not apps or not re.search(rf"(?:^|\s){re.escape(PACKAGE + '/' + ACTIVITY)}(?:\s|}})", apps[-1]):
         return False
@@ -154,16 +158,16 @@ def recover_launcher_anr(hierarchy):
     resumed = re.findall(r"(?m)^\s*topResumedActivity=(.*)$", activity)
     if not resumed or not re.search(rf"(?:^|\s){re.escape(PACKAGE + '/' + ACTIVITY)}(?:\s|}})", resumed[-1]):
         return False
-    print("Recovering confirmed external Quickstep ANR once during untimed initial smoke; GalliPick must still pass every check.", flush=True)
+    print(f"Recovering confirmed external {owner} ANR once during untimed initial smoke; GalliPick must still pass every check.", flush=True)
     adb("shell", "input", "tap", str(point[0]), str(point[1]), timeout=10)
     return True
 
 
-def wait_for_control(label, *, recover_launcher=False):
+def wait_for_control(label, *, recover_startup=False):
     deadline = time.monotonic() + 60
     last_hierarchy = None
     last_error = None
-    recovered_launcher = False
+    recovered_startup = False
     while time.monotonic() < deadline:
         try:
             adb("shell", "rm", "-f", UI_DUMP, timeout=10)
@@ -172,13 +176,14 @@ def wait_for_control(label, *, recover_launcher=False):
             point = find_control(last_hierarchy, label)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ElementTree.ParseError) as error:
             last_error = type(error).__name__
+            last_hierarchy = None
             point = None
         if point is not None:
             return point
-        if recover_launcher and not recovered_launcher and last_hierarchy is not None:
+        if recover_startup and not recovered_startup and last_hierarchy is not None:
             try:
-                if recover_launcher_anr(last_hierarchy):
-                    recovered_launcher = True
+                if recover_startup_anr(last_hierarchy):
+                    recovered_startup = True
                     deadline = max(deadline, time.monotonic() + 25)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ElementTree.ParseError) as error:
                 last_error = type(error).__name__
@@ -231,7 +236,7 @@ def capture_ui_failure(reason, hierarchy=None, last_error=None):
 
 def smoke_test():
     # Recovery is permitted only here, never for a timed launch or an app ANR.
-    wait_for_control("갤러리픽", recover_launcher=True)
+    wait_for_control("갤러리픽", recover_startup=True)
     for label in ("파일", "파일 조건 선택", "필터 닫기"):
         x, y = wait_for_control(label)
         adb("shell", "input", "tap", str(x), str(y))
