@@ -29,9 +29,11 @@ class RegressionEvidenceTest(TestCase):
             run_ocr()
         self.assertEqual(tap.call_args_list, [
             call('파일'), call('파일 검색'), call('검색 범위 변경', '사진 속 글자'), call('사진 속 글자'),
-            call('파일 검색 닫기'), call('사진 글자 분석 시작', '사진 다시 분석', '미분석·실패 사진 다시 분석', enabled=True),
+            call('파일 검색 닫기'), call('사진 글자 분석 시작', '미분석 사진 글자 분석', '미분석·실패 사진 다시 분석', enabled=True),
         ])
-        wait_label.assert_called_with('사진 다시 분석', '미분석·실패 사진 다시 분석', seconds=120)
+        self.assertEqual(wait_label.call_args_list, [
+            call('파일 조건 선택'), call('글자 분석 완료', seconds=120),
+        ])
 
     def test_video_requires_the_full_screen_gallery_and_enabled_playback_with_positive_progress(self):
         def node(text, enabled="true", package=PACKAGE):

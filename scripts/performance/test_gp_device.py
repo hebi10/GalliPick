@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import call, patch
 
-from gp_device import ACTIVITY, PACKAGE, ensure_rooted_emulator, find_control, installed_code_path, launch, measure, smoke_test, startup_time, storage_kib, wait_for_control, prepare_interactive_emulator, launcher_anr_close_point, recover_launcher_anr
+from gp_device import ACTIVITY, PACKAGE, ensure_rooted_emulator, find_control, installed_code_path, launch, measure, smoke_test, startup_time, storage_kib, wait_for_control, prepare_interactive_emulator, startup_anr_action, recover_startup_anr
 
 
 class DeviceMetricsTest(TestCase):
@@ -142,13 +142,13 @@ class DeviceMetricsTest(TestCase):
 
     def test_launcher_recovery_requires_exact_system_dialog_and_identity(self):
         hierarchy = self.launcher_dialog()
-        self.assertEqual(launcher_anr_close_point(hierarchy), (540, 1206))
+        self.assertEqual(startup_anr_action(hierarchy), ('com.android.launcher3', (540, 1206)))
         for other in (hierarchy.replace("Quickstep", "갤러리픽"),
                       hierarchy.replace('package="android"', 'package="another.app"'),
                       hierarchy.replace('android:id/aerr_close', 'android:id/aerr_wait'),
                       hierarchy.replace('enabled="true"', 'enabled="false"')):
             with self.subTest(other=other), patch("gp_device.adb") as command:
-                self.assertFalse(recover_launcher_anr(other))
+                self.assertFalse(recover_startup_anr(other))
                 command.assert_not_called()
 
     def test_launcher_recovery_only_for_resumed_benchmark_and_launcher_anr(self):
@@ -159,30 +159,53 @@ class DeviceMetricsTest(TestCase):
                                (window, activity.replace(PACKAGE, "another.app")),
                                (window.replace(PACKAGE, "another.app"), activity)):
             with self.subTest(focus=focus, resumed=resumed), patch("gp_device.adb", side_effect=["1", "0", focus, resumed]) as command:
-                self.assertFalse(recover_launcher_anr(self.launcher_dialog()))
+                self.assertFalse(recover_startup_anr(self.launcher_dialog()))
                 self.assertFalse(any(c.args[:3] == ("shell", "input", "tap") for c in command.call_args_list))
         with patch("gp_device.adb", side_effect=["1", "0", window, activity, ""]) as command:
-            self.assertTrue(recover_launcher_anr(self.launcher_dialog()))
+            self.assertTrue(recover_startup_anr(self.launcher_dialog()))
             command.assert_called_with("shell", "input", "tap", "540", "1206", timeout=10)
+
+    def test_system_ui_stall_only_waits_on_confirmed_emulator_dialog(self):
+        dialog = self.launcher_dialog().replace("Quickstep", "System UI").replace(
+            "</hierarchy>", '<node package="android" resource-id="android:id/aerr_wait" text="Wait" '
+            'enabled="true" clickable="true" bounds="[70,1269][1010,1395]" /></hierarchy>')
+        window = ("mCurrentFocus=Window{5c62e0f u0 Application Not Responding: com.android.systemui}\n"
+                  f"mFocusedApp=ActivityRecord{{219787153 u0 {PACKAGE}/{ACTIVITY} t8}}")
+        activity = f"topResumedActivity=ActivityRecord{{219787153 u0 {PACKAGE}/{ACTIVITY} t8}}"
+        with patch("gp_device.adb", side_effect=["1", "0", window, activity, ""]) as command:
+            self.assertTrue(recover_startup_anr(dialog))
+            command.assert_called_with("shell", "input", "tap", "540", "1332", timeout=10)
+        for bad_dialog, focus, resumed in (
+            (dialog.replace("aerr_wait", "aerr_close"), window, activity),
+            (dialog.replace("System UI", "갤러리픽"), window, activity),
+            (dialog, window.replace("com.android.systemui", PACKAGE), activity),
+            (dialog, window.replace("com.android.systemui", "com.android.launcher3"), activity),
+            (dialog, window, activity.replace(PACKAGE, "another.app")),
+        ):
+            with self.subTest(focus=focus, resumed=resumed), patch(
+                "gp_device.adb", side_effect=["1", "0", focus, resumed]
+            ) as command:
+                self.assertFalse(recover_startup_anr(bad_dialog))
+                self.assertFalse(any(c.args[:3] == ("shell", "input", "tap") for c in command.call_args_list))
 
     def test_initial_smoke_recovers_once_but_still_requires_app_control(self):
         dialog = self.launcher_dialog()
         app = f'<hierarchy><node package="{PACKAGE}" text="갤러리픽" bounds="[0,0][20,30]" /></hierarchy>'
         with (patch("gp_device.adb", side_effect=["", "", dialog, "", "", dialog, "", "", app]),
-              patch("gp_device.recover_launcher_anr", return_value=True) as recover,
+              patch("gp_device.recover_startup_anr", return_value=True) as recover,
               patch("gp_device.time.sleep")):
-            self.assertEqual(wait_for_control("갤러리픽", recover_launcher=True), (10, 15))
+            self.assertEqual(wait_for_control("갤러리픽", recover_startup=True), (10, 15))
             recover.assert_called_once_with(dialog)
 
     def test_initial_smoke_cannot_pass_with_only_launcher_recovery(self):
         dialog = self.launcher_dialog()
         with (patch("gp_device.adb", side_effect=["", "", dialog]),
-              patch("gp_device.recover_launcher_anr", return_value=True) as recover,
+              patch("gp_device.recover_startup_anr", return_value=True) as recover,
               patch("gp_device.capture_ui_failure") as diagnose,
               patch("gp_device.time.monotonic", side_effect=[0, 0, 1, 61]),
               patch("gp_device.time.sleep"),
               self.assertRaisesRegex(ValueError, "did not display")):
-            wait_for_control("갤러리픽", recover_launcher=True)
+            wait_for_control("갤러리픽", recover_startup=True)
         recover.assert_called_once_with(dialog)
         diagnose.assert_called_once()
 
