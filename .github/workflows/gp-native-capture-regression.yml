@@ -49,6 +49,7 @@ jobs:
         com.hebi.gallipick.ui.SimilarPhotoReviewScreenTest#abZoomSyncAndTabletPreviewUseRealDecodableMedia,
         com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
         com.hebi.gallipick.UiSmokeTest#homeNavigationAndFiltersOpen,
+        com.hebi.gallipick.PhotoOcrDeviceMetricsTest,
         com.hebi.gallipick.ui.GalliDesignSystemTest#monoCatBrandMarkShowsTheApprovedSmilingFaceInLightAndDark,
         com.hebi.gallipick.ui.GalliDesignSystemTest#brandFaceAssetPreservesTransparentCornersAndSmallIconClarity,
         com.hebi.gallipick.ui.ReferenceHomeScreenTest#completedScanOnlyShowsActionableCopiesAndOpensResults,

@@ -98,6 +98,64 @@ class AdaptiveFilesTest {
         assertTrue("Selection action should not sit on the far edge", select.right - count.left < 350f)
     }
 
+    @Test fun foldingAndUnfoldingKeepsSelectedFilesAndTrashReviewTargetsInSync() {
+        val items = listOf(media(1), media(2), media(3), media(4).copy(isProtected = true))
+        val state = mutableStateOf(AppUiState(
+            access = MediaAccess.FULL, items = items, filtered = items, catalogReady = true,
+        ))
+        val width = mutableStateOf(320.dp)
+        val reviews = mutableListOf<List<MediaItem>>()
+        val selectionActions = actions().copy(
+            toggleSelection = { uri ->
+                val selected = state.value.selected
+                state.value = state.value.copy(selected = if (uri in selected) selected - uri else selected + uri)
+            },
+            clearSelection = { state.value = state.value.copy(selected = emptySet()) },
+        )
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(.6f)) {
+                Box(Modifier.requiredSize(width.value, 820.dp)) {
+                    FilesScreenContent(
+                        state = state.value, wide = width.value >= 720.dp,
+                        trash = { reviews.add(it.toList()) }, open = {}, requestAccess = {}, actions = selectionActions,
+                    )
+                }
+            }
+        } }
+
+        fun checkReview(expected: List<MediaItem>, previousRequests: Int) {
+            compose.onNodeWithText("${expected.size}개 선택").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(previousRequests, reviews.size) }
+            compose.onNode(hasText("휴지통") and hasAnyAncestor(hasTestTag("files-selection-actions")))
+                .assertIsDisplayed().performClick()
+            compose.runOnIdle {
+                assertEquals(previousRequests + 1, reviews.size)
+                assertEquals(expected.size, reviews.last().size)
+                assertEquals(expected.toSet(), reviews.last().toSet())
+            }
+        }
+
+        compose.onNodeWithContentDescription("파일 추가 작업").performClick()
+        compose.onNodeWithText("파일 선택").performClick()
+        compose.onNodeWithContentDescription("file-1.jpg 선택").performClick().assertIsOn()
+        checkReview(items.take(1), 0)
+
+        compose.runOnIdle { width.value = 1000.dp }
+        compose.onNodeWithTag("tablet-media-1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("file-1.jpg 선택").assertIsOn()
+        checkReview(items.take(1), 1)
+        compose.onNodeWithContentDescription("file-2.jpg 선택").assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithContentDescription("file-3.jpg 선택").assertIsOff()
+        compose.onNodeWithContentDescription("file-4.jpg 선택").assertDoesNotExist()
+        checkReview(items.take(2), 2)
+
+        compose.runOnIdle { width.value = 320.dp }
+        compose.onNodeWithTag("tablet-media-1").assertDoesNotExist()
+        compose.onNodeWithContentDescription("file-1.jpg 선택").assertIsOn()
+        compose.onNodeWithContentDescription("file-2.jpg 선택").assertIsOn()
+        checkReview(items.take(2), 3)
+    }
+
     @Test fun largeTextSelectionActionsRemainVisibleInOneRow() {
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(.6f, fontScale = 1.6f)) {
