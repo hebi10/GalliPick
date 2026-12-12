@@ -61,6 +61,7 @@ class PhotoOcrNativeCaptureTest {
                 PhotoOcrEntry(items[1].uri, items[1].fingerprint, items[1].volumeVersion,
                     "카페 결제 영수증", OcrResultStatus.SUCCESS),
             )
+            val source = sampleOcrSource(notes)
             val args = InstrumentationRegistry.getArguments()
             val theme = args.getString("captureTheme")?.lowercase() ?: "light"
             compose.setContent {
@@ -76,10 +77,9 @@ class PhotoOcrNativeCaptureTest {
                             FilesScreenContent(
                                 state = AppUiState(access = MediaAccess.FULL,
                                     items = items, filtered = items,
-                                    ocrEntries = notes,
                                     ocrScan = OcrScanState(OcrPhase.COMPLETE, 2, 2)),
                                 wide = maxWidth >= 650.dp, trash = {}, open = {}, requestAccess = {},
-                                actions = FilesScreenActions({}, {}, {}, {}, {}, {}, { _, _ -> }, {}),
+                                actions = FilesScreenActions({}, {}, {}, {}, {}, {}, { _, _ -> }, {}, ocrSource = source),
                                 showSearch = true,
                             )
                         }
@@ -95,10 +95,16 @@ class PhotoOcrNativeCaptureTest {
                 compose.onNodeWithText("사진 속 글자").performClick()
             }
             compose.onNodeWithText("사진 속 글자 검색 · 로컬 OCR").assertExists()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("글자 분석 완료").fetchSemanticsNodes().isNotEmpty()
+            }
             capture(output, "01-ocr-scope", captures)
             val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
             search.performTextInput("서울")
             search.performImeAction()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithContentDescription(items[0].displayName).fetchSemanticsNodes().isNotEmpty()
+            }
             capture(output, "02-ocr-matching-results", captures)
             File(output, "stage13a-manifest.json").writeText(JSONObject()
                 .put("profile", args.getString("captureProfile") ?: "unknown")

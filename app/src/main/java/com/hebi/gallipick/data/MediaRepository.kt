@@ -24,6 +24,7 @@ import com.hebi.gallipick.domain.PhotoReviewEntry
 import com.hebi.gallipick.domain.OcrPhase
 import com.hebi.gallipick.domain.OcrScanState
 import com.hebi.gallipick.domain.PhotoOcrEntry
+import com.hebi.gallipick.domain.PhotoOcrSource
 import com.hebi.gallipick.domain.OcrResultStatus
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -64,8 +65,9 @@ class MediaRepository(context: Context) {
     internal val photoHashes: Flow<List<CachedPhotoHash>> = dao.observePhotoHashes()
     val photoAnalysis: Flow<PhotoAnalysisState> = dao.observePhotoAnalysis().map { it?.state() ?: PhotoAnalysisState() }
     val ocrScan: Flow<OcrScanState> = dao.observeOcrSession().map { it?.state() ?: OcrScanState() }
-    val ocrIndex: Flow<List<PhotoOcrEntry>> = dao.observeOcrIndex().map { rows ->
-        rows.mapNotNull { row ->
+    val ocrEntryCount: Flow<Int> = dao.observeOcrCount()
+    internal val ocrSource = PhotoOcrSource(dao.observeOcrMetadata()) { uris ->
+        dao.ocrBatch(uris).mapNotNull { row ->
             val status = runCatching { OcrResultStatus.valueOf(row.status) }.getOrNull()
                 ?: return@mapNotNull null
             PhotoOcrEntry(row.uri, row.fingerprint, row.volumeVersion, row.recognizedText, status)

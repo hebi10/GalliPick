@@ -37,7 +37,7 @@ data class AppUiState(
     val softFocusCandidates: List<SoftFocusCandidate> = emptyList(),
     val sharpnessPending: Int = 0,
     val ocrScan: OcrScanState = OcrScanState(),
-    val ocrEntries: List<PhotoOcrEntry> = emptyList(),
+    val ocrEntryCount: Int = 0,
     val cleanupHistory: List<CleanupHistoryEntry> = emptyList(),
     val reviewEntries: List<PhotoReviewEntry> = emptyList(),
     val selected: Set<String> = emptySet(),
@@ -123,18 +123,19 @@ class AppViewModel(
         viewModelScope.launch { repository.cleanupHistory.collect { history ->
             _ui.update { it.copy(cleanupHistory = history) }
         } }
-        viewModelScope.launch { repository.photoAnalysis.collect { analysis -> _ui.update { it.copy(photoAnalysis = analysis) } } }
         viewModelScope.launch { repository.ocrScan.collect { session ->
             _ui.update { it.copy(ocrScan = session) }
         } }
-        viewModelScope.launch { repository.ocrIndex.collect { entries ->
-            _ui.update { it.copy(ocrEntries = entries) }
+        viewModelScope.launch { repository.ocrEntryCount.collect { count ->
+            _ui.update { it.copy(ocrEntryCount = count) }
         } }
         viewModelScope.launch {
-            repository.photoHashes.collect { hashes ->
-                knownPhotoHashes = hashes
-                rebuildSimilarGroups()
-            }
+            repository.photoAnalysis
+                .onEach { analysis -> _ui.update { it.copy(photoAnalysis = analysis) } }
+                .collectCompletedHashes(repository.photoHashes) { hashes ->
+                    knownPhotoHashes = hashes
+                    rebuildSimilarGroups()
+                }
         }
     }
 
@@ -196,6 +197,7 @@ class AppViewModel(
         val protectedFolders = _ui.value.protectedFolders
         similarGroupsJob = viewModelScope.launch {
             val groups = withContext(Dispatchers.Default) {
+                if (hashes.isEmpty()) return@withContext PhotoReviewSnapshot(emptyList(), emptyList(), emptyList(), 0)
                 val lookup = hashes.associateBy { it.uri }
                 val photos = items.mapNotNull { item ->
                     val record = lookup[item.uri]
@@ -203,7 +205,7 @@ class AppViewModel(
                         record.fingerprint != item.fingerprint || record.volumeVersion != item.volumeVersion) null
                     else SimilarPhoto(item, record.phash, record.sharpnessScore, record.exposureScore)
                 }
-                val similar = SimilarPhotoGrouper.groups(photos)
+                val similar = SimilarPhotoGrouper.groups(photos) { ensureActive() }
                 val scores = photos.associate { it.item.uri to lookup[it.item.uri]?.sharpnessScore }
                 PhotoReviewSnapshot(
                     similar = similar,

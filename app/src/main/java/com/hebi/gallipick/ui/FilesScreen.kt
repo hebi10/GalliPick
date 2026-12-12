@@ -73,6 +73,7 @@ internal data class FilesScreenActions(
     val setFileListView: (Boolean) -> Unit = {},
     val addSelected: (List<MediaItem>) -> Unit = { items -> items.forEach { toggleSelection(it.uri) } },
     val savePresetForFilter: (String, MediaFilter) -> Unit = { name, _ -> savePreset(name) },
+    val ocrSource: PhotoOcrSource? = null,
 )
 
 @Composable
@@ -98,6 +99,7 @@ internal fun FilesScreen(
         setFileListView = vm::setFileListView,
         addSelected = vm::addFileSelection,
         savePresetForFilter = vm::savePreset,
+        ocrSource = vm.repository.ocrSource,
     ), cloudFiles = cloudFiles, openCloud = openCloud, openCloudPlans = openCloudPlans,
         resumeDetailVersion = resumeDetailVersion, onDetailResumed = onDetailResumed,
         onCloudAccessFromDetail = onCloudAccessFromDetail, onKeepOnlyCloud = onKeepOnlyCloud, showSearch = showSearch,
@@ -231,26 +233,22 @@ internal fun FilesScreenContent(
             onDetailResumed()
         }
     }
-    val ocrRows = remember(searchMode, visibleItems, state.ocrEntries) {
-        if (searchMode == FileSearchMode.OCR) PhotoOcrIndexPolicy.valid(visibleItems, state.ocrEntries)
-        else emptyMap()
-    }
-    val filtered = remember(catalogVisible, searchMode, visibleItems, activeFilter,
-        state.filtered, state.ocrEntries, ocrQuery) {
-        when {
-            !catalogVisible -> emptyList()
-            searchMode == FileSearchMode.OCR -> {
-                val base = MediaQuery.apply(visibleItems, activeFilter.copy(kind = MediaKind.PHOTO, query = ""))
-                PhotoOcrIndexPolicy.searchable(base, state.ocrEntries, ocrQuery)
-            }
-            else -> state.filtered
-        }
+    val showOcrIndex = searchMode == FileSearchMode.OCR && catalogVisible && !deviceCatalogPending
+    val ocr = if (showOcrIndex && actions.ocrSource != null)
+        rememberPhotoOcrSearch(actions.ocrSource, visibleItems, activeFilter, state.ocrScan.phase, ocrQuery)
+    else null
+    val ocrRows = ocr?.results?.entries.orEmpty()
+    val filtered = when {
+        !catalogVisible -> emptyList()
+        searchMode == FileSearchMode.OCR -> ocr?.results?.items.orEmpty()
+        else -> state.filtered
     }
     val detail = detailVersion?.let { version -> visibleItems.find { it.matchesDetailVersion(version) } }
     val useUnified = cloudFiles.enabled && searchMode == FileSearchMode.FILES &&
         (sourceFilter == GallerySourceFilter.CLOUD ||
             (sourceFilter == GallerySourceFilter.ALL && cloudFiles.mayReadCatalog))
-    val resultsPending = !useUnified && searchMode == FileSearchMode.FILES && state.filterPending
+    val resultsPending = if (searchMode == FileSearchMode.OCR) ocr?.pending == true
+        else !useUnified && state.filterPending
     val accessLabel = if (onOpenPermissionSettings == null) "접근 허용" else "앱 권한 설정"
     val openAccess = onOpenPermissionSettings ?: requestAccess
     val galleryItems = remember(
@@ -305,7 +303,8 @@ internal fun FilesScreenContent(
         previewBackup != null && visibleGallery.needsRemoteThumbnails(cloudOwner, previewBackup)
     val showThumbnailConsentAction = needsMeteredThumbnailConsent &&
         (thumbnailConsent == MeteredThumbnailConsent.DECLINED || cloudFiles.matchFailed)
-    val fileSections = remember(useUnified, filtered, activeFilter) {
+    val fileSections = if (searchMode == FileSearchMode.OCR) ocr?.sections.orEmpty()
+    else remember(useUnified, filtered, activeFilter) {
         if (useUnified) emptyList() else FileSections.local(filtered, activeFilter)
     }
     val viewerEntries = remember(useUnified, orderedGallery, filtered, fileSections) {
@@ -475,7 +474,6 @@ internal fun FilesScreenContent(
                     val screenWidth = maxWidth
                     val availableBodyHeight = maxHeight
                     val screenFontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-                    val showOcrIndex = searchMode == FileSearchMode.OCR && catalogVisible && !deviceCatalogPending
                     val ocrSidebar = showOcrIndex && wide &&
                         screenWidth >= 900.dp * screenFontScale
                     val sidebarWidth = (screenWidth * .28f).coerceIn(240.dp, 320.dp)
@@ -485,7 +483,7 @@ internal fun FilesScreenContent(
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (ocrSidebar) {
                             Box(Modifier.width(sidebarWidth).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                                PhotoOcrIndexPanel(state, actions.startOcr, actions.pauseOcr,
+                                PhotoOcrIndexPanel(state, ocr?.summary, actions.startOcr, actions.pauseOcr,
                                     actions.resumeOcr, requestAccess)
                             }
                         }
@@ -501,7 +499,7 @@ internal fun FilesScreenContent(
                                         .verticalScroll(rememberScrollState()),
                                 ) {
                                     PhotoOcrIndexPanel(
-                                        state, actions.startOcr, actions.pauseOcr,
+                                        state, ocr?.summary, actions.startOcr, actions.pauseOcr,
                                         actions.resumeOcr, requestAccess,
                                     )
                                 }
@@ -651,6 +649,11 @@ internal fun FilesScreenContent(
                                 deviceCatalogPending && filtered.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                     EmptyState("미디어를 불러오고 있습니다", "현재 접근 권한으로 파일을 확인하고 있습니다.")
                                 }
+                                ocr?.failed == true ->
+                                    Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                        EmptyState("사진 속 글자를 불러오지 못했습니다", "다시 시도해 주세요.",
+                                            action = { ActionButton("다시 시도", actions.refresh, filled = true) })
+                                    }
                                 resultsPending ->
                                     Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                         EmptyState("검색 결과를 확인하는 중입니다", "현재 적용한 조건으로 기기 파일을 살펴보고 있습니다.")

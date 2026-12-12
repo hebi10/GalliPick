@@ -24,6 +24,7 @@ import com.hebi.gallipick.domain.PhotoAnalysisPhase
 import com.hebi.gallipick.domain.PhotoAnalysisState
 import com.hebi.gallipick.domain.OcrPhase
 import com.hebi.gallipick.domain.OcrScanState
+import com.hebi.gallipick.domain.PhotoOcrMetadata
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "media_cache")
@@ -214,8 +215,14 @@ internal abstract class MediaDao {
     abstract suspend fun pruneOcrIndex()
     @Query("DELETE FROM photo_ocr_index WHERE uri IN (SELECT uri FROM media_cache WHERE volume IN (:volumes))")
     abstract suspend fun invalidateVolumeOcrIndex(volumes: Set<String>)
-    @Query("SELECT * FROM photo_ocr_index")
-    abstract fun observeOcrIndex(): Flow<List<CachedOcrIndex>>
+    @Query("SELECT COUNT(*) FROM photo_ocr_index")
+    abstract fun observeOcrCount(): Flow<Int>
+    @Query("SELECT uri, fingerprint, volumeVersion, status FROM photo_ocr_index")
+    abstract fun observeOcrMetadata(): Flow<List<PhotoOcrMetadata>>
+    @Query("SELECT uri, fingerprint, volumeVersion, status FROM photo_ocr_index")
+    abstract suspend fun ocrMetadata(): List<PhotoOcrMetadata>
+    @Query("SELECT * FROM photo_ocr_index WHERE uri IN (:uris)")
+    abstract suspend fun ocrBatch(uris: List<String>): List<CachedOcrIndex>
     @Query("SELECT * FROM photo_ocr_index")
     abstract suspend fun allOcrIndex(): List<CachedOcrIndex>
     @Insert(onConflict = OnConflictStrategy.REPLACE)
