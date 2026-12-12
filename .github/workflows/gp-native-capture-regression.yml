@@ -43,6 +43,7 @@ jobs:
         com.hebi.gallipick.ui.AdaptiveMediaReviewTest#protectingAFocusedCandidateRemovesItsTrashCheckbox,
         com.hebi.gallipick.ui.AdaptiveMediaReviewTest#pendingRevalidationDisablesProtectionWithoutClosingComparison,
         com.hebi.gallipick.ui.AdaptiveMediaReviewTest#externalFileOpenPausesTheFocusedVideoAndUsesItsUri,
+        com.hebi.gallipick.data.MediaSnapshotDatabaseTest#ocrIndexInvalidatesChangedVolumeAndClearPreservesMediaAndProtection,
         com.hebi.gallipick.ui.SimilarPhotoReviewScreenTest#abZoomSyncAndTabletPreviewUseRealDecodableMedia,
         com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
         com.hebi.gallipick.UiSmokeTest#homeNavigationAndFiltersOpen,

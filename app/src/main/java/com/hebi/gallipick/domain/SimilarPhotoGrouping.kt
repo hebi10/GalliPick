@@ -25,44 +25,58 @@ object SimilarPhotoGrouper {
     const val MAX_DISTANCE = 6
     private const val BANDS = 8
 
-    fun groups(items: List<SimilarPhoto>, maxDistance: Int = MAX_DISTANCE): List<SimilarPhotoGroup> {
+    private class Member(val photo: SimilarPhoto) {
+        val bits = photo.phash.toULong(16).toLong()
+        fun band(position: Int): Int = ((bits ushr (position * 8)) and 0xff).toInt()
+    }
+
+    fun groups(
+        items: List<SimilarPhoto>,
+        maxDistance: Int = MAX_DISTANCE,
+        checkActive: () -> Unit = {},
+    ): List<SimilarPhotoGroup> {
         require(maxDistance in 0..7)
         val valid = items.asSequence()
             .filter { it.item.kind == MediaKind.PHOTO && !it.item.isTrashed && it.item.width > 0 && it.item.height > 0 }
             .filter { it.phash.length == 16 && it.phash.all { c -> c in "0123456789abcdef" } }
             .distinctBy { it.item.uri }.sortedBy { it.item.uri }.toList()
-        val clusters = mutableListOf<MutableList<SimilarPhoto>>()
+        val clusters = mutableListOf<MutableList<Member>>()
         val index = Array(BANDS) { mutableMapOf<Int, MutableList<Int>>() }
         for (photo in valid) {
+            checkActive()
+            val member = Member(photo)
             val candidates = linkedSetOf<Int>()
             for (band in 0 until BANDS) {
-                val key = photo.phash.substring(band * 2, band * 2 + 2).toInt(16)
-                index[band][key]?.let(candidates::addAll)
+                index[band][member.band(band)]?.let(candidates::addAll)
             }
-            val target = candidates.asSequence()
-                .mapNotNull { id ->
-                    val cluster = clusters[id]
-                    if (cluster.any { !similarAspect(photo.item, it.item) }) null
-                    else {
-                        val distances = cluster.map { existing ->
-                            PerceptualHash.distance(photo.phash, existing.phash)
-                        }
-                        if (distances.any { it > maxDistance }) null
-                        else id to (distances.maxOrNull() ?: 0)
-                    }
-                }.minWithOrNull(compareBy<Pair<Int,Int>> { it.second }.thenBy { it.first })?.first
-            if (target != null) clusters[target] += photo
+            var target = -1
+            var bestDistance = maxDistance + 1
+            // Keep complete-link matching and the lowest cluster id on ties.
+            candidate@ for (id in candidates) {
+                var largest = 0
+                for (existing in clusters[id]) {
+                    if (!similarAspect(photo.item, existing.photo.item)) continue@candidate
+                    val distance = java.lang.Long.bitCount(member.bits xor existing.bits)
+                    if (distance > maxDistance || distance > bestDistance) continue@candidate
+                    largest = maxOf(largest, distance)
+                }
+                if (largest < bestDistance || (largest == bestDistance && id < target)) {
+                    target = id
+                    bestDistance = largest
+                }
+            }
+            if (target >= 0) clusters[target] += member
             else {
                 val id = clusters.size
-                clusters += mutableListOf(photo)
+                clusters += mutableListOf(member)
                 for (band in 0 until BANDS) {
-                    val key = photo.phash.substring(band * 2, band * 2 + 2).toInt(16)
-                    index[band].getOrPut(key) { mutableListOf() } += id
+                    index[band].getOrPut(member.band(band)) { mutableListOf() } += id
                 }
             }
         }
         return clusters.filter { it.size >= 2 }.map { members ->
-            SimilarPhotoGroup(members.first().item.uri + "#" + members.first().phash, members.toList())
+            val first = members.first().photo
+            SimilarPhotoGroup(first.item.uri + "#" + first.phash, members.map { it.photo })
         }.sortedWith(compareByDescending<SimilarPhotoGroup> { it.photos.size }.thenBy { it.id })
     }
 

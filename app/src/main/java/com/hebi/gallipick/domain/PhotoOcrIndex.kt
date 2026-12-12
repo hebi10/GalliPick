@@ -23,6 +23,9 @@ data class PhotoOcrEntry(
     val status: OcrResultStatus,
 )
 
+internal fun MediaItem.matchesOcr(rowFingerprint: String, rowVolume: String): Boolean =
+    volumeVersion.isNotBlank() && fingerprint == rowFingerprint && volumeVersion == rowVolume
+
 /** OCR search never grants permission to move/delete a photo. */
 object PhotoOcrIndexPolicy {
     fun valid(items: List<MediaItem>, entries: List<PhotoOcrEntry>): Map<String, PhotoOcrEntry> {
@@ -30,8 +33,7 @@ object PhotoOcrIndexPolicy {
             .associateBy { it.uri }
         return entries.mapNotNull { entry ->
             val photo = photos[entry.uri] ?: return@mapNotNull null
-            if (photo.volumeVersion.isBlank() || photo.fingerprint != entry.fingerprint ||
-                photo.volumeVersion != entry.volumeVersion) null
+            if (!photo.matchesOcr(entry.fingerprint, entry.volumeVersion)) null
             else entry.uri to entry
         }.toMap()
     }
@@ -42,8 +44,9 @@ object PhotoOcrIndexPolicy {
         val current = valid(items, entries)
         return items.filter { photo ->
             val entry = current[photo.uri]
-            entry?.status == OcrResultStatus.SUCCESS &&
-                terms.all { term -> normalized(entry.recognizedText).contains(term) }
+            if (entry?.status != OcrResultStatus.SUCCESS) return@filter false
+            val text = normalized(entry.recognizedText)
+            terms.all(text::contains)
         }
     }
 
@@ -60,9 +63,9 @@ object PhotoOcrIndexPolicy {
             (if (end < plain.length) "…" else "")
     }
 
-    private fun terms(query: String): List<String> =
+    internal fun terms(query: String): List<String> =
         normalized(query.take(120)).split(Regex("\\s+")).filter { it.isNotBlank() }
 
-    private fun normalized(text: String): String =
+    internal fun normalized(text: String): String =
         Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -197,10 +198,14 @@ class MediaSnapshotDatabaseTest {
         dao.replaceAccessible(rows, mapOf("primary" to "one", "sd" to "one"))
         rows.forEach { dao.putOcrIndex(CachedOcrIndex(
             it.uri, it.fingerprint, "one", "서울 카페", "SUCCESS")) }
+        assertEquals(2, dao.observeOcrCount().first())
+        assertEquals(dao.ocrMetadata().toSet(), dao.observeOcrMetadata().first().toSet())
+        assertEquals(listOf("서울 카페"), dao.ocrBatch(listOf("b")).map { it.recognizedText })
         dao.setOcrSession(OcrScanSession(token = "ocr-test", phase = "COMPLETE", completed = 2, total = 2))
         dao.protect(ProtectedMedia(rows[0].uri))
         dao.replaceAccessible(rows, mapOf("primary" to "two", "sd" to "one"))
         assertEquals(listOf("b"), dao.allOcrIndex().map { it.uri })
+        assertTrue(dao.ocrBatch(listOf("a")).isEmpty())
         assertEquals("ocr-test", dao.ocrSession()?.token)
         dao.clearOcrIndex()
         assertTrue(dao.allOcrIndex().isEmpty())

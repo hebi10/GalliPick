@@ -14,16 +14,17 @@ import com.hebi.gallipick.domain.*
 @Composable
 internal fun PhotoOcrIndexPanel(
     state: AppUiState,
+    summary: PhotoOcrSummary?,
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     requestAccess: () -> Unit,
 ) {
     val session = state.ocrScan
-    val count = state.items.count { it.kind == MediaKind.PHOTO && !it.isTrashed }
-    val current = PhotoOcrIndexPolicy.valid(state.items, state.ocrEntries)
-    val indexed = current.values.count { it.status != OcrResultStatus.FAILED }
-    val failures = current.values.count { it.status == OcrResultStatus.FAILED }
+    val count = summary?.total ?: 0
+    val indexed = summary?.indexed ?: 0
+    val failures = summary?.failures ?: 0
+    val scanning = session.phase == OcrPhase.RUNNING || session.phase == OcrPhase.QUEUED
     Column(
         Modifier.fillMaxWidth()
             .background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner))
@@ -31,11 +32,12 @@ internal fun PhotoOcrIndexPanel(
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Text("사진 속 글자 검색 · 로컬 OCR", style = MaterialTheme.typography.titleSmall)
-        Text(
-            "현재 접근 가능한 사진 ${count}장 중 ${indexed}장 분석됨 · 읽기 실패 ${failures}장",
+        if (summary != null) Text(
+            if (scanning) "분석 중에는 기존 색인에서 검색합니다. 일시정지하거나 분석을 마치면 새 결과가 반영됩니다."
+            else "현재 접근 가능한 사진 ${count}장 중 ${indexed}장 분석됨 · 읽기 실패 ${failures}장",
             style = MaterialTheme.typography.bodySmall, color = Muted,
         )
-        if (session.phase == OcrPhase.RUNNING || session.phase == OcrPhase.QUEUED) {
+        if (scanning) {
             LinearProgressIndicator(
                 progress = {
                     if (session.total == 0) 0f else
@@ -60,16 +62,18 @@ internal fun PhotoOcrIndexPanel(
                     ActionButton("글자 분석 다시 시도", onStart, Modifier.fillMaxWidth(), filled = true)
                 }
                 OcrPhase.IDLE, OcrPhase.COMPLETE -> {
-                    val remaining = (count - indexed).coerceAtLeast(0)
-                    val action = if (session.phase == OcrPhase.COMPLETE && remaining > 0)
-                        "미분석·실패 사진 다시 분석" else if (session.phase == OcrPhase.COMPLETE)
-                        "사진 다시 분석" else "사진 글자 분석 시작"
+                    val action = when {
+                        count > 0 && count == indexed -> "글자 분석 완료"
+                        failures > 0 -> "미분석·실패 사진 다시 분석"
+                        indexed > 0 -> "미분석 사진 글자 분석"
+                        else -> "사진 글자 분석 시작"
+                    }
                     ActionButton(action, onStart, Modifier.fillMaxWidth(), filled = true,
-                        enabled = count > 0 && state.catalogError == null && !state.loading)
+                        enabled = count > indexed && state.catalogError == null && !state.loading)
                 }
             }
         }
-        if (session.message.isNotBlank()) {
+        if (session.message.isNotBlank() && session.phase != OcrPhase.COMPLETE) {
             Text(session.message, style = MaterialTheme.typography.bodySmall, color = Muted)
         }
         if (state.access == MediaAccess.PARTIAL) {

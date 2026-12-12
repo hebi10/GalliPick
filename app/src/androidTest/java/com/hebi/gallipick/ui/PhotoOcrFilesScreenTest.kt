@@ -15,10 +15,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+
+internal fun sampleOcrSource(rows: List<PhotoOcrEntry>) = PhotoOcrSource(
+    flowOf(rows.map { it.metadata() }),
+) { uris -> rows.filter { it.uri in uris } }
 
 @RunWith(AndroidJUnit4::class)
 class PhotoOcrFilesScreenTest {
@@ -28,17 +35,17 @@ class PhotoOcrFilesScreenTest {
         val photo = item("travel", "trip.jpg")
         val unrelated = item("receipt", "receipt.jpg")
         val protected = item("passport", "passport.jpg").copy(isProtected = true)
+        val source = sampleOcrSource(listOf(
+            PhotoOcrEntry(photo.uri, photo.fingerprint, photo.volumeVersion,
+                "서울 여행 숙소 예약", OcrResultStatus.SUCCESS),
+            PhotoOcrEntry(unrelated.uri, unrelated.fingerprint, unrelated.volumeVersion,
+                "커피 결제", OcrResultStatus.SUCCESS),
+            PhotoOcrEntry(protected.uri, protected.fingerprint, protected.volumeVersion,
+                "서울 여권 증명", OcrResultStatus.SUCCESS),
+        ))
         val current = mutableStateOf(AppUiState(
             access = MediaAccess.FULL, items = listOf(photo, unrelated, protected),
             filtered = listOf(photo, unrelated, protected),
-            ocrEntries = listOf(
-                PhotoOcrEntry(photo.uri, photo.fingerprint, photo.volumeVersion,
-                    "서울 여행 숙소 예약", OcrResultStatus.SUCCESS),
-                PhotoOcrEntry(unrelated.uri, unrelated.fingerprint, unrelated.volumeVersion,
-                    "커피 결제", OcrResultStatus.SUCCESS),
-                PhotoOcrEntry(protected.uri, protected.fingerprint, protected.volumeVersion,
-                    "서울 여권 증명", OcrResultStatus.SUCCESS),
-            ),
             ocrScan = OcrScanState(OcrPhase.COMPLETE, completed = 3, total = 3),
         ))
         var trashRequests = 0
@@ -60,7 +67,7 @@ class PhotoOcrFilesScreenTest {
                                 toggleSelection = {},
                                 clearSelection = { current.value = current.value.copy(selected = emptySet()) },
                                 savePreset = {}, deletePreset = {}, setProtected = { _, _ -> },
-                                refresh = {},
+                                refresh = {}, ocrSource = source,
                             ),
                             showSearch = true,
                         )
@@ -71,6 +78,9 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("사진 속 글자").performClick()
         val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
         search.performTextInput("서울")
+        awaitPhoto("trip.jpg")
+        compose.onNodeWithText("글자 분석 완료").assertIsNotEnabled()
+        compose.onNodeWithText("사진 다시 분석").assertDoesNotExist()
         compose.onNode(hasContentDescription("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()
         compose.onNode(hasContentDescription("passport.jpg") and hasText("인식된 글자: 서울 여권 증명")).assertExists()
         compose.onNodeWithContentDescription("receipt.jpg").assertDoesNotExist()
@@ -95,6 +105,8 @@ class PhotoOcrFilesScreenTest {
         }
         search.performTextReplacement("서울 여행")
         search.assertTextContains("서울 여행")
+        awaitPhoto("trip.jpg")
+        compose.onNodeWithContentDescription("passport.jpg").assertDoesNotExist()
         compose.runOnIdle { assertTrue(current.value.selected.isEmpty()) }
         compose.onNodeWithText("현재 결과 1개 선택").performClick()
         compose.onNodeWithText("파일명·폴더").performClick()
@@ -104,24 +116,29 @@ class PhotoOcrFilesScreenTest {
 
     @Test fun partialAccessDoesNotExposeStaleOcrText() {
         val photo = item("sample", "private.jpg")
+        val source = sampleOcrSource(listOf(PhotoOcrEntry(photo.uri, photo.fingerprint,
+                photo.volumeVersion, "민감한 주소", OcrResultStatus.SUCCESS)))
         val state = AppUiState(
             access = MediaAccess.PARTIAL, catalogReady = true, items = emptyList(), filtered = emptyList(),
-            ocrEntries = listOf(PhotoOcrEntry(photo.uri, photo.fingerprint,
-                photo.volumeVersion, "민감한 주소", OcrResultStatus.SUCCESS)),
         )
         compose.setContent {
             GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(.7f)) {
                     Surface(Modifier.requiredSize(400.dp, 720.dp)) {
                         FilesScreenContent(state, false, {}, {}, {}, FilesScreenActions(
-                            {}, {}, {}, {}, {}, {}, { _, _ -> }, {}), showSearch = true)
+                            {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, ocrSource = source), showSearch = true)
                     }
                 }
             }
         }
         compose.onNodeWithText("사진 속 글자").performClick()
-        compose.onNodeWithText("0장 분석됨", substring = true).assertExists()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("0장 분석됨", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("주소")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("일치하는 사진 속 글자가 없습니다").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription("private.jpg").assertDoesNotExist()
     }
 
@@ -129,16 +146,16 @@ class PhotoOcrFilesScreenTest {
         val photo = item("boarding-pass", "pass.jpg")
         val fileFilter = MediaFilter(kind = MediaKind.VIDEO, query = "some-video", mimeType = "video/mp4",
             minDurationMs = 600_000, sortField = SortField.DURATION)
+        val source = sampleOcrSource(listOf(PhotoOcrEntry(photo.uri, photo.fingerprint, photo.volumeVersion,
+                "탑승권 서울", OcrResultStatus.SUCCESS)))
         val state = AppUiState(
             access = MediaAccess.FULL, items = listOf(photo), filter = fileFilter,
-            ocrEntries = listOf(PhotoOcrEntry(photo.uri, photo.fingerprint, photo.volumeVersion,
-                "탑승권 서울", OcrResultStatus.SUCCESS)),
         )
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(.7f)) {
                 Surface(Modifier.requiredSize(400.dp, 760.dp)) {
                     FilesScreenContent(state, false, {}, {}, {}, FilesScreenActions(
-                        {}, {}, {}, {}, {}, {}, { _, _ -> }, {}), showSearch = true,
+                        {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, ocrSource = source), showSearch = true,
                         cloudFiles = CloudFilesUiState(enabled = true))
                 }
             }
@@ -146,7 +163,7 @@ class PhotoOcrFilesScreenTest {
 
         compose.onNodeWithText("사진 속 글자").performClick()
         compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("서울")
-        compose.onNodeWithContentDescription(photo.displayName).assertExists()
+        awaitPhoto(photo.displayName)
         compose.onNodeWithContentDescription("파일 조건 선택").performClick()
         compose.onNodeWithText("고급 조건 열기").performScrollTo().performClick()
         compose.onNodeWithText("모든 폴더  ▾").assertExists()
@@ -157,6 +174,56 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("파일명·폴더").performClick()
         compose.onNodeWithContentDescription("파일 이름 또는 폴더 검색").assertTextContains("some-video")
         compose.onNodeWithContentDescription(photo.displayName).assertDoesNotExist()
+    }
+
+    @Test fun newerQueryCancelsPendingSearchAndRevocationDropsResults() {
+        val photos = listOf(item("a", "old.jpg"), item("b", "new.jpg"))
+        val rows = photos.mapIndexed { i, photo ->
+            PhotoOcrEntry(photo.uri, photo.fingerprint, photo.volumeVersion,
+                if (i == 0) "서울" else "부산", OcrResultStatus.SUCCESS)
+        }
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val source = PhotoOcrSource(flowOf(rows.map { it.metadata() })) {
+            if (started.complete(Unit)) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+            rows
+        }
+        val state = mutableStateOf(AppUiState(
+            access = MediaAccess.FULL, catalogReady = true, items = photos,
+        ))
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(.7f)) {
+                    Surface(Modifier.requiredSize(400.dp, 720.dp)) {
+                        FilesScreenContent(state.value, false, {}, {}, {}, FilesScreenActions(
+                            {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, ocrSource = source), showSearch = true)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("사진 속 글자").performClick()
+        val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
+        search.performTextInput("서울")
+        compose.waitUntil(5_000) { started.isCompleted }
+        search.performTextReplacement("부산")
+        awaitPhoto("new.jpg")
+        assertTrue(cancelled.isCompleted)
+        compose.onNodeWithContentDescription("old.jpg").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(access = MediaAccess.NONE) }
+        compose.onNodeWithContentDescription("new.jpg").assertDoesNotExist()
+        compose.onNodeWithText("미디어 접근이 필요합니다").assertExists()
+    }
+
+    private fun awaitPhoto(name: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription(name).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun item(id: String, name: String) = MediaItem(

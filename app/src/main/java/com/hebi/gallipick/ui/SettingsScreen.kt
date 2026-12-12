@@ -236,7 +236,7 @@ internal fun SettingsScreen(
                 ActionButton("분석 캐시 비우기", { confirmClear = true }, Modifier.fillMaxWidth())
             }
             SettingsSection("사진 글자 검색 데이터") {
-                Text("기기 안에 저장된 사진 속 글자 색인 ${state.ocrEntries.size}건을 관리합니다.",
+                Text("기기 안에 저장된 사진 속 글자 색인 ${state.ocrEntryCount}건을 관리합니다.",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
                 Text("초기화해도 사진·동영상 원본, 기존 사진 분석 결과, 보호 설정은 유지됩니다.",
                     color = Muted, style = MaterialTheme.typography.bodySmall)

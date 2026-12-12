@@ -111,7 +111,8 @@ class PhotoOcrWorker(context: Context, params: WorkerParameters) : CoroutineWork
             repo.updateOcrSession(token) {
                 it.copy(phase = OcrPhase.COMPLETE.name, total = total,
                     completed = completed, skipped = skipped,
-                    message = "접근 가능한 사진의 글자 분석을 마쳤습니다. 제외된 항목은 재시도할 수 있습니다.")
+                    message = if (skipped == 0) "사진의 글자 분석을 마쳤습니다."
+                              else "글자를 읽지 못한 사진은 다시 시도할 수 있습니다.")
             }
             Result.success()
         } catch (e: CancellationException) {
@@ -130,7 +131,7 @@ class PhotoOcrWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun plan(repo: MediaRepository): OcrPlan {
         val epochs = repo.dao.allVolumeVersions().associate { it.volume to it.version }
-        val statuses = repo.dao.allOcrIndex()
+        val statuses = repo.dao.ocrMetadata()
             .associate { Triple(it.uri, it.fingerprint, it.volumeVersion) to it.status }
         val remaining = mutableListOf<OcrCandidate>()
         var completed = 0
