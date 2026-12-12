@@ -99,6 +99,8 @@ internal fun BatchCloudUploadStatus(state: CloudManualUploadBatchState, onStop: 
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Text("앱이 완전히 종료되면 남은 파일을 다시 선택해야 합니다.",
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
                 if (limit.autoResume) TextAction("자동 재개 끄기", limit::disableAutoResume)
                 else ActionButton("이어서 올리기", limit::resume, enabled = limit.ready)
             }

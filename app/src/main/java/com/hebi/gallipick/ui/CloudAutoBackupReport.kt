@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,7 +55,7 @@ internal fun CloudAutoBackupReport(
 ) {
     val consent = schedule.consent
     var batch by remember(items, access.maximumOriginalBytes) { mutableStateOf<CloudAutoBackupBatch?>(null) }
-    var retry by remember { mutableStateOf(0) }
+    var retry by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(schedule, items, access.maximumOriginalBytes, retry) {
         if (batch != null) delay(300)
