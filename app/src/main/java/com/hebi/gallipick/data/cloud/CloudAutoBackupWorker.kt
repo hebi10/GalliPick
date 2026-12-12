@@ -117,16 +117,20 @@ internal class CloudAutoBackupWorker(context: Context, params: WorkerParameters)
         startDeadline: Long,
         requireTransferNetwork: () -> Network,
     ): Result {
-        val handled = settings.processedVersions(consent) ?: return Result.success()
+        val history = settings.processedHistory(consent) ?: return Result.success()
         val reader = MediaStoreReader(applicationContext)
         val items = reader.load().items
         val access = backup.accessFor(uid) ?: return finish(settings, consent, CloudAutoBackupStatus.CLOUD_UNAVAILABLE)
         val operation = currentCoroutineContext()
-        val batch = cloudAutoBackupBatch(consent.folder, items, handled, access.maximumOriginalBytes) {
+        val batch = cloudAutoBackupBatch(
+            consent.folder, items, history.versions, access.maximumOriginalBytes, history.skipped,
+        ) {
             operation.ensureActive()
         }
         if (batch.items.isEmpty()) {
-            settings.status(consent, CloudAutoBackupStatus.NO_NEW_FILES, pendingCount = 0)
+            val status = if (batch.excluded.isEmpty()) CloudAutoBackupStatus.NO_NEW_FILES
+                else CloudAutoBackupStatus.SKIPPED_FILES
+            settings.status(consent, status, pendingCount = 0)
             return Result.success()
         }
         var pending = batch.pendingCount
@@ -143,6 +147,7 @@ internal class CloudAutoBackupWorker(context: Context, params: WorkerParameters)
                 return when (error.result) {
                     CloudBackupResult.ACCOUNT_CHANGED -> Result.success()
                     CloudBackupResult.NETWORK_ERROR -> retryOrStop(settings, consent)
+                    CloudBackupResult.RATE_LIMITED -> waitForRequestLimit(settings, consent)
                     CloudBackupResult.QUOTA_REACHED -> finish(settings, consent, CloudAutoBackupStatus.QUOTA_REACHED)
                     else -> finish(settings, consent, CloudAutoBackupStatus.CLOUD_UNAVAILABLE)
                 }
@@ -151,27 +156,33 @@ internal class CloudAutoBackupWorker(context: Context, params: WorkerParameters)
             }
         }
 
-        var verifiedAny = false
+        var hasExclusions = batch.excluded.isNotEmpty()
         for (candidate in batch.items) {
-            if (SystemClock.elapsedRealtime() >= startDeadline) break
-            val wifiNetwork = requireTransferNetwork()
-            val current = reader.current(candidate.uri)
-            val result = if (current != null && matchesCloudBackupOriginal(candidate, current, consent.folder)) {
-                backup.upload(current, uid, CloudAutoBackupTransfer(consent.folder, wifiNetwork)) {
-                    requireTransferNetwork()
-                }
-            } else CloudBackupResult.ORIGINAL_UNAVAILABLE
+            val result = retryCloudAutoBackupRead({ SystemClock.elapsedRealtime() < startDeadline }) {
+                val wifiNetwork = requireTransferNetwork()
+                val current = reader.current(candidate.uri)
+                if (current != null && matchesCloudBackupOriginal(candidate, current, consent.folder)) {
+                    backup.upload(current, uid, CloudAutoBackupTransfer(consent.folder, wifiNetwork)) {
+                        requireTransferNetwork()
+                    }
+                } else CloudBackupResult.ORIGINAL_UNAVAILABLE
+            } ?: break
             when (result) {
                 CloudBackupResult.VERIFIED, CloudBackupResult.ORIGINAL_UNAVAILABLE, CloudBackupResult.UNSUPPORTED_MEDIA -> {
                     requireTransferNetwork()
-                    val verified = result == CloudBackupResult.VERIFIED
+                    val issue = when (result) {
+                        CloudBackupResult.ORIGINAL_UNAVAILABLE -> CloudAutoBackupIssue.READ_FAILED
+                        CloudBackupResult.UNSUPPORTED_MEDIA -> CloudAutoBackupIssue.UNSUPPORTED
+                        else -> null
+                    }
                     pending--
-                    if (!settings.record(consent, cloudAutoBackupVersion(candidate), verified, pending)) {
+                    if (!settings.record(consent, cloudAutoBackupVersion(candidate), issue, pending)) {
                         return Result.success()
                     }
-                    verifiedAny = verifiedAny || verified
+                    if (issue != null) hasExclusions = true
                 }
                 CloudBackupResult.ACCOUNT_CHANGED -> return Result.success()
+                CloudBackupResult.RATE_LIMITED -> return waitForRequestLimit(settings, consent)
                 CloudBackupResult.QUOTA_REACHED -> return finish(settings, consent, CloudAutoBackupStatus.QUOTA_REACHED)
                 CloudBackupResult.TEST_ACCESS_REQUIRED -> return finish(settings, consent, CloudAutoBackupStatus.CLOUD_UNAVAILABLE)
                 CloudBackupResult.NETWORK_ERROR, CloudBackupResult.FAILED -> return retryOrStop(settings, consent)
@@ -180,10 +191,16 @@ internal class CloudAutoBackupWorker(context: Context, params: WorkerParameters)
         }
         val status = when {
             pending > 0 -> CloudAutoBackupStatus.CONTINUING
-            verifiedAny -> CloudAutoBackupStatus.VERIFIED
-            else -> CloudAutoBackupStatus.SKIPPED_FILES
+            hasExclusions -> CloudAutoBackupStatus.SKIPPED_FILES
+            else -> CloudAutoBackupStatus.VERIFIED
         }
         return finish(settings, consent, status)
+    }
+
+    private fun waitForRequestLimit(settings: CloudAutoBackupSettings, consent: CloudAutoBackupConsent): Result {
+        settings.status(consent, CloudAutoBackupStatus.RATE_LIMITED)
+        // Keep the original pending. Periodic work continues after the bounded backoff.
+        return if (runAttemptCount < 2) Result.retry() else Result.success()
     }
 
     private fun retryOrStop(settings: CloudAutoBackupSettings, consent: CloudAutoBackupConsent): Result {

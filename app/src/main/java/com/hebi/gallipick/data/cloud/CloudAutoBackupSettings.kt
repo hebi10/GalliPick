@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 
 internal enum class CloudAutoBackupStatus {
     WAITING, CONTINUING, VERIFIED, NO_NEW_FILES, SKIPPED_FILES, PERMISSION_REQUIRED, WIFI_AND_CHARGING_REQUIRED,
-    CLOUD_UNAVAILABLE, QUOTA_REACHED, RETRY_SCHEDULED, ERROR,
+    CLOUD_UNAVAILABLE, QUOTA_REACHED, RATE_LIMITED, RETRY_SCHEDULED, ERROR,
 }
 
 internal data class CloudAutoBackupSchedule(
@@ -162,7 +162,7 @@ internal class CloudAutoBackupSettings(context: Context) {
             }
         }
 
-    fun processedVersions(consent: CloudAutoBackupConsent): Set<String>? = synchronized(historyLock) {
+    fun processedHistory(consent: CloudAutoBackupConsent): CloudAutoBackupHistorySnapshot? = synchronized(historyLock) {
         val (verified, skipped) = synchronized(lock) {
             if (!matches(consent)) return null
             store.getStringSet(LEGACY_VERIFIED, null).orEmpty().toSet() to
@@ -175,24 +175,35 @@ internal class CloudAutoBackupSettings(context: Context) {
             store.edit().remove(LEGACY_VERIFIED).remove(LEGACY_SKIPPED)
                 .putInt(VERIFIED_COUNT, snapshot.verifiedCount).putInt(SKIPPED_COUNT, snapshot.skippedCount).apply()
         }
-        snapshot.versions
+        snapshot
     }
 
-    fun record(consent: CloudAutoBackupConsent, version: String, verified: Boolean, pendingCount: Int): Boolean =
-        synchronized(historyLock) {
+    fun confirmManual(consent: CloudAutoBackupConsent, version: String) = synchronized(historyLock) {
+        if (!matches(consent)) return@synchronized
+        history.confirmManual(consent.lease, version)
+        processedHistory(consent)
+        Unit
+    }
+
+    fun record(
+        consent: CloudAutoBackupConsent,
+        version: String,
+        issue: CloudAutoBackupIssue?,
+        pendingCount: Int,
+    ): Boolean = synchronized(historyLock) {
+        if (!matches(consent)) return false
+        val added = history.record(consent.lease, version, verified = issue == null, reason = issue)
+        synchronized(lock) {
             if (!matches(consent)) return false
-            val added = history.record(consent.lease, version, verified)
-            synchronized(lock) {
-                if (!matches(consent)) return false
-                store.edit().putInt(PENDING_COUNT, pendingCount).apply {
-                    if (added) {
-                        val key = if (verified) VERIFIED_COUNT else SKIPPED_COUNT
-                        putInt(key, store.getInt(key, 0) + 1)
-                    }
-                }.apply()
-            }
-            true
+            store.edit().putInt(PENDING_COUNT, pendingCount).apply {
+                if (added) {
+                    val key = if (issue == null) VERIFIED_COUNT else SKIPPED_COUNT
+                    putInt(key, store.getInt(key, 0) + 1)
+                }
+            }.apply()
         }
+        true
+    }
 
     private fun forgetHistory(consent: CloudAutoBackupConsent) = synchronized(historyLock) {
         runCatching { history.forget(consent.lease) }
