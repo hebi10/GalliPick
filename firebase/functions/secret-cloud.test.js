@@ -192,3 +192,28 @@ test('attempt limit survives service recreation and stays scoped to the locked a
     harness.advance(15 * minute);
     assert.match((await harness.service().handle(owner, { action: 'unlock', password })).token, /^[A-Za-z0-9_-]{43}$/);
 });
+
+test('setup and repeated correct unlocks leave the attempt budget available', async () => {
+    const vault = createHarness().service();
+    let session = await vault.handle(owner, { action: 'setup', password });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+        await vault.handle(owner, { action: 'lock', token: session.token });
+        session = await vault.handle(owner, { action: 'unlock', password });
+    }
+    assert.equal((await vault.handle(owner, { action: 'listBackups', token: session.token })).operation, 'list');
+});
+
+test('a correct unlock preserves failed attempts from before and during password verification', async () => {
+    const harness = createHarness();
+    await harness.service().handle(owner, { action: 'setup', password });
+    const wrongUnlock = () => harness.service().handle(owner, { action: 'unlock', password: restoredPassword });
+    const correctUnlock = () => harness.service().handle(owner, { action: 'unlock', password });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        await assert.rejects(wrongUnlock(), { code: 'permission-denied' });
+    }
+
+    const [session] = await Promise.all([correctUnlock(), assert.rejects(wrongUnlock(), { code: 'permission-denied' })]);
+    assert.equal((await harness.service().handle(owner, { action: 'listBackups', token: session.token })).operation, 'list');
+    await assert.rejects(wrongUnlock(), { code: 'permission-denied' });
+    await assert.rejects(correctUnlock(), { code: 'resource-exhausted' });
+});
