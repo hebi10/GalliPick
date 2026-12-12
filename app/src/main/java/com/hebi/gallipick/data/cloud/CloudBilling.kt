@@ -114,7 +114,40 @@ internal data class CloudBillingPlan(
     val resumableUploadAllowed: Boolean = false,
     val legacyRecoveryProducts: List<CloudBillingProduct> = emptyList(),
     val cloudReadAllowed: Boolean? = null,
+    val retention: CloudRetention? = null,
 )
+
+internal enum class CloudRetentionStage { READ_ONLY_RECOVERY, LOCKED_AWAITING_PURGE, PURGE_DUE }
+
+internal data class CloudRetention(
+    val stage: CloudRetentionStage,
+    val recoveryEndsAtMs: Long,
+    val deletionDueAtMs: Long,
+) {
+    fun canRestore(nowMillis: Long): Boolean =
+        stage == CloudRetentionStage.READ_ONLY_RECOVERY && nowMillis < recoveryEndsAtMs
+}
+
+// Only the server can establish a paid expiry. Missing fields also occur on older servers.
+internal fun cloudRetention(state: String?, recoveryEndsAtMs: Long?, deletionDueAtMs: Long?): CloudRetention? {
+    val stage = CloudRetentionStage.entries.firstOrNull { it.name == state } ?: return null
+    if (recoveryEndsAtMs == null || recoveryEndsAtMs <= 0L ||
+        deletionDueAtMs == null || deletionDueAtMs <= recoveryEndsAtMs
+    ) return null
+    return CloudRetention(stage, recoveryEndsAtMs, deletionDueAtMs)
+}
+
+internal fun CloudBillingPlan.retentionNotice(nowMillis: Long): CloudRetention? = retention?.takeIf {
+    enabled && backupAvailable && activeCloudProductId(nowMillis) == null && verifiedManualCloudQuota(nowMillis) == 0L &&
+        cloudReadAllowed == (it.stage == CloudRetentionStage.READ_ONLY_RECOVERY)
+}
+
+// usedBytes already includes allocations reserved for transfers in progress.
+internal fun CloudBillingPlan.downgradeExcessBytes(target: CloudBillingProduct, effectiveAtMs: Long): Long? {
+    if (target.quotaBytes >= quotaBytes) return null
+    val limit = maxOf(target.quotaBytes, verifiedManualCloudQuota(effectiveAtMs))
+    return (usedBytes - limit).takeIf { it >= 0L }
+}
 
 internal fun CloudBillingPlan.productionBackupAccess(): CloudBackupAccess? {
     if (!backupAvailable || maxOriginalBytes !in 1..CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES) return null

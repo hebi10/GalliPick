@@ -96,6 +96,27 @@ class CloudAccountExitUiTest {
         compose.runOnIdle { assertEquals(listOf(CloudExitScope.CLOUD), api.requests) }
     }
 
+    @Test
+    fun reactivatedCloudCanRequestAnotherDeletionWithBothAcknowledgements() {
+        val api = FakeExitApi().apply {
+            current = CloudExitSnapshot(CloudExitState.COMPLETED, CloudExitScope.CLOUD)
+        }
+        show(CloudExitScope.CLOUD, api)
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithText("클라우드 백업 다시 활성화").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("클라우드 백업 다시 활성화").performClick()
+        compose.onNodeWithText("새 클라우드 백업이 다시 활성화됐습니다.", substring = true).assertExists()
+        compose.onNodeWithText("클라우드 데이터 삭제 요청").performClick()
+        compose.onNodeWithText("Google 재인증 후 삭제 요청").assertIsNotEnabled()
+        compose.onNodeWithTag("cloud-exit-confirm-permanent").performClick()
+        compose.onNodeWithText("Google 재인증 후 삭제 요청").assertIsNotEnabled()
+        compose.onNodeWithTag("cloud-exit-confirm-billing").performClick()
+        compose.onNodeWithText("Google 재인증 후 삭제 요청").assertIsEnabled().performClick()
+        compose.onNodeWithText("삭제 요청 처리 현황").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(CloudExitScope.CLOUD), api.requests) }
+    }
+
     private fun show(scope: CloudExitScope, api: FakeExitApi) {
         val connection = CloudAccountConnection(
             session = CloudAccountSession(AccountBackend()),

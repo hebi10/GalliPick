@@ -80,9 +80,14 @@ internal fun RefreshProductionCloudBackupAccess(connection: CloudAccountConnecti
                 } catch (_: Exception) {
                     // Keep verified read-only browsing metadata while the connection retries.
                 }
-                val access = availability.value?.takeIf { it.uid == uid }?.access
-                val untilExpiry = access?.uploadExpiryMillis?.minus(System.currentTimeMillis())
-                    ?.takeIf { it > 0L }
+                val observation = availability.value?.takeIf { it.uid == uid }
+                val retention = observation?.storagePlan?.retention
+                val now = System.currentTimeMillis()
+                val untilExpiry = listOfNotNull(
+                    observation?.access?.uploadExpiryMillis,
+                    retention?.recoveryEndsAtMs,
+                    retention?.deletionDueAtMs,
+                ).filter { it > now }.minOrNull()?.minus(now)
                 delay(minOf(300_000L, untilExpiry?.coerceAtLeast(5_000L) ?: 300_000L))
             }
         }
@@ -252,11 +257,14 @@ internal fun CloudScreen(
                     val billingAvailable = connection.billing != null
                     if (access == CloudAccessState.SIGNED_IN) {
                         content(CloudRoute.OVERVIEW)
-                        CloudOverviewStorageCard(storageState, showLibraryStatus = configuredBackup != null && !canReadBackupCatalog)
+                        val openLibrary = onOpenLibrary ?: { onNavigate(CloudRoute.LIBRARY) }
+                        CloudOverviewStorageCard(
+                            storageState,
+                            showLibraryStatus = configuredBackup != null && !canReadBackupCatalog,
+                            onRestore = openLibrary.takeIf { canReadBackupCatalog },
+                        )
                         if (canReadBackupCatalog) {
-                            CloudActionGroup(CloudRoute.LIBRARY) { library ->
-                                if (onOpenLibrary == null) onNavigate(library) else onOpenLibrary()
-                            }
+                            CloudActionGroup(CloudRoute.LIBRARY) { openLibrary() }
                         }
                         if (billingAvailable) {
                             CloudActionGroup(CloudRoute.BILLING, onNavigate = onNavigate)

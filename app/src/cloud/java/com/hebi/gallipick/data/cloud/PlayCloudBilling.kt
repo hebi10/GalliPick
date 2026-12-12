@@ -448,6 +448,11 @@ internal class PlayCloudBilling(
                 resumableUploadAllowed = response.opt("resumableUploadAllowed") == true,
                 legacyRecoveryProducts = legacyRecoveryProducts,
                 cloudReadAllowed = response.opt("cloudReadAllowed") as? Boolean,
+                retention = cloudRetention(
+                    response.opt("cloudLifecycleState") as? String,
+                    response.positiveSafeLong("cloudRecoveryEndsAtMs"),
+                    response.positiveSafeLong("cloudDeletionDueAtMs"),
+                ),
             )
             if (production && backupAvailable &&
                 (isTestOnly == null || plan.productionBackupAccess() == null)) unavailable()

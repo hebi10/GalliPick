@@ -440,6 +440,7 @@ private fun CloudBillingControls(
                     CloudAccountCard {
                         BillingHeading("요금제 변경 예약")
                         CloudStatusMessage("${billingDateLabel(scheduled.effectiveAtMs)}부터 $label 요금제가 적용됩니다.")
+                        if (target != null) BillingDowngradeWarning(plan, target, scheduled.effectiveAtMs)
                     }
                 }
                 if (replacementOffers.isNotEmpty()) {
@@ -514,6 +515,7 @@ private fun CloudBillingControls(
         }
         BillingConfirmationDialog(
             offer = offer,
+            plan = plan,
             replacement = replacement,
             accountLabel = accountLabel,
             testPurchase = plan?.testPurchasesOnly == true,

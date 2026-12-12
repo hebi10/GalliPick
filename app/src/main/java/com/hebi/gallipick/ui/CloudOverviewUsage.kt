@@ -25,11 +25,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
+import com.hebi.gallipick.data.cloud.CloudRetention
+import com.hebi.gallipick.data.cloud.CloudRetentionStage
 import com.hebi.gallipick.data.cloud.activeCloudProductId
 import com.hebi.gallipick.data.cloud.isCloudStorageAccessDenied
 import com.hebi.gallipick.data.cloud.productionBillingProduct
+import com.hebi.gallipick.data.cloud.retentionNotice
 import com.hebi.gallipick.data.cloud.verifiedManualCloudQuota
 import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -85,6 +92,7 @@ internal data class CloudOverviewStorageState(
     val error: Exception?,
     val accessDenied: Boolean,
     val checkoutPreparing: Boolean,
+    val retention: CloudRetention? = null,
 ) {
     val canRefresh: Boolean get() = !accessDenied && (checking || usage != null || error != null)
 }
@@ -103,7 +111,8 @@ internal fun observeCloudOverviewStorage(
     val detailsLoaded = observation?.storageDetailsLoaded == true
     val plan = observation?.storagePlan
     val production = connection.usesProductionBackupPlan
-    val usage = plan?.let { cloudOverviewUsage(it, production, System.currentTimeMillis()) }
+    val now = System.currentTimeMillis()
+    val usage = plan?.let { cloudOverviewUsage(it, production, now) }
     val error = observation?.storageFailure ?: read?.failure?.takeIf { plan == null }
     val accessDenied = error?.isCloudStorageAccessDenied() == true
     LaunchedEffect(storage, uid, detailsLoaded, plan != null, accessDenied) {
@@ -111,11 +120,16 @@ internal fun observeCloudOverviewStorage(
     }
     val checking = read?.refreshing == true || read == null && !detailsLoaded && error == null
     val checkoutPreparing = production && plan != null && (!plan.enabled || !plan.cloudCheckoutAllowed)
-    return CloudOverviewStorageState(usage, checking, error, accessDenied, checkoutPreparing)
+    val retention = if (production) plan?.retentionNotice(now) else null
+    return CloudOverviewStorageState(usage, checking, error, accessDenied, checkoutPreparing, retention)
 }
 
 @Composable
-internal fun CloudOverviewStorageCard(state: CloudOverviewStorageState?, showLibraryStatus: Boolean) {
+internal fun CloudOverviewStorageCard(
+    state: CloudOverviewStorageState?,
+    showLibraryStatus: Boolean,
+    onRestore: (() -> Unit)? = null,
+) {
     if (state == null) {
         if (showLibraryStatus) CloudAccountCard { CloudStatusMessage("이 빌드에서 보관함 이용 상태를 확인할 수 없습니다.") }
         return
@@ -146,7 +160,11 @@ internal fun CloudOverviewStorageCard(state: CloudOverviewStorageState?, showLib
             )
             usage != null -> {
                 if (checkoutPreparing) CloudStatusMessage("클라우드 요금제는 준비 중입니다.")
-                CloudOverviewStorageDetails(usage, confirmed = !checking && error == null)
+                val confirmed = !checking && error == null
+                if (confirmed && state.retention != null) {
+                    CloudRetentionNotice(state.retention, onRestore)
+                }
+                CloudOverviewStorageDetails(usage, confirmed = confirmed)
                 when {
                     checking -> CloudStatusMessage("저장공간 사용량을 확인하는 중입니다.")
                     error != null -> CloudStatusMessage("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
@@ -167,6 +185,27 @@ internal fun CloudOverviewStorageCard(state: CloudOverviewStorageState?, showLib
                 else "저장공간 정보를 사용할 수 없습니다.",
             )
         }
+    }
+}
+
+@Composable
+private fun CloudRetentionNotice(retention: CloudRetention, onRestore: (() -> Unit)?) {
+    val canRestore = retention.canRestore(System.currentTimeMillis())
+    val message = when (retention.stage) {
+        CloudRetentionStage.READ_ONLY_RECOVERY -> if (canRestore) {
+            "유료 이용 기간이 끝났습니다. 복원 기한까지 원본을 열람하고 복원할 수 있지만 새 백업은 제한됩니다."
+        } else "복원 기한이 지났습니다. 이용 상태를 새로고침해 주세요."
+        CloudRetentionStage.LOCKED_AWAITING_PURGE -> "복원 기한이 지나 원본 열람과 복원이 중지되었습니다."
+        CloudRetentionStage.PURGE_DUE -> "삭제 검토 기준일이 지났습니다. 실제 삭제 여부는 확인되지 않았습니다."
+    }
+    CloudStatusMessage(message)
+    val formatter = DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm z", Locale.KOREA).withZone(ZoneId.systemDefault())
+    Text("복원 기한 ${formatter.format(Instant.ofEpochMilli(retention.recoveryEndsAtMs))}",
+        color = Ink, style = MaterialTheme.typography.bodyMedium)
+    Text("삭제 검토 기준일 ${formatter.format(Instant.ofEpochMilli(retention.deletionDueAtMs))}",
+        color = Muted, style = MaterialTheme.typography.bodySmall)
+    if (canRestore && onRestore != null) {
+        ActionButton("보관함에서 복원하기", onRestore, Modifier.fillMaxWidth())
     }
 }
 

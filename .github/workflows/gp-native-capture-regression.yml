@@ -71,6 +71,8 @@ jobs:
         com.hebi.gallipick.MediaIntegrationTest#ocrCompletesWhenACatalogRowDisappearsDuringTheBatch,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#cloudSourceCanBeOpenedWithoutDeviceMediaPermission,
         com.hebi.gallipick.ui.CleanupHistoryScreenTest,
+        com.hebi.gallipick.ui.CloudCheckoutUiTest#downgradeShowsExpectedExcessBeforeOpeningPlay,
+        com.hebi.gallipick.ui.CloudCheckoutUiTest#recoveryShowsBothDatesAndRemovesRestoreActionWhenServerLocksAccess,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#unentitledCloudActionsOpenPlansWithoutReportingCatalogErrors,

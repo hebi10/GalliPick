@@ -46,8 +46,10 @@ import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingProduct
 import com.hebi.gallipick.data.cloud.CloudBillingReplacementOffer
 import com.hebi.gallipick.data.cloud.CloudBillingReplacementTiming
+import com.hebi.gallipick.data.cloud.downgradeExcessBytes
 import com.hebi.gallipick.data.cloud.productionCloudQuotaBytes
 import java.text.DateFormat
+import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
 
@@ -293,7 +295,16 @@ internal fun billingQuotaLabel(bytes: Long): String {
     return when {
         bytes >= gb && bytes % gb == 0L -> "${bytes / gb} GB"
         bytes >= gib && bytes % gib == 0L -> "${bytes / gib} GiB"
-        else -> bytesLabel(bytes)
+        else -> {
+            // Subscription quotas use decimal GB. Report fractional allocations on the same scale.
+            val format = NumberFormat.getNumberInstance(Locale.KOREA).apply { maximumFractionDigits = 2 }
+            when {
+                bytes >= gb -> "${format.format(bytes.toDouble() / gb)} GB"
+                bytes >= 1_000_000L -> "${format.format(bytes / 1_000_000.0)} MB"
+                bytes >= 1_000L -> "${format.format(bytes / 1_000.0)} KB"
+                else -> "$bytes B"
+            }
+        }
     }
 }
 
@@ -314,8 +325,23 @@ internal fun CloudBillingReplacementTiming.displayText(): String = when (this) {
 }
 
 @Composable
+internal fun BillingDowngradeWarning(plan: CloudBillingPlan, target: CloudBillingProduct, effectiveAtMs: Long) {
+    val excess = plan.downgradeExcessBytes(target, effectiveAtMs) ?: return
+    val limit = plan.usedBytes - excess
+    val projection = when {
+        limit == 0L -> "변경 후에는 클라우드 저장공간이 제공되지 않습니다. 필요한 원본을 미리 복원해 주세요."
+        excess == 0L -> "현재 사용량과 변경 후 용량이 ${billingQuotaLabel(limit)}로 같습니다."
+        else -> "현재 사용량 ${billingQuotaLabel(plan.usedBytes)} · 변경 후 용량 ${billingQuotaLabel(limit)}\n" +
+            "예상 초과량 ${billingQuotaLabel(excess)}."
+    }
+    val restriction = if (limit == 0L) "새 백업이 중지됩니다." else "여유 공간이 생길 때까지 새 백업이 제한됩니다."
+    Text("$projection $restriction", color = GalliTone.Caution.colors.accent, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
 internal fun BillingConfirmationDialog(
     offer: CloudBillingOffer,
+    plan: CloudBillingPlan?,
     replacement: CloudBillingReplacementOffer?,
     accountLabel: String,
     testPurchase: Boolean,
@@ -342,6 +368,9 @@ internal fun BillingConfirmationDialog(
                 Text(offer.benefitText, color = Muted, style = MaterialTheme.typography.bodySmall)
                 replacement?.let {
                     Text(it.timing.displayText(), color = Ink, style = MaterialTheme.typography.bodyMedium)
+                    if (it.timing == CloudBillingReplacementTiming.NEXT_RENEWAL && plan?.expiresAtMs != null) {
+                        BillingDowngradeWarning(plan, offer.product, plan.expiresAtMs)
+                    }
                 }
                 Text(
                     "${offer.intervalLabel} 자동 갱신되며 Google Play에서 취소할 수 있습니다.",

@@ -47,6 +47,8 @@ import com.hebi.gallipick.data.cloud.CloudBillingReplacementTiming
 import com.hebi.gallipick.data.cloud.CloudBillingSession
 import com.hebi.gallipick.data.cloud.CloudBillingSnapshot
 import com.hebi.gallipick.data.cloud.CloudBillingUpdate
+import com.hebi.gallipick.data.cloud.CloudRetention
+import com.hebi.gallipick.data.cloud.CloudRetentionStage
 import com.hebi.gallipick.data.cloud.awaitCloudCheckout
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -223,6 +225,57 @@ class CloudCheckoutUiTest {
             assertEquals(0, billing.checkoutCount)
         }
         option.performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun downgradeShowsExpectedExcessBeforeOpeningPlay() {
+        val source = CloudBillingProduct("gallipick_cloud_50gb", "monthly", 50_000_000_000L)
+        val target = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)
+        val offer = CloudBillingOffer(target, "GalliPick Cloud 10 GB", "₩1,900", 1_900_000_000L, "KRW")
+        val replacement = CloudBillingReplacementOffer(source, offer, CloudBillingReplacementTiming.NEXT_RENEWAL)
+        val plan = CloudBillingPlan(enabled = true, activeProductId = source.productId,
+            expiresAtMs = System.currentTimeMillis() + 86_400_000L,
+            quotaBytes = source.quotaBytes, usedBytes = 32_000_000_000L)
+        var confirmed = false
+        compose.setContent {
+            GalliPickTheme {
+                BillingConfirmationDialog(offer, plan, replacement, "테스트 사용자", true,
+                    onDismiss = {}, onConfirm = { confirmed = true })
+            }
+        }
+        compose.onNodeWithText("예상 초과량 22 GB", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("새 백업이 제한됩니다.", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(false, confirmed) }
+        compose.onNodeWithText("Google Play 결제창 열기").performClick()
+        compose.runOnIdle { assertEquals(true, confirmed) }
+    }
+
+    @Test
+    fun recoveryShowsBothDatesAndRemovesRestoreActionWhenServerLocksAccess() {
+        val now = System.currentTimeMillis()
+        val retention = CloudRetention(CloudRetentionStage.READ_ONLY_RECOVERY, now + 60_000, now + 120_000)
+        var state by mutableStateOf(CloudOverviewStorageState(CloudOverviewUsage(200L, null),
+            checking = false, error = null, accessDenied = false, checkoutPreparing = false, retention = retention))
+        var opened = 0
+        compose.setContent {
+            GalliPickTheme {
+                CloudOverviewStorageCard(state, showLibraryStatus = false, onRestore = { opened++ })
+            }
+        }
+        compose.onNodeWithText("복원 기한 ", substring = true).assertExists()
+        compose.onNodeWithText("삭제 검토 기준일 ", substring = true).assertExists()
+        compose.onNodeWithText("보관함에서 복원하기").performClick()
+        compose.runOnIdle {
+            assertEquals(1, opened)
+            state = state.copy(retention = retention.copy(stage = CloudRetentionStage.LOCKED_AWAITING_PURGE))
+        }
+        compose.onNodeWithText("보관함에서 복원하기").assertDoesNotExist()
+        compose.onNodeWithText("원본 열람과 복원이 중지되었습니다.", substring = true).assertExists()
+        compose.runOnIdle { state = state.copy(retention = retention.copy(stage = CloudRetentionStage.PURGE_DUE)) }
+        compose.onNodeWithText("실제 삭제 여부는 확인되지 않았습니다.", substring = true).assertExists()
+        compose.onNodeWithText("보관함에서 복원하기").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(checking = true, retention = retention) }
+        compose.onNodeWithText("보관함에서 복원하기").assertDoesNotExist()
     }
 
     @Test
