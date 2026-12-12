@@ -254,14 +254,14 @@ internal fun GalliPickApp(
         if (!showAdPreviews) exitConfirmationVisible = false
     }
     val showHomeAdFlow = showAdPreviews && mainTabVisible && destination == Destination.HOME
-    val canShowUpdate = {
-        val current = vm.ui.value
+    fun canShowUpdate(current: AppUiState): Boolean =
         selectedDestination == Destination.HOME && subscreen == AppSubscreen.Main &&
             current.access != MediaAccess.NONE && current.catalogReady && !current.loading &&
             current.selected.isEmpty() && current.message == null && current.catalogError == null &&
             result == null && !cleanupApprovalPending && !exitConfirmationVisible &&
             !(showHomeAdFlow && openingAdPending) && canInterruptHome()
-    }
+    val canPresentUpdate = canShowUpdate(state)
+    val canInterruptUpdate = { canShowUpdate(vm.ui.value) }
 
     BackHandler(enabled = !showFilesGallery &&
         (secondaryScreenVisible || destination != Destination.HOME || showHomeAdFlow)) {
@@ -547,7 +547,7 @@ internal fun GalliPickApp(
                 if (mainTabVisible) {
                     if (showAdPreviews) GalliBottomAdPreview()
                     else if (destination == Destination.HOME) homeBanner?.invoke()
-                    PlayUpdateNotice(canShowUpdate, installNotice = true)
+                    PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = true)
                 }
                 if (!wide && !dedicatedBilling && !showFilesGallery) {
                     Row(
@@ -566,7 +566,7 @@ internal fun GalliPickApp(
             }
         }
     }
-    PlayUpdateNotice(canShowUpdate, installNotice = false)
+    PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = false)
     if (showHomeAdFlow) {
         if (openingAdPending) {
             GalliOpeningAdPreview(onDismiss = { openingAdPending = false })
