@@ -2,8 +2,10 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/androidTest/java/com/hebi/gallipick/MediaIntegrationTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/MediaGalleryViewerTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/AdaptiveMediaReviewTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/DuplicateClarityTest.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/ABPhotoCompare.kt'
@@ -33,6 +35,7 @@ jobs:
         com.hebi.gallipick.ui.DuplicateClarityTest#singlePhotoAtFitLetsSwipeScrollComparison,
         com.hebi.gallipick.ui.DuplicateClarityTest#abPhotosAtFitLetSwipeScrollComparison,
         com.hebi.gallipick.ui.DuplicateClarityTest#twoPhotoComparisonKeepsDefaultPairAndOmitsPicker,
+        com.hebi.gallipick.ui.DuplicateClarityTest#portraitComparisonStripShowsAllFilesBeforeSelectingFocus,
         com.hebi.gallipick.ui.DuplicateClarityTest#threePhotoComparisonChangesSlotsWithoutSelectingCleanupCandidates,
         com.hebi.gallipick.ui.DuplicateClarityTest#keptFilesHaveNoCheckboxAndOnlyCheckedCandidatesReachTheTrashAction,
         com.hebi.gallipick.ui.AdaptiveMediaReviewTest#exactDuplicatePhotosSupportAbComparisonWithoutAutomaticTrashSelection,
@@ -44,7 +47,23 @@ jobs:
         com.hebi.gallipick.ui.AdaptiveMediaReviewTest#externalFileOpenPausesTheFocusedVideoAndUsesItsUri,
         com.hebi.gallipick.ui.SimilarPhotoReviewScreenTest#abZoomSyncAndTabletPreviewUseRealDecodableMedia,
         com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
+        com.hebi.gallipick.UiSmokeTest#homeNavigationAndFiltersOpen,
+        com.hebi.gallipick.ui.GalliDesignSystemTest#monoCatBrandMarkShowsTheApprovedSmilingFaceInLightAndDark,
+        com.hebi.gallipick.ui.GalliDesignSystemTest#brandFaceAssetPreservesTransparentCornersAndSmallIconClarity,
         com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
+        com.hebi.gallipick.ui.MediaGalleryViewerTest,
+        com.hebi.gallipick.ui.AdaptiveFilesTest,
+        com.hebi.gallipick.ui.TrashReviewDialogTest,
+        com.hebi.gallipick.ui.CloudAccountExitUiTest,
+        com.hebi.gallipick.ui.Stage6AccessibilityTest#trashConfirmationActionsRemainVisibleWithLargeText,
+        com.hebi.gallipick.ui.Stage6AccessibilityTest#longFileNameIsTruncatedWithoutHidingSelectionAtLargeText,
+        com.hebi.gallipick.ui.ReferenceFilesFilterTest#narrowFilesGridShowsThreePhotoColumnsAndCanSwitchToReadableList,
+        com.hebi.gallipick.ui.ReferenceFilesFilterTest#gridLongPressEntersSelectionAndKeepsTheCornerIndicatorAccessible,
+        com.hebi.gallipick.ui.FileToolbarTest,
+        com.hebi.gallipick.ui.PhotoOcrFilesScreenTest,
+        com.hebi.gallipick.MediaIntegrationTest#photoAnalysisCompletesWhenACatalogRowDisappearsDuringTheBatch,
+        com.hebi.gallipick.MediaIntegrationTest#ocrCompletesWhenACatalogRowDisappearsDuringTheBatch,
+        com.hebi.gallipick.ui.CloudFilesUnifiedTest#cloudSourceCanBeOpenedWithoutDeviceMediaPermission,
         com.hebi.gallipick.ui.CleanupHistoryScreenTest,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable,

@@ -36,7 +36,7 @@ class AdaptiveFilesTest {
         } }
         compose.onNodeWithContentDescription("파일 상세 패널").assertDoesNotExist()
         val original = compose.onNodeWithContentDescription("미디어 파일 목록").fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithText(items.first().displayName).performClick()
+        compose.onNode(galleryFile(items.first().displayName)).performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
         compose.onNodeWithContentDescription("미디어 파일 목록").assertDoesNotExist()
         compose.onNodeWithText("파일 상세").assertDoesNotExist()
@@ -98,17 +98,25 @@ class AdaptiveFilesTest {
         assertTrue("Selection action should not sit on the far edge", select.right - count.left < 350f)
     }
 
-    @Test fun largeTextSelectionSummaryAndTrashActionRemainVisible() {
+    @Test fun largeTextSelectionActionsRemainVisibleInOneRow() {
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(.6f, fontScale = 1.6f)) {
                 Box(Modifier.requiredSize(320.dp, 260.dp)) {
-                    SelectionBar(listOf(media(1)), {}, {})
+                    SelectionBar(listOf(media(1)), {}, {}, uploadToCloud = {}, cloudUploadEnabled = false)
                 }
             }
         } }
         compose.onNodeWithText("1개 선택").assertIsDisplayed()
-        compose.onNodeWithText("해제").assertIsDisplayed()
-        compose.onNodeWithText("휴지통으로").assertIsDisplayed().assertIsEnabled()
+        val clear = compose.onNodeWithText("해제").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val cloud = compose.onNodeWithText("클라우드").assertIsDisplayed().assertIsNotEnabled()
+            .fetchSemanticsNode().boundsInRoot
+        val trash = compose.onNodeWithText("휴지통").assertIsDisplayed().assertIsEnabled()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(clear.right < cloud.left && cloud.right < trash.left)
+        assertEquals(clear.top, cloud.top, 1f)
+        assertEquals(clear.top, trash.top, 1f)
+        assertEquals(clear.bottom, cloud.bottom, 1f)
+        assertEquals(clear.bottom, trash.bottom, 1f)
     }
 
     private fun actions() = FilesScreenActions({}, {}, {}, {}, {}, {}, { _, _ -> }, {})

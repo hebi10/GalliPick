@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -189,6 +192,7 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
     val appName = stringResource(R.string.app_name)
     AlertDialog(
         onDismissRequest = { if (!requestBusy) confirmationOpen = false },
+        shape = RoundedCornerShape(GalliUiMetrics.dialogCorner),
         containerColor = AppSurface,
         titleContentColor = Ink,
         title = { Text(if (scope == CloudExitScope.ACCOUNT) "$appName 회원 탈퇴" else "클라우드 데이터 삭제") },
@@ -201,8 +205,10 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
                         "일반·시크릿 클라우드 사진과 동영상 및 서버 메타데이터가 삭제됩니다. 계정과 구독은 유지됩니다.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text("처리 요청이 접수되면 클라우드 접근이 제한됩니다. 삭제가 완료된 서버 원본은 복구할 수 없으며, 휴대전화에 있는 원본은 유지됩니다.",
-                    color = Ink, style = MaterialTheme.typography.bodyMedium)
+                Text("요청이 접수되면 클라우드 접근이 제한됩니다. 삭제가 완료된 서버 원본은 복구할 수 없습니다.",
+                    color = GalliTone.Caution.colors.accent, style = MaterialTheme.typography.bodyMedium)
+                Text("휴대전화에 있는 원본은 유지됩니다.",
+                    color = GalliTone.Safe.colors.accent, style = MaterialTheme.typography.bodyMedium)
                 when (subscription) {
                     CloudExitSubscriptionState.LOADING -> CircularProgressIndicator(color = Primary)
                     CloudExitSubscriptionState.ACTIVE ->
@@ -260,6 +266,8 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
                 filled = true,
                 enabled = acknowledgePermanent && acknowledgeBilling && !requestBusy
                     && subscription != CloudExitSubscriptionState.LOADING,
+                icon = Icons.Outlined.DeleteOutline.takeIf { exitApi != null },
+                tone = GalliTone.Destructive.takeIf { exitApi != null },
             )
         },
         dismissButton = { TextAction("돌아가기", { if (!requestBusy) confirmationOpen = false }) },

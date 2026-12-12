@@ -100,7 +100,7 @@ fun CleanupResultDialog(
             )
             Surface(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().height(dialogHeight),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(GalliUiMetrics.dialogCorner),
                 color = AppSurface,
                 tonalElevation = 0.dp,
             ) {

@@ -237,7 +237,7 @@ internal fun BillingPlanDetails(plan: CloudBillingPlan, autoRenewing: Boolean?) 
         )
         Text(
             "이용 중",
-            modifier = Modifier.background(Primary, RoundedCornerShape(16.dp))
+            modifier = Modifier.background(Primary, RoundedCornerShape(GalliUiMetrics.buttonCorner))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             color = OnPrimary,
             style = MaterialTheme.typography.labelMedium,

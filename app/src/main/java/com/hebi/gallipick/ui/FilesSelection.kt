@@ -1,14 +1,12 @@
 package com.hebi.gallipick.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -44,7 +42,6 @@ internal fun FilesFooterSummary(
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 internal fun SelectionBar(
     selected: List<MediaItem>,
     clear: () -> Unit,
@@ -56,17 +53,19 @@ internal fun SelectionBar(
     if (selected.isEmpty()) return
     Column(Modifier.fillMaxWidth().galliCardSurface(backgroundColor = Panel).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f).widthIn(min = 96.dp).align(Alignment.CenterVertically)) {
-                Text("${selected.size}개 선택", style = MaterialTheme.typography.titleSmall)
-                Text(bytesLabel(selected.sumOf { it.sizeBytes }), style = MaterialTheme.typography.bodySmall, color = Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${selected.size}개 선택", style = MaterialTheme.typography.titleSmall)
+            Text(bytesLabel(selected.sumOf { it.sizeBytes }), style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("files-selection-actions"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ActionButton("해제", clear, Modifier.weight(1f).fillMaxHeight())
+            if (uploadToCloud != null) {
+                ActionButton("클라우드", uploadToCloud, Modifier.weight(1f).fillMaxHeight(), enabled = cloudUploadEnabled)
             }
-            TextAction("해제", clear, Modifier.align(Alignment.CenterVertically))
-            if (uploadToCloud != null) ActionButton(
-                "클라우드에 보관", uploadToCloud, Modifier.align(Alignment.CenterVertically),
-                enabled = cloudUploadEnabled, icon = Icons.Outlined.CloudUpload,
-            )
-            ActionButton("휴지통으로", trash, Modifier.align(Alignment.CenterVertically), filled = true, icon = Icons.Outlined.DeleteOutline)
+            ActionButton("휴지통", trash, Modifier.weight(1f).fillMaxHeight(), filled = true)
         }
         Text("즐겨찾기·보호 파일 제외 · 휴지통 이동 전 Android 확인", color = Muted, style = MaterialTheme.typography.labelSmall)
         if (clearOnSearchChange) Text("검색 조건이나 저장 위치를 바꾸면 해제됩니다.",

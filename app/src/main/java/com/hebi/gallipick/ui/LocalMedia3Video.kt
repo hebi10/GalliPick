@@ -1,8 +1,10 @@
 package com.hebi.gallipick.ui
 
 import android.content.Context
+import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.view.SurfaceView
+import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +77,12 @@ internal class PreviewPlaybackCoordinator {
     }
 }
 
+internal fun createPagerVideoView(context: Context): TextureView =
+    TextureView(context).apply {
+        // An offscreen page can be laid out without drawing. Give it a buffer before its first draw.
+        setSurfaceTexture(SurfaceTexture(false))
+    }
+
 private class LocalVideoSession(val player: ExoPlayer, private val listener: Player.Listener) {
     var released = false
         private set
@@ -102,9 +110,11 @@ internal fun VideoPreview(
     createPlayer: (Context) -> ExoPlayer = ::createLocalVideoPlayer,
     coordinator: PreviewPlaybackCoordinator? = null,
     controlLabel: String? = null,
+    inPager: Boolean = false,
+    active: Boolean = true,
 ) {
     key(item.uri, item.fingerprint, item.volumeVersion) {
-        VideoPreviewContent(item, modifier, createPlayer, coordinator, controlLabel)
+        VideoPreviewContent(item, modifier, createPlayer, coordinator, controlLabel, inPager, active)
     }
 }
 
@@ -115,6 +125,8 @@ private fun VideoPreviewContent(
     createPlayer: (Context) -> ExoPlayer,
     coordinator: PreviewPlaybackCoordinator?,
     controlLabel: String?,
+    inPager: Boolean,
+    active: Boolean,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -125,6 +137,7 @@ private fun VideoPreviewContent(
     var duration by remember { mutableLongStateOf(0L) }
     var failed by remember(attempt) { mutableStateOf(false) }
     var prepared by remember { mutableStateOf(false) }
+    var firstFrameRendered by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPosition by remember { mutableFloatStateOf(0f) }
@@ -141,6 +154,7 @@ private fun VideoPreviewContent(
         }
         playing = false
         prepared = false
+        firstFrameRendered = false
         scrubbing = false
         coordinator?.release(playbackOwner)
     }
@@ -190,6 +204,10 @@ private fun VideoPreviewContent(
                         .takeIf { it.isFinite() && it > 0f }
                 }
 
+                override fun onRenderedFirstFrame() {
+                    if (session?.player === player) firstFrameRendered = true
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     if (session?.player === player) failed = true
                 }
@@ -210,9 +228,19 @@ private fun VideoPreviewContent(
         }
     }
 
-    LaunchedEffect(session, prepared, started) {
+    LaunchedEffect(session, active) {
         val current = session ?: return@LaunchedEffect
-        while (started && prepared && !current.released) {
+        if (!active) {
+            current.player.pause()
+            coordinator?.release(playbackOwner)
+            playing = false
+            scrubbing = false
+        }
+    }
+
+    LaunchedEffect(session, prepared, started, active) {
+        val current = session ?: return@LaunchedEffect
+        while (active && started && prepared && !current.released) {
             position = current.player.currentPosition.coerceAtLeast(0L)
             delay(250L)
         }
@@ -230,19 +258,31 @@ private fun VideoPreviewContent(
                     session?.let { current ->
                         key(current) {
                             val surfaceSize = videoAspect?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize()
-                            AndroidView(
-                                factory = { SurfaceView(it).also(current.player::setVideoSurfaceView) },
-                                onRelease = { if (!current.released) current.player.clearVideoSurfaceView(it) },
-                                modifier = surfaceSize.semantics { contentDescription = "영상 미리보기: " + item.displayName },
-                            )
+                            val video = surfaceSize.semantics { contentDescription = "영상 미리보기: " + item.displayName }
+                            // TextureView follows the pager's offset and clipping while being swiped.
+                            if (inPager) {
+                                AndroidView(
+                                    factory = { createPagerVideoView(it).also(current.player::setVideoTextureView) },
+                                    onRelease = { if (!current.released) current.player.clearVideoTextureView(it) },
+                                    modifier = video,
+                                )
+                            } else {
+                                AndroidView(
+                                    factory = { SurfaceView(it).also(current.player::setVideoSurfaceView) },
+                                    onRelease = { if (!current.released) current.player.clearVideoSurfaceView(it) },
+                                    modifier = video,
+                                )
+                            }
                         }
                     }
-                    if (!prepared) CircularProgressIndicator(Modifier.semantics { contentDescription = "영상을 여는 중" })
+                    if (!prepared || (inPager && !firstFrameRendered)) {
+                        CircularProgressIndicator(Modifier.semantics { contentDescription = "영상을 여는 중" })
+                    }
                 }
             }
         }
         val actionLabel = if (playing) "일시정지" else "재생"
-        val canControl = started && prepared && !failed
+        val canControl = active && started && prepared && !failed
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(
                 enabled = canControl,

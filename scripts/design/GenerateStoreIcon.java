@@ -15,8 +15,7 @@ import javax.imageio.ImageIO;
  */
 class GenerateStoreIcon {
     private static final int SIZE = 512;
-    private static final int FOREGROUND_SIZE = 470;
-    private static final int OFFSET = (SIZE - FOREGROUND_SIZE) / 2;
+    private static final int AVATAR_SIZE = 432;
 
     public static void main(String[] arguments) throws IOException {
         if (arguments.length != 2) {
@@ -25,17 +24,18 @@ class GenerateStoreIcon {
         final Path source = Path.of(arguments[0]);
         final Path destination = Path.of(arguments[1]);
         final BufferedImage cat = ImageIO.read(source.toFile());
-        if (cat == null || cat.getWidth() != 640 || cat.getHeight() != 640 || !cat.getColorModel().hasAlpha()) {
-            throw new IllegalArgumentException("Expected the existing transparent 640x640 cat illustration");
+        if (cat == null || cat.getWidth() != AVATAR_SIZE || cat.getHeight() != AVATAR_SIZE
+                || !cat.getColorModel().hasAlpha()) {
+            throw new IllegalArgumentException("Expected the transparent 432x432 cat avatar");
         }
         final BufferedImage icon = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB);
         final Graphics2D canvas = icon.createGraphics();
         try {
-            canvas.setColor(new Color(0xCDE6D8));
+            canvas.setColor(new Color(0xECEEF1));
             canvas.fillRect(0, 0, SIZE, SIZE);
             canvas.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             canvas.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            canvas.drawImage(cat, OFFSET, OFFSET, FOREGROUND_SIZE, FOREGROUND_SIZE, null);
+            canvas.drawImage(cat, 0, 0, SIZE, SIZE, null);
         } finally {
             canvas.dispose();
         }

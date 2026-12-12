@@ -791,13 +791,29 @@ internal fun ActionButton(
     enabled: Boolean = true,
     icon: ImageVector? = null,
     labelStyle: TextStyle = MaterialTheme.typography.labelLarge,
+    tone: GalliTone? = null,
 ) {
-    val background = if (filled && enabled) Primary else if (!enabled) Panel else AppSurface
-    val foreground = if (filled && enabled) OnPrimary else if (!enabled) Muted else Ink
+    val colors = tone?.colors
+    val background = when {
+        !enabled -> Panel
+        filled -> colors?.accent ?: Primary
+        else -> AppSurface
+    }
+    val foreground = when {
+        !enabled -> Muted
+        filled -> colors?.onAccent ?: OnPrimary
+        else -> colors?.accent ?: Ink
+    }
+    val outline = when {
+        !enabled -> Line
+        colors != null -> colors.accent
+        filled -> Primary
+        else -> Line
+    }
     val shape = RoundedCornerShape(GalliUiMetrics.buttonCorner)
     Row(
         modifier.heightIn(min = GalliUiMetrics.touchTarget).clip(shape).background(background)
-            .border(BorderStroke(1.dp, if (filled && enabled) Primary else Line), shape)
+            .border(BorderStroke(1.dp, outline), shape)
             .semantics { role = Role.Button }.plainClick(enabled, onClick).padding(horizontal = 15.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,

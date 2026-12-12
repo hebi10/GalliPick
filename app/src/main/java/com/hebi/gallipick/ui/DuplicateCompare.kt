@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -161,7 +162,7 @@ internal fun DuplicateCompareContent(
             )
             Column(Modifier.weight(1f).fillMaxWidth().testTag("duplicate-comparison-content").verticalScroll(comparisonScroll)) {
                 if (!showingAB) {
-                    Text("사본 ${focusedIndex + 1} / ${ordered.size} · 다른 사본을 눌러 비교",
+                    Text("미리 보는 사본 ${focusedIndex + 1} / ${ordered.size} · 다른 사본을 눌러 비교",
                         style = MaterialTheme.typography.bodySmall, color = Muted,
                         modifier = Modifier.padding(bottom = 8.dp))
                     LazyRow(
@@ -174,9 +175,11 @@ internal fun DuplicateCompareContent(
                             val active = focused.uri == item.uri
                             val path = item.relativePath.ifBlank { "기본 폴더" }
                             val status = roles.comparisonLabel(item, selectedUris)
+                            val statusColor = roles.comparisonStatusColor(item, selectedUris)
                             Column(
                                 Modifier.width(cardWidth)
-                                    .border(if (active) 2.dp else 1.dp, if (active) Primary else Line, RoundedCornerShape(10.dp))
+                                    .border(if (active) 2.dp else 1.dp, if (active) Primary else Line,
+                                        RoundedCornerShape(GalliUiMetrics.buttonCorner))
                                     .plainClick(action = {
                                         coordinator.pauseActive()
                                         focusedUri = item.uri
@@ -184,8 +187,8 @@ internal fun DuplicateCompareContent(
                                     .padding(4.dp)
                                     .semantics {
                                         contentDescription = "${item.displayName} 비교 대상"
-                                        stateDescription = "사본 ${index + 1} / ${ordered.size}, $path, " +
-                                            if (active) "현재 보고 있는 파일" else status
+                                        val view = if (active) "현재 미리 보는 파일, " else ""
+                                        stateDescription = "사본 ${index + 1} / ${ordered.size}, $path, $view$status"
                                     },
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -196,7 +199,7 @@ internal fun DuplicateCompareContent(
                                     style = MaterialTheme.typography.bodySmall, color = Muted)
                                 Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) Primary else Muted)
+                                    color = statusColor)
                             }
                         }
                     }
@@ -326,6 +329,13 @@ private fun DuplicateRoles.comparisonLabel(item: MediaItem, selected: Set<String
 }
 
 @Composable
+private fun DuplicateRoles.comparisonStatusColor(item: MediaItem, selected: Set<String>) = when {
+    item.uri !in candidateUris -> GalliTone.Safe.colors.accent
+    item.uri in selected -> GalliTone.Destructive.colors.accent
+    else -> Muted
+}
+
+@Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun DuplicateKeeperActions(
     keeper: MediaItem,
@@ -336,13 +346,13 @@ private fun DuplicateKeeperActions(
     onChooseKeeper: () -> Unit,
     onToggleSelection: () -> Unit,
 ) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Panel) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(GalliUiMetrics.cardCorner), color = Panel) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FlowRow(
                 Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("남길 파일", style = MaterialTheme.typography.titleSmall, color = Ink)
+                Text("남길 파일", style = MaterialTheme.typography.titleSmall, color = GalliTone.Safe.colors.accent)
                 Text(keeper.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
@@ -360,7 +370,7 @@ private fun DuplicateKeeperActions(
                         "이 파일 남기기", onChooseKeeper,
                         Modifier.align(Alignment.CenterVertically)
                             .semantics { contentDescription = "선택 파일 남길 파일로 지정" },
-                        filled = true, enabled = actionsEnabled,
+                        enabled = actionsEnabled, icon = Icons.Outlined.PushPin, tone = GalliTone.Safe,
                     )
                     if (canSelect) Row(
                         Modifier.heightIn(min = GalliUiMetrics.touchTarget)
@@ -399,14 +409,16 @@ private fun DuplicateComparePanel(
     val candidate = item.uri in roles.candidateUris
     val selected = candidate && item.uri in selectedUris
     val folderProtected = item.hasFolderProtection(roles.protectedFolders)
-    Surface(modifier.border(1.dp, Line, RoundedCornerShape(16.dp)).semantics { contentDescription = "$slot 파일 비교 패널" },
-        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+    val shape = RoundedCornerShape(GalliUiMetrics.cardCorner)
+    Surface(modifier.border(1.dp, Line, shape).semantics { contentDescription = "$slot 파일 비교 패널" },
+        shape = shape, color = MaterialTheme.colorScheme.surface) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val metadataBeside = maxWidth >= 560.dp * fontScale.coerceAtMost(1.4f)
             val header: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(roles.comparisonLabel(item, selectedUris), style = MaterialTheme.typography.labelLarge, color = Muted)
+                    Text(roles.comparisonLabel(item, selectedUris), style = MaterialTheme.typography.labelLarge,
+                        color = roles.comparisonStatusColor(item, selectedUris))
                     Text(item.displayName, style = MaterialTheme.typography.titleSmall)
                     Text(item.relativePath.ifBlank { "기본 폴더" }, style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
@@ -471,7 +483,8 @@ internal fun DuplicateFileActions(
     val buttons: @Composable (Modifier) -> Unit = { button ->
         ActionButton(exclusionLabel, onExclude,
             button.semantics { if (actionContext != null) contentDescription = "$actionContext $exclusionLabel" },
-            enabled = actionsEnabled && !folderProtected, labelStyle = MaterialTheme.typography.labelMedium)
+            enabled = actionsEnabled && !folderProtected, labelStyle = MaterialTheme.typography.labelMedium,
+            tone = GalliTone.Safe.takeUnless { item.isProtected || folderProtected })
         ActionButton(openLabel, onOpen,
             button.semantics { if (actionContext != null) contentDescription = "$actionContext $openLabel" },
             icon = Icons.Outlined.OpenInNew, labelStyle = MaterialTheme.typography.labelMedium)

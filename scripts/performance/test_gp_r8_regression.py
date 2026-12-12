@@ -1,10 +1,10 @@
 from copy import deepcopy
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from gp_r8_regression import (
-    PHOTO_A, PHOTO_B, PHOTO_C, VIDEO, DUPLICATE_WORKER, OCR_WORKER,
-    verify_baseline, verify_upgrade, verify_final, verify_original_files, active_video_position, PACKAGE,
+    PHOTO_A, PHOTO_B, PHOTO_C, VIDEO, VIDEO_THUMBNAIL, DUPLICATE_WORKER, OCR_WORKER,
+    verify_baseline, verify_upgrade, verify_final, verify_original_files, active_video_position, run_ocr, PACKAGE,
 )
 
 
@@ -23,12 +23,25 @@ def baseline():
 
 
 class RegressionEvidenceTest(TestCase):
+    def test_ocr_benchmark_opens_search_and_selects_the_ocr_scope(self):
+        with patch('gp_r8_regression.tap', side_effect=lambda *labels, **_: labels[0]) as tap, \
+                patch('gp_r8_regression.wait_label') as wait_label, patch('gp_r8_regression.time.sleep'):
+            run_ocr()
+        self.assertEqual(tap.call_args_list, [
+            call('파일'), call('파일 검색'), call('검색 범위 변경', '사진 속 글자'), call('사진 속 글자'),
+            call('파일 검색 닫기'), call('사진 글자 분석 시작', '사진 다시 분석', '미분석·실패 사진 다시 분석', enabled=True),
+        ])
+        wait_label.assert_called_with('사진 다시 분석', '미분석·실패 사진 다시 분석', seconds=120)
+
     def test_video_requires_the_full_screen_gallery_and_enabled_playback_with_positive_progress(self):
         def node(text, enabled="true", package=PACKAGE):
             return f'<node package="{package}" text="{text}" enabled="{enabled}" bounds="[0,0][20,30]" />'
-        valid = node(VIDEO) + node("뒤로") + node("세부정보") + node("일시정지") + node("0:02 / 0:20")
+        thumbnail = (f'<node package="{PACKAGE}" checkable="true" checked="true">'
+                     f'<node package="{PACKAGE}" content-desc="{VIDEO_THUMBNAIL}" /></node>')
+        valid = thumbnail + node("뒤로") + node("세부정보") + node("일시정지") + node("0:02 / 0:20")
         self.assertEqual(active_video_position("<hierarchy>" + valid + "</hierarchy>"), 2)
         for invalid in (valid.replace(VIDEO, "other.mp4"), valid.replace("일시정지", "재생"),
+                        valid.replace('checked="true"', 'checked="false"'),
                         valid.replace(node("뒤로") + node("세부정보"), node("미리보기 닫기")),
                         valid.replace(node("세부정보"), ""),
                         valid.replace("0:02 / 0:20", "0:00 / 0:20"),

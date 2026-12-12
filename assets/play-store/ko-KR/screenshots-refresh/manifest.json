@@ -1,0 +1,107 @@
+{
+  "app": "GalliPick",
+  "locale": "ko-KR",
+  "screenshot_source_commit": "e4ea548da55b8aa1305ee79e4122d314768c400d",
+  "screenshot_source_workflow_run": "48716971077",
+  "provenance": "Genuine Android emulator screenshots with test media and Korean title framing.",
+  "source_screens": [
+    "home",
+    "gallery-video",
+    "duplicates",
+    "comparison",
+    "date-results",
+    "large-files",
+    "cloud-library",
+    "trash-review"
+  ],
+  "screenshots": [
+    {
+      "file": "01-home.png",
+      "source": "home.png",
+      "source_sha256": "061828551ec2fec4c7d32b874d014e488dc3e7301ef0bffc5221a7e567b99f41",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "aabbb5b846d1e2ee3ffc59605451d4f1019ef85d7106da36ec75f7082ce8c851",
+      "alt": "갤러리픽 홈의 정리 도구와 기기 저장공간. 차콜 베레모 고양이가 폴더를 들고 있습니다."
+    },
+    {
+      "file": "02-gallery-video.png",
+      "source": "gallery-video.png",
+      "source_sha256": "6fe3ebad3bcab549f50b37d3d62ff00b182ea1e9ca113ad07993a90838db13a6",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "500d6ae57db41c4053df93ae559c8ce44d9f74cd61d02d86d7e1e36d08a0323e",
+      "alt": "전체 화면 뷰어에서 바닷가 영상이 재생되며 하단에 다른 사진과 영상 썸네일이 보입니다."
+    },
+    {
+      "file": "03-duplicates.png",
+      "source": "duplicates.png",
+      "source_sha256": "a9a1a7de8b2d2de2cf654318dba1acb2648492f33eeff402fa35b5a6c39d10c5",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "63e49c376c04553927a647252cad88b1755163e0a21682fc8329875a0bd52e67",
+      "alt": "중복 검사 결과에 같은 사진과 영상의 묶음 및 정리 후보가 표시됩니다."
+    },
+    {
+      "file": "04-comparison.png",
+      "source": "comparison.png",
+      "source_sha256": "62bc98a5d6d6a7eff1f840b83ffd3b14a73e42b54fa06df64fc67d23505b828d",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "81667430a3288061daf55f281174a0d2a741eb62da8716b5e86dd98e75c59bb3",
+      "alt": "중복 동영상을 비교하는 화면에 현재 재생 영상과 남길 파일, 정리 후보가 보입니다."
+    },
+    {
+      "file": "05-date-results.png",
+      "source": "date-results.png",
+      "source_sha256": "65d651778e75fec464194d730a8d152d4149c04aec4c9214bfd127c0090079eb",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "d9e3da3968ec6fa89409996732f8e501ce00dd561c181d2909db24858511ae93",
+      "alt": "촬영 날짜 조건이 표시된 파일 탭에 해당 기간의 사진과 영상만 나타납니다."
+    },
+    {
+      "file": "06-large-files.png",
+      "source": "large-files.png",
+      "source_sha256": "b39b9e8995d54c59107a6c43a9f9023d5ed0ff2c1795c97dfb65e26b4c0c3fc9",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "e018156b7799e04bbde59c995fa1ebba490217963da47b438ed5125042dac398",
+      "alt": "파일 크기 내림차순 목록에 서로 다른 용량의 파일과 영상 썸네일이 보입니다."
+    },
+    {
+      "file": "07-cloud-library.png",
+      "source": "cloud-library.png",
+      "source_sha256": "d806a4667e4ebc1748b99eddce86926f0b74a40a6e13a2c35dfad804309ed8a2",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "9bb4afa451c7cceae02c32239c1785662820910aee26dbdd9b43e94d7fbbe708",
+      "alt": "클라우드 내 보관함에서 보관한 사진과 영상 및 각 썸네일을 확인할 수 있습니다."
+    },
+    {
+      "file": "08-trash-review.png",
+      "source": "trash-review.png",
+      "source_sha256": "6b274e0d3814ebeb47d3cc94f65c37a4f27cdcf640dc28f5012281177914ba5e",
+      "dimensions": [
+        1350,
+        2400
+      ],
+      "sha256": "a1328d79dc902b7eaa63fbae393e27e3188440da15547d612056118b6fbd14c0",
+      "alt": "휴지통 이동 확인창에 이동 대상의 개수와 용량, 남김 항목이 보입니다."
+    }
+  ]
+}

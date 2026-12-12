@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
@@ -359,7 +360,12 @@ internal fun ABPhotoComparison(
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall, color = Muted)
                             statusLabel?.invoke(item)?.let { status ->
-                                Text(status, style = MaterialTheme.typography.labelMedium, color = Ink)
+                                val statusColor = when {
+                                    selected -> GalliTone.Destructive.colors.accent
+                                    !canSelect(item) -> GalliTone.Safe.colors.accent
+                                    else -> Muted
+                                }
+                                Text(status, style = MaterialTheme.typography.labelMedium, color = statusColor)
                             }
                         }
                         Text("${item.width} × ${item.height}", style = MaterialTheme.typography.bodySmall)
@@ -394,7 +400,7 @@ internal fun ABPhotoComparison(
                                     "이 파일 남기기",
                                     { onChooseKeeper(item) },
                                     button.semantics { contentDescription = "$slot 이 파일 남기기" },
-                                    enabled = allowEditing,
+                                    enabled = allowEditing, icon = Icons.Outlined.PushPin, tone = GalliTone.Safe,
                                 )
                             } else {
                                 TextButton(onClick = { onChooseKeeper(item) }, enabled = allowEditing, modifier = button) {

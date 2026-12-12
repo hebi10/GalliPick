@@ -148,10 +148,10 @@ class GalliDesignSystemTest {
         compose.setContent {
             Row {
                 GalliPickTheme(AppThemeMode.LIGHT) {
-                    GalliBrandMark(Modifier.size(48.dp).testTag("mono-cat-light"))
+                    GalliBrandMark(Modifier.size(34.dp).testTag("mono-cat-light"))
                 }
                 GalliPickTheme(AppThemeMode.DARK) {
-                    GalliBrandMark(Modifier.size(48.dp).testTag("mono-cat-dark"))
+                    GalliBrandMark(Modifier.size(34.dp).testTag("mono-cat-dark"))
                 }
             }
         }
@@ -183,7 +183,7 @@ class GalliDesignSystemTest {
         val resources = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
             .targetContext.resources
         val bitmap = android.graphics.BitmapFactory.decodeResource(
-            resources, com.hebi.gallipick.R.drawable.gp_brand_cat_face,
+            resources, com.hebi.gallipick.R.drawable.gp_cat_avatar_header,
         )
         try {
             assertEquals(192, bitmap.width)

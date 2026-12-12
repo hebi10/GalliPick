@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -110,6 +111,7 @@ class NativeScreenCaptureTest {
     private val arguments = InstrumentationRegistry.getArguments()
     private val profile = (arguments.getString("captureProfile") ?: "viewport")
         .replace(Regex("[^A-Za-z0-9_-]"), "_")
+    private val storeListingProfile = profile == "store-listing"
     private val captureTheme = when (arguments.getString("captureTheme")?.lowercase()) {
         "dark" -> AppThemeMode.DARK
         else -> AppThemeMode.LIGHT
@@ -136,13 +138,14 @@ class NativeScreenCaptureTest {
 
     @Test fun captureRealActivityWithExampleMedia() {
         val playStoreProfile = profile == "play-store" || profile == "stabilization"
-        if (playStoreProfile) {
+        if (playStoreProfile || storeListingProfile) {
             check(!app.resources.getBoolean(R.bool.gallipick_ads_enabled) &&
                 !app.resources.getBoolean(R.bool.gallipick_ads_preview)) {
                 "Play Store captures require a build with ads and ad previews disabled."
             }
-            check(app.cloudAccount?.session?.available == true && app.cloudAccount?.session?.account?.value == null) {
-                "Play Store captures require a configured, signed-out cloud session."
+            check(app.cloudAccount?.session?.account?.value == null &&
+                (!playStoreProfile || app.cloudAccount?.session?.available == true)) {
+                "Play Store captures must not use a signed-in account."
             }
             grantMediaAccess()
             runBlocking {
@@ -163,7 +166,7 @@ class NativeScreenCaptureTest {
             outputDirectory
             // createEmptyComposeRule does not launch an activity before permissions/fixtures exist.
             recordStage("grant-media-access")
-            if (!playStoreProfile) grantMediaAccess()
+            if (!playStoreProfile && !storeListingProfile) grantMediaAccess()
             prefs.edit().remove("default_filter").putString("theme_mode", captureTheme.name)
                 .putBoolean("file_list_view", false).commit()
             recordStage("seed-example-media")
@@ -184,6 +187,10 @@ class NativeScreenCaptureTest {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             recordStage("await-initial-catalog")
             awaitCatalog()
+            if (storeListingProfile) {
+                captureStoreListingScreens()
+                return
+            }
             if (playStoreProfile) {
                 capturePlayStoreScreens()
                 if (profile == "stabilization") captureStabilizationStates()
@@ -208,7 +215,8 @@ class NativeScreenCaptureTest {
                 )
                 val galleryOrigin = gallery.fetchSemanticsNode().boundsInRoot.topLeft
                 val tiles = compose.onAllNodes(
-                    SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and hasText("EXAMPLE_", substring = true),
+                    SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and
+                        (hasContentDescription("EXAMPLE_", substring = true) or hasText("EXAMPLE_", substring = true)),
                 ).fetchSemanticsNodes()
                 val first = tiles[0].boundsInRoot.center - galleryOrigin
                 val second = tiles[1].boundsInRoot.center - galleryOrigin
@@ -287,15 +295,15 @@ class NativeScreenCaptureTest {
             compose.onNodeWithText("휴지통이 비어 있습니다").assertIsDisplayed()
             saveViewport("05c-trash-empty-real-activity")
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            compose.onNodeWithText("화면 테마").assertIsDisplayed()
+            compose.onNodeWithText("화면 테마").performScrollTo().assertIsDisplayed()
 
             captureDetail("06-files-size-descending") {
                 navigate("파일")
-                chooseSort("용량 큰 순")
+                chooseSort("촬영일", "파일 크기")
             }
             captureDetail("07-files-video-duration-descending") {
                 navigate("파일")
-                chooseSort("영상 긴 순")
+                chooseSort("파일 크기", "동영상 길이")
             }
             captureDetail("08-files-filter-dialog") {
                 navigate("파일")
@@ -379,6 +387,124 @@ class NativeScreenCaptureTest {
             finish("write-manifest") { writeManifest(testFailure) }
             if (testFailure == null) finalizationFailure?.let { throw it }
         }
+    }
+
+    private fun captureStoreListingScreens() {
+        val sampleUris = created.mapTo(hashSetOf()) { it.toString() }
+        val videoSamples = fixtureSamples.filter {
+            it.kind == MediaKind.VIDEO && it.name != Stage7aFixtureMedia.STORE_PORTRAIT_VIDEO_NAME
+        }
+        val videoUris = videoSamples.mapTo(hashSetOf()) { it.uri.toString() }
+        check(runBlocking { app.repository.media.first().all { it.uri in sampleUris } }) {
+            "Store captures may only show media inserted by the test."
+        }
+
+        compose.onNodeWithText("갤러리픽").assertIsDisplayed()
+        saveViewport("01-home")
+
+        navigate("파일")
+        val galleryVideo = Stage7aFixtureMedia.STORE_PORTRAIT_VIDEO_NAME
+        val original = hasContentDescription(galleryVideo) or hasText(galleryVideo)
+        compose.onNode(
+            hasContentDescription("미디어 파일 목록") or hasContentDescription("기기와 클라우드 미디어 파일 목록"),
+        ).performScrollToNode(original)
+        awaitStoreThumbnails()
+        compose.onNode(original).performClick()
+        compose.onAllNodesWithTag("media-gallery-pager").onFirst().assertIsDisplayed()
+        compose.onAllNodesWithTag("media-gallery-thumbnails").onFirst().assertIsDisplayed()
+        awaitStoreThumbnails(minimumReady = 2)
+        captureStorePlayback("02-video-viewer", setOf(galleryVideo))
+        compose.onNodeWithContentDescription("뒤로").performClick()
+
+        navigate("정리")
+        compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").performScrollTo().performClick()
+        compose.onNodeWithText("검사 시작").performScrollTo().performClick()
+        val videoGroupIndex = runBlocking {
+            withTimeout(90_000) {
+                app.repository.scan.first { it.phase == ScanPhase.COMPLETE }
+                val groups = app.repository.duplicates.first { groups -> groups.any { group ->
+                    group.items.mapTo(hashSetOf()) { it.uri } == videoUris
+                } }
+                groups.indexOfFirst { group -> group.items.mapTo(hashSetOf()) { it.uri } == videoUris } + 1
+            }
+        }
+        val compareVideo = hasContentDescription("중복 묶음 $videoGroupIndex 비교")
+        compose.onNodeWithContentDescription("중복 파일 목록").performScrollToNode(compareVideo)
+        compose.onNode(compareVideo).assertIsDisplayed()
+        awaitStoreThumbnails()
+        saveViewport("03-duplicates")
+        compose.onNode(compareVideo).performClick()
+        compose.onNodeWithContentDescription("선택 파일 파일 비교 패널").assertIsDisplayed()
+        awaitStoreThumbnails()
+        captureStorePlayback("04-comparison", videoSamples.mapTo(hashSetOf()) { it.name }, comparison = true)
+        compose.onNodeWithContentDescription("비교 닫기").performClick()
+        compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
+
+        navigate("파일")
+        compose.onNodeWithContentDescription("파일 조건 선택").performClick()
+        compose.onNodeWithText("최근 7일").performScrollTo().performClick()
+        compose.onNodeWithText("필터 적용").performClick()
+        compose.onNodeWithText("조건 지우기").assertIsDisplayed()
+        awaitStoreThumbnails()
+        saveViewport("05-date-filter")
+        compose.onNodeWithText("조건 지우기").performClick()
+
+        chooseSort("촬영일", "파일 크기")
+        compose.onNodeWithText("용량 큰 순", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("파일 추가 작업").performClick()
+        compose.onNodeWithText("목록 보기").performClick()
+        awaitStoreThumbnails()
+        saveViewport("06-large-files")
+
+        navigate("정리")
+        compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").performScrollTo().performClick()
+        val selectCandidates = hasContentDescription("중복 묶음 $videoGroupIndex 후보 선택")
+        compose.onNodeWithContentDescription("중복 파일 목록").performScrollToNode(selectCandidates)
+        compose.onNode(selectCandidates).performClick()
+        compose.onNodeWithText("선택한 ${videoSamples.size - 1}개 휴지통으로 이동").performClick()
+        compose.onNodeWithText("휴지통 이동 확인").assertIsDisplayed()
+        compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
+        awaitStoreThumbnails(minimumReady = 1)
+        saveViewport("08-trash")
+        compose.onNodeWithText("취소").performClick()
+        assertTrue("Seven store listing scenes must be captured", captures.length() == 7)
+    }
+
+    private fun awaitStoreThumbnails(minimumReady: Int = 3) {
+        compose.waitUntil(timeoutMillis = 25_000) {
+            compose.onAllNodesWithTag("media-thumbnail-ready", useUnmergedTree = true)
+                .fetchSemanticsNodes().size >= minimumReady &&
+                listOf("미리보기 불러오는 중", "미리보기 없음").all { placeholder ->
+                    compose.onAllNodesWithContentDescription(placeholder, useUnmergedTree = true)
+                        .fetchSemanticsNodes().isEmpty()
+                }
+        }
+    }
+
+    private fun captureStorePlayback(screen: String, sampleNames: Set<String>, comparison: Boolean = false) {
+        fun playbackAction(label: String) = if (comparison) hasContentDescription("선택 파일 영상 $label")
+            else hasText(label)
+
+        val play = playbackAction("재생")
+        compose.waitUntil(timeoutMillis = 25_000) {
+            compose.onAllNodes(play).fetchSemanticsNodes()
+                .any { !it.config.contains(SemanticsProperties.Disabled) }
+        }
+        compose.onNode(play).performClick()
+        val pause = playbackAction("일시정지")
+        compose.waitUntil(timeoutMillis = 12_000) {
+            compose.onAllNodes(pause).fetchSemanticsNodes().isNotEmpty() &&
+                listOf("0:01 /", "0:02 /").any { elapsed ->
+                    compose.onAllNodesWithText(elapsed, substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+        }
+        compose.onNode(pause).performClick()
+        compose.onNodeWithContentDescription("영상을 여는 중").assertDoesNotExist()
+        compose.onNodeWithText("영상을 재생할 수 없습니다.", substring = true).assertDoesNotExist()
+        val surface = sampleNames.map { hasContentDescription("영상 미리보기: $it") }.reduce { a, b -> a or b }
+        val frame = compose.onNode(surface, useUnmergedTree = true).assertIsDisplayed()
+            .fetchSemanticsNode().boundsInWindow
+        saveViewport(screen, Rect(frame.left.toInt(), frame.top.toInt(), frame.right.toInt(), frame.bottom.toInt()))
     }
 
     private fun capturePlayStoreScreens() {
@@ -654,7 +780,7 @@ class NativeScreenCaptureTest {
     }
 
     private fun seedExampleMedia() {
-        fixtureSamples += Stage7aFixtureMedia.seed(app, instrumentation.context.assets)
+        fixtureSamples += Stage7aFixtureMedia.seed(app, instrumentation.context.assets, storeListingProfile)
         created += fixtureSamples.map { it.uri }
         runBlocking {
             fixtureSamples.filter { it.protected }.forEach { sample ->
@@ -679,9 +805,12 @@ class NativeScreenCaptureTest {
         awaitCatalog()
     }
 
-    private fun chooseSort(label: String) {
-        compose.onNodeWithContentDescription("정렬 기준 선택").performClick()
+    private fun chooseSort(current: String, label: String) {
+        compose.onNodeWithContentDescription("파일 조건 선택").performClick()
+        compose.onNodeWithText("$current  ▾").performScrollTo().performClick()
         compose.onNodeWithText(label).performScrollTo().performClick()
+        compose.onNodeWithText("내림차순").performScrollTo().performClick()
+        compose.onNodeWithText("필터 적용").performClick()
         compose.waitForIdle()
     }
 
@@ -704,8 +833,9 @@ class NativeScreenCaptureTest {
         val mediaList = hasContentDescription("미디어 파일 목록") or
             hasContentDescription("기기와 클라우드 미디어 파일 목록")
         val examplePhoto = "EXAMPLE_scene_20.jpg"
-        compose.onNode(mediaList).performScrollToNode(hasText(examplePhoto))
-        compose.onNodeWithText(examplePhoto).performClick()
+        val photoTile = hasContentDescription(examplePhoto) or hasText(examplePhoto)
+        compose.onNode(mediaList).performScrollToNode(photoTile)
+        compose.onNode(photoTile).performClick()
         compose.onAllNodesWithTag("media-gallery-pager").onFirst().assertIsDisplayed()
         compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
@@ -768,7 +898,7 @@ class NativeScreenCaptureTest {
         }
     }
 
-    private fun saveViewport(name: String) {
+    private fun saveViewport(name: String, videoFrame: Rect? = null) {
         recordStage("capture-$name")
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
@@ -798,14 +928,40 @@ class NativeScreenCaptureTest {
         try {
             // Also reject an ANR that appeared between the preflight and the raw screenshot.
             assertSystemUiAnrAbsent(name)
+            if (videoFrame != null) requireStoreVideoPixels(bitmap, videoFrame)
             File(outputDirectory, filename).outputStream().use {
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
             captures.put(JSONObject().put("screen", name).put("file", filename)
-                .put("widthPixels", bitmap.width).put("heightPixels", bitmap.height))
+                .put("widthPixels", bitmap.width).put("heightPixels", bitmap.height).apply {
+                    if (videoFrame != null) put("renderedVideoFrame", true)
+                })
             Log.i("NativeScreenCapture", "Saved $filename ${bitmap.width}x${bitmap.height}")
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    private fun requireStoreVideoPixels(bitmap: Bitmap, frame: Rect) {
+        check(frame.width() >= 100 && frame.height() >= 60 &&
+            frame.left >= 0 && frame.top >= 0 && frame.right <= bitmap.width && frame.bottom <= bitmap.height) {
+            "The rendered video must have a visible area in the captured window: $frame."
+        }
+        // Sample the center of the actual SurfaceView, excluding legitimate side letterboxing.
+        val colorBuckets = mutableSetOf<Int>()
+        var nonBlack = 0
+        for (y in 3..9) {
+            for (x in 3..9) {
+                val pixel = bitmap.getPixel(frame.left + frame.width() * x / 12, frame.top + frame.height() * y / 12)
+                val red = Color.red(pixel)
+                val green = Color.green(pixel)
+                val blue = Color.blue(pixel)
+                if (maxOf(red, green, blue) > 20) nonBlack++
+                colorBuckets += red / 32 * 64 + green / 32 * 8 + blue / 32
+            }
+        }
+        check(nonBlack >= 42 && colorBuckets.size >= 5) {
+            "The Android screenshot does not contain the rendered coastal scene."
         }
     }
 
@@ -887,7 +1043,7 @@ class NativeScreenCaptureTest {
             .put("fontScale", app.resources.configuration.fontScale)
             .put("densityDpi", app.resources.configuration.densityDpi)
             .put("captureMethod", "UiAutomation.takeScreenshot: full Android viewport")
-            .put("fixture", "stage7a-rich-media-v1")
+            .put("fixture", if (storeListingProfile) "store-listing-coastal-media-v1" else "stage7a-rich-media-v1")
             .put("fixtureKind", "test-owned decoded JPEG/PNG and playable MP4; procedural scenes")
             .put("photos", fixtureSamples.count { it.kind == MediaKind.PHOTO })
             .put("videos", fixtureSamples.count { it.kind == MediaKind.VIDEO })

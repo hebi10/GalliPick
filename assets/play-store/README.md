@@ -1,4 +1,12 @@
-# GalliPick 한국어 Google Play 이미지 · v0.2.7 (2026-11-08)
+# 갤러리픽 한국어 Google Play 이미지
+
+## 0.2.42용 휴대전화 스크린샷 8장
+
+새 세트와 파일별 출처·해시·대체 텍스트를 [screenshots-refresh](ko-KR/screenshots-refresh/manifest.json)에 보관합니다. 원본은 커밋 `e4ea548`의 [Android 캡처](https://github.com/hebi10/GalliPick/actions/runs/48716971077)에서 확인할 수 있습니다. 스토어 전용 갤러리에서 영상 뷰어와 중복 비교의 실제 렌더링 프레임을 확인했습니다.
+
+이 세트를 적용할 때는 기존 승인 절차의 `screenshots_only`를 사용해 한국어 휴대전화 스크린샷 8장만 대상으로 지정합니다.
+
+## 기존 용량·필터 소개 세트 · v0.2.7 (2026-11-08)
 
 이번 등록용 이미지 세트는 Google Play 휴대전화 설명 이미지 **8장**(1350 × 2400, RGB PNG)과 대표 그래픽 **1장**(1024 × 500, RGB PNG)입니다.
 

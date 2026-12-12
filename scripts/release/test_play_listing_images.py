@@ -4,6 +4,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import play_listing_images as listing
 
@@ -70,6 +71,40 @@ class PlayListingImagesTest(unittest.TestCase):
     def test_does_not_use_unapproved_package_name(self):
         self.assertEqual(listing.PACKAGE, 'com.hebi.gallipick')
         self.assertEqual(listing.LANGUAGE, 'ko-KR')
+
+    def test_validates_phone_only_manifest_with_source_and_alt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            metadata = []
+            header = (b'\x89PNG\r\n\x1a\n' + b'\0\0\0\x0dIHDR'
+                      + struct.pack('>II', 1350, 2400) + bytes([8, 2]))
+            for filename, scene in zip(listing.REFRESH_SCREENSHOTS, listing.REFRESH_SCREENS):
+                (directory / filename).write_bytes(header)
+                metadata.append({'file': filename, 'source': scene + '.png',
+                                 'sha256': hashlib.sha256(header).hexdigest(), 'alt': '갤러리픽 앱 화면'})
+            manifest_path = directory / 'manifest.json'
+            manifest = {'screenshots': metadata, 'source_screens': listing.REFRESH_SCREENS,
+                        'screenshot_source_commit': 'a' * 40, 'screenshot_source_workflow_run': '12345'}
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            self.assertEqual(len(listing.validate(directory, screenshots_only=True)), 8)
+            metadata[0]['alt'] = ' '
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'alternative text'):
+                listing.validate(directory, screenshots_only=True)
+
+    def test_phone_only_does_not_touch_feature_graphic_or_restart_review(self):
+        ids = [str(index) for index in range(8)]
+        api_responses = [{'id': 'edit'}, {}, {'images': [{'id': image_id} for image_id in ids]},
+                         {'id': 'edit'}, {'id': 'readback'},
+                         {'images': [{'id': image_id} for image_id in ids]}, {}]
+        with patch.object(listing, 'api', side_effect=api_responses) as api, \
+                patch.object(listing, 'upload', side_effect=ids) as upload:
+            listing.apply(Path('.'), 'fixture', screenshots_only=True)
+        endpoints = [call.args[2] for call in api.call_args_list]
+        self.assertTrue(all('featureGraphic' not in endpoint for endpoint in endpoints))
+        self.assertTrue(any(endpoint.endswith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW')
+                            for endpoint in endpoints))
+        self.assertEqual([call.args[3].name for call in upload.call_args_list], listing.REFRESH_SCREENSHOTS)
 
 
 if __name__ == '__main__':
