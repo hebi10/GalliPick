@@ -52,6 +52,7 @@ jobs:
         com.hebi.gallipick.ui.MediaGalleryViewerTest,
         com.hebi.gallipick.ui.AdaptiveFilesTest,
         com.hebi.gallipick.ui.TrashReviewDialogTest,
+        com.hebi.gallipick.MediaIntegrationTest#resumeRevalidatesTheReviewedGroupBeforeRestoringPhotoChoices,
         com.hebi.gallipick.ui.CloudAccountExitUiTest,
         com.hebi.gallipick.ui.Stage6AccessibilityTest#trashConfirmationActionsRemainVisibleWithLargeText,
         com.hebi.gallipick.ui.Stage6AccessibilityTest#longFileNameIsTruncatedWithoutHidingSelectionAtLargeText,

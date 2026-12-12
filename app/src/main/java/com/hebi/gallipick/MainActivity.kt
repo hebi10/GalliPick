@@ -220,6 +220,7 @@ class MainActivity : ComponentActivity() {
             pending?.let { request ->
                 TrashReviewDialog(
                     moving = request.items, kept = request.kept, restore = request.restore, excluded = request.excluded,
+                    groupCount = request.safetyGroups.size + request.similarSafetyGroups.size,
                     onDismiss = trashReview::dismissReview,
                     onProceed = {
                         trashReview.proceed(isResumed) { items, restore ->
