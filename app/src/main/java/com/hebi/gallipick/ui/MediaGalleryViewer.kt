@@ -122,11 +122,24 @@ internal fun MediaGalleryViewer(
                         TextAction("세부정보", { onShowDetails(activeEntry) })
                     }
                     if (canSwitchSource) {
-                        TextAction(
-                            if (showCloudOriginal) "기기 원본" else "클라우드 원본",
-                            { showCloudOriginal = !showCloudOriginal },
-                            Modifier.align(Alignment.End).padding(end = 8.dp),
-                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                when {
+                                    !showCloudOriginal -> "기기에서 보는 중"
+                                    offline -> "클라우드 · 오프라인"
+                                    else -> "클라우드 원본 선택됨"
+                                },
+                                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Muted,
+                            )
+                            TextAction(
+                                if (showCloudOriginal) "기기 원본 열기" else "클라우드 원본 열기",
+                                { showCloudOriginal = !showCloudOriginal },
+                            )
+                        }
                     }
                     HorizontalPager(
                         state = pager,

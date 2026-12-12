@@ -97,7 +97,7 @@ class ReferenceFilesFilterTest {
         assertTrue("Reference media grid should show 3 photos per row", a.left < b.left && b.left < c.left)
         assertTrue("First three selections should share a grid row", kotlin.math.abs(a.top - c.top) < 1f)
         compose.onNodeWithContentDescription("파일 목록 요약").assertExists()
-        compose.onNodeWithText("현재 결과 7개 선택").performClick()
+        compose.onNodeWithText("선택 가능 7개").performClick()
         compose.runOnIdle { assertEquals(items, bulkSelected) }
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("목록 보기").performClick()

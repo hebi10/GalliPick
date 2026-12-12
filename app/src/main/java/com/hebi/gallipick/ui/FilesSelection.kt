@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -16,9 +17,19 @@ import com.hebi.gallipick.domain.SelectionPolicy
 @Composable
 internal fun FilesFooterSummary(
     summary: String,
+    visible: List<MediaItem>,
+    cloudOnlyCount: Int,
     selectable: List<MediaItem>,
     selectAll: (List<MediaItem>) -> Unit,
 ) {
+    val exclusions = remember(visible, cloudOnlyCount) {
+        buildList {
+            if (visible.any { it.isFavorite }) add("즐겨찾기")
+            if (visible.any { it.isProtected }) add("보호 파일")
+            if (visible.any { it.isTrashed }) add("휴지통")
+            if (cloudOnlyCount > 0) add("클라우드 전용")
+        }.joinToString(" · ")
+    }
     Column {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -32,7 +43,13 @@ internal fun FilesFooterSummary(
                 modifier = Modifier.weight(1f, fill = false)
                     .semantics { contentDescription = "파일 목록 요약" },
             )
-            if (selectable.isNotEmpty()) TextAction("현재 결과 ${selectable.size}개 선택", { selectAll(selectable) })
+            if (selectable.isNotEmpty()) TextAction(
+                "선택 가능 ${selectable.size}개", { selectAll(selectable) },
+                Modifier.semantics { contentDescription = "선택 가능한 파일 ${selectable.size}개 모두 선택" },
+            )
+        }
+        if (exclusions.isNotEmpty()) {
+            Text("선택 제외 · $exclusions", style = MaterialTheme.typography.bodySmall, color = Muted)
         }
         if (selectable.size == SelectionPolicy.MAX_SELECTION_SIZE) {
             Text("한 번에 최대 ${SelectionPolicy.MAX_SELECTION_SIZE}개까지 선택할 수 있습니다.",

@@ -191,7 +191,7 @@ private fun UnifiedMediaTile(
     val local = entry.device
     if (local != null) {
         MediaTile(
-            item = local,
+            item = if (entry.useCloudMetadata) local.copy(displayName = entry.displayName) else local,
             selected = local.uri in selected && sourceFilter != GallerySourceFilter.CLOUD,
             toggle = { toggleDevice(local.uri) },
             onOpen = { openEntry(entry) },

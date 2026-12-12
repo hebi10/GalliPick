@@ -44,7 +44,11 @@ import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudSubscriptionStorageUsage
 import com.hebi.gallipick.data.cloud.isCloudStorageAccessDenied
 import com.hebi.gallipick.domain.CleanupHistoryAction
+import com.hebi.gallipick.domain.DuplicateReviewPolicy
+import com.hebi.gallipick.domain.ScanPhase
 import com.hebi.gallipick.domain.MediaFilter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoReviewInboxPolicy
 import com.hebi.gallipick.domain.SortDirection
@@ -91,7 +95,7 @@ internal fun HomeScreen(
                         Modifier.weight(1.1f),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        HomeWelcome(cleanup)
+                        HomeWelcome(state, cleanup, duplicates)
                         permissionNotice()
                         HomeStorageSummary(state, cloudStorage, showBreakdown = true)
                     }
@@ -101,7 +105,7 @@ internal fun HomeScreen(
                     )
                 }
             } else {
-                HomeWelcome(cleanup)
+                HomeWelcome(state, cleanup, duplicates)
                 permissionNotice()
                 if (wide) {
                     Row(
@@ -159,7 +163,36 @@ private fun HomePermissionNotice(requestAccess: () -> Unit, openPermissionSettin
 }
 
 @Composable
-private fun HomeWelcome(cleanup: () -> Unit) {
+private fun HomeWelcome(state: AppUiState, cleanup: () -> Unit, duplicates: () -> Unit) {
+    val completed = state.catalogAvailability == MediaCatalogAvailability.READY &&
+        state.scan.phase == ScanPhase.COMPLETE
+    val summary = remember(completed, state.duplicates, state.items, state.duplicateKeepers, state.protectedFolders) {
+        mutableStateOf<Pair<Int, Long>?>(null)
+    }
+    LaunchedEffect(summary) {
+        if (completed) {
+            summary.value = withContext(Dispatchers.Default) {
+                if (state.duplicates.isEmpty()) return@withContext 0 to 0L
+                val eligible = DuplicateReviewPolicy.candidates(
+                    state.duplicates, state.items, state.duplicateKeepers, state.protectedFolders,
+                )
+                eligible.size to duplicateBytes(eligible)
+            }
+        }
+    }
+    val result = summary.value
+    val headingText = when {
+        result == null -> "사진과 영상을\n깔끔하게 정리"
+        result.first == 0 -> "중복 정리 후보 없음"
+        else -> "중복 정리 후보 ${result.first}개"
+    }
+    val description = when {
+        result == null -> "정리 도구에서 남길 파일을 직접 고르세요."
+        result.first == 0 -> "최근 검사에서 정리할 수 있는 사본이 없습니다."
+        else -> "최근 검사 기준 · 후보 용량 ${bytesLabel(result.second)}"
+    }
+    val actionText = if (result == null) "정리 도구 보기" else "중복 결과 보기"
+    val onOpen = if (result == null) cleanup else duplicates
     BoxWithConstraints(Modifier.fillMaxWidth().galliCardSurface(Panel)) {
         val stacked = maxWidth < 350.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
         if (stacked) {
@@ -173,15 +206,15 @@ private fun HomeWelcome(cleanup: () -> Unit) {
                 ) {
                     GalliIllustration(GalliScene.ORGANIZE, Modifier.size(72.dp))
                     Text(
-                        "사진과 영상을\n깔끔하게 정리",
+                        headingText,
                         style = MaterialTheme.typography.headlineSmall,
                         color = Ink,
                         modifier = Modifier.weight(1f).semantics { heading() },
                     )
                 }
-                Text("정리 도구에서 남길 파일을 직접 고르세요.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                Text(description, style = MaterialTheme.typography.bodySmall, color = Muted)
                 ActionButton(
-                    "정리 도구 보기", cleanup, Modifier.fillMaxWidth(),
+                    actionText, onOpen, Modifier.fillMaxWidth(),
                     filled = true, icon = Icons.Outlined.ArrowForward,
                 )
             }
@@ -197,14 +230,14 @@ private fun HomeWelcome(cleanup: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(GalliUiMetrics.cardSpacing),
                 ) {
                     Text(
-                        "사진과 영상을\n깔끔하게 정리",
+                        headingText,
                         style = MaterialTheme.typography.headlineSmall,
                         color = Ink,
                         modifier = Modifier.semantics { heading() },
                     )
-                    Text("정리 도구에서 남길 파일을 직접 고르세요.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text(description, style = MaterialTheme.typography.bodySmall, color = Muted)
                     ActionButton(
-                        "정리 도구 보기", cleanup, Modifier.widthIn(max = 260.dp).fillMaxWidth(),
+                        actionText, onOpen, Modifier.widthIn(max = 260.dp).fillMaxWidth(),
                         filled = true, icon = Icons.Outlined.ArrowForward,
                     )
                 }

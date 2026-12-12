@@ -6,6 +6,11 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.domain.DuplicateGroup
+import com.hebi.gallipick.domain.MediaItem
+import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.ScanPhase
+import com.hebi.gallipick.domain.ScanState
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.SortDirection
 import com.hebi.gallipick.domain.SortField
@@ -54,6 +59,26 @@ class ReferenceHomeScreenTest {
             assertTrue((filters[2].toDateMs ?: 0L) > 0L)
             assertTrue((filters[2].toDateMs ?: Long.MAX_VALUE) <= System.currentTimeMillis())
         }
+    }
+
+    @Test fun completedScanOnlyShowsActionableCopiesAndOpensResults() {
+        val keep = MediaItem("content://media/1", 1, "external", "one.jpg", MediaKind.PHOTO, "image/jpeg",
+            "DCIM/", 4096L, 100, 100, 0, 1, 2, 3)
+        val copies = listOf(keep, keep.copy(uri = "content://media/2", id = 2),
+            keep.copy(uri = "content://media/3", id = 3, isProtected = true))
+        val state = exampleState.copy(catalogReady = true, items = copies,
+            duplicates = listOf(DuplicateGroup("hash", copies)), duplicateKeepers = mapOf("hash" to keep.uri),
+            scan = ScanState(phase = ScanPhase.COMPLETE))
+        var opened = false
+        compose.setContent {
+            GalliPickTheme { HomeScreen(state, {}, {}, { opened = true }, {}) }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("중복 정리 후보 1개").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("최근 검사 기준 · 후보 용량 ${bytesLabel(4096L)}").assertIsDisplayed()
+        compose.onNodeWithText("중복 결과 보기").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(opened) }
     }
 
     @Test fun storageSummaryUsesDeviceUsageRatherThanMediaEstimate() {
