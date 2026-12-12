@@ -141,8 +141,6 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
                     }
                 }, Modifier.fillMaxWidth(), enabled = !requestBusy)
             }
-        finished != null && scope == CloudExitScope.CLOUD && finished.state == CloudExitState.RESUMED ->
-            CloudStatusMessage("새 클라우드 백업이 다시 활성화됐습니다. 이전에 삭제한 원본은 복구할 수 없습니다.")
         statusFailed ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CloudStatusMessage("삭제 요청 상태를 확인하지 못했습니다. 네트워크 연결을 확인해 주세요.")
@@ -151,7 +149,10 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
                     mailUnavailable = !requestCloudExitByEmail(context, actionLabel)
                 })
             }
-        else ->
+        else -> {
+            if (scope == CloudExitScope.CLOUD && finished?.state == CloudExitState.RESUMED) {
+                CloudStatusMessage("새 클라우드 백업이 다시 활성화됐습니다. 이전에 삭제한 원본은 복구할 수 없습니다.")
+            }
             ActionButton(actionLabel, {
                 operationFailed = null
                 mailUnavailable = false
@@ -159,7 +160,8 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
                 acknowledgeBilling = false
                 subscription = CloudExitSubscriptionState.LOADING
                 confirmationOpen = true
-            }, Modifier.fillMaxWidth())
+            }, Modifier.fillMaxWidth(), enabled = !requestBusy)
+        }
     }
     if (pending == null && !statusChecking) {
         operationFailed?.let { CloudStatusMessage(it) }
