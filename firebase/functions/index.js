@@ -194,7 +194,7 @@ function endpoint(operation, billingRequest = false) {
             }
             return await protocol[operation](request.auth, request.data);
         } catch (error) {
-            if (error instanceof BackupError) throw new HttpsError(error.code, error.message);
+            if (error instanceof BackupError) throw new HttpsError(error.code, error.message, error.details);
             // Provider errors can include request details and signed capabilities.
             throw new HttpsError('unavailable', 'Backup is temporarily unavailable.');
         }
@@ -243,7 +243,7 @@ export const secretCloud = onCall({ ...androidCallableOptions, timeoutSeconds: 5
         }
         return await vault.handle(request.auth, request.data);
     } catch (error) {
-        if (error instanceof BackupError) throw new HttpsError(error.code, error.message);
+        if (error instanceof BackupError) throw new HttpsError(error.code, error.message, error.details);
         throw new HttpsError('unavailable', 'Secret cloud is temporarily unavailable.');
     }
 });

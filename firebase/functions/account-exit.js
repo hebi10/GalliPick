@@ -33,6 +33,10 @@ const ownerDocumentRoots = backupScopes.flatMap(scope => [
     `${scope}VaultResumableAccountsPartLimits`, `${scope}VaultResumableAccountsReadLimits`,
     `${scope}VaultResumableAccountsWriteLimits`,
 ]);
+// Append so workers with a saved BACKUP_DOCS index keep their place.
+for (const scope of backupScopes) {
+    ownerDocumentRoots.push(`${scope}DownloadRequestLimits`, `${scope}VaultDownloadRequestLimits`);
+}
 const resumableJobCollections = backupScopes.flatMap(scope => [
     `${scope}ResumableAccountsJobs`, `${scope}VaultResumableAccountsJobs`,
 ]);

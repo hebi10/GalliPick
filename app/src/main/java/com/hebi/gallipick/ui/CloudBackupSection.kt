@@ -224,6 +224,7 @@ internal fun CloudBackupControls(
     val sharedUpload = if (privateVault) null else LocalCloudManualUpload.current
     val upload = sharedUpload ?: rememberCloudManualUpload()
     val activeUpload = upload.stateFor(owner)
+    val canStart = activeUpload?.phase == null && upload.batchStateFor(owner)?.running != true
     val supportsResume = access.allowsResumableUpload(System.currentTimeMillis())
     val maximumBytes = access.maximumManualOriginalBytes(System.currentTimeMillis())
     val eligible = remember(state.access, state.items, maximumBytes) {
@@ -308,7 +309,7 @@ internal fun CloudBackupControls(
                 { showPicker = true },
                 Modifier.fillMaxWidth(),
                 filled = currentSelection == null,
-                enabled = !state.loading && state.catalogError == null && eligible.isNotEmpty() && activeUpload?.phase == null,
+                enabled = !state.loading && state.catalogError == null && eligible.isNotEmpty() && canStart,
             )
         }
         if (currentSelection != null) {
@@ -330,7 +331,7 @@ internal fun CloudBackupControls(
                 },
                 Modifier.fillMaxWidth(),
                 filled = true,
-                enabled = !state.loading && state.catalogError == null && activeUpload?.phase == null,
+                enabled = !state.loading && state.catalogError == null && canStart,
             )
         } else if (selected != null && phase == null) {
             Text("파일 상태가 바뀌었습니다. 다시 선택해 주세요.", color = Muted)
@@ -355,6 +356,7 @@ internal fun CloudBackupControls(
                 CloudBackupResult.UNSUPPORTED_MEDIA -> "이 형식 또는 크기의 파일은 백업에서 지원하지 않습니다."
                 CloudBackupResult.ACCOUNT_CHANGED -> "계정이 변경되어 작업이 중단됐습니다."
                 CloudBackupResult.QUOTA_REACHED -> "클라우드 저장 한도에 도달했습니다."
+                CloudBackupResult.RATE_LIMITED -> cloudRequestLimitMessage(displayedUpload?.retryAtMs)
                 CloudBackupResult.TEST_ACCESS_REQUIRED -> "현재 계정의 백업 권한을 확인해 주세요."
                 CloudBackupResult.NETWORK_ERROR -> if (selectedResumable) "연결을 확인한 뒤 같은 파일을 선택해 전송을 이어 주세요."
                     else "네트워크 연결을 확인한 뒤 같은 파일로 다시 시도해 주세요."

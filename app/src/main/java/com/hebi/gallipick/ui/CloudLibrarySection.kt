@@ -307,12 +307,13 @@ private fun CloudLibraryFolderPicker(
     )
 }
 
-private fun cloudLibraryFailure(error: Exception): String = when ((error as? CloudBackupException)?.result) {
+internal fun cloudLibraryFailure(error: Exception): String = when ((error as? CloudBackupException)?.result) {
     CloudBackupResult.ACCOUNT_CHANGED -> "계정이 변경되어 작업이 중단됐습니다."
     CloudBackupResult.TEST_ACCESS_REQUIRED -> "현재 계정의 클라우드 보관함 이용 권한을 확인해 주세요."
     CloudBackupResult.NETWORK_ERROR -> "네트워크 연결을 확인한 뒤 다시 시도해 주세요."
     CloudBackupResult.INTEGRITY_ERROR -> "서버 원본의 버전, 크기 또는 해시가 일치하지 않습니다."
     CloudBackupResult.DEVICE_STORAGE_ERROR -> "기기 저장공간과 갤러리 상태를 확인해 주세요."
-    CloudBackupResult.QUOTA_REACHED -> "요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요."
+    CloudBackupResult.QUOTA_REACHED -> "클라우드 저장 용량이 부족합니다."
+    CloudBackupResult.RATE_LIMITED -> cloudRequestLimitMessage((error as? CloudBackupException)?.retryAtMs)
     else -> "클라우드 원본을 확인하지 못했습니다. 다시 시도해 주세요."
 }

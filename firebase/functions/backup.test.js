@@ -402,6 +402,41 @@ test('paused uploads grant no new write capability while the owner can finish an
     assert.deepEqual(signedOptions.map(({ action }) => action), ['write', 'read']);
 });
 
+test('sixty uploads cannot block restores; rate limits include the next hourly window', async t => {
+    const hour = 3_600_000;
+    const start = 500_000 * hour;
+    t.mock.timers.enable({ apis: ['Date'], now: start + 1000 });
+    const { service, signedOptions, bucketObjects } = createHarness({
+        ownerLimit: 100_000_000_000, production: productionLicense, uploadQuota: async () => 10_000_000_000,
+    });
+    const owner = googleUser('owner-a');
+    const rateLimit = { code: 'resource-exhausted', details: { reason: 'REQUEST_LIMIT', retryAtMs: start + hour } };
+    let first;
+    for (let i = 1; i <= 60; i++) {
+        const bytes = Buffer.from(`test-only-file-${i}`);
+        const { uploadId } = await service.begin(owner, { ...data, sizeBytes: bytes.length,
+            sha256: createHash('sha256').update(bytes).digest('hex') });
+        first ??= { uploadId };
+        bucketObjects.set(signedOptions.at(-1).key, { generation: '1740000000000000', bytes, mimeType: data.mimeType });
+        await service.finish(owner, { uploadId });
+    }
+    await assert.rejects(service.begin(owner, data), rateLimit);
+    for (let i = 0; i < 120; i++) {
+        assert.equal((await service.download(owner, first)).uploadId, first.uploadId);
+    }
+    await assert.rejects(service.download(owner, first), rateLimit);
+    t.mock.timers.tick(hour - 1000);
+    assert.equal((await service.download(owner, first)).uploadId, first.uploadId);
+    assert.equal((await service.begin(owner, data)).state, 'UPLOAD');
+});
+
+test('a real storage limit is distinct from request throttling and has no retry deadline', async () => {
+    const { service } = createHarness({ ownerLimit: 10 });
+    await assert.rejects(service.begin(googleUser('owner-a'), data), {
+        code: 'resource-exhausted', details: { reason: 'STORAGE_QUOTA' },
+    });
+});
+
 test('an account cannot mint additional upload URLs after exhausting its request allowance', async () => {
     const { service, signedOptions } = createHarness({ requestsPerHour: 1 });
     const owner = googleUser('owner-a');

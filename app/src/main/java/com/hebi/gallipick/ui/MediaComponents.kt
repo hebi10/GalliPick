@@ -319,7 +319,7 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                     else onRequestCloud()
                 },
                 modifier = actionModifier,
-                enabled = ableToAct && activeUpload?.phase == null && !backedUp,
+                enabled = ableToAct && activeUpload?.phase == null && owner?.let(upload::batchStateFor)?.running != true && !backedUp,
                 icon = Icons.Outlined.CloudUpload,
             )
         }
@@ -398,6 +398,7 @@ internal fun MediaDetail(item: MediaItem, onOpen: (MediaItem) -> Unit,
                 } else if (uploadResult != null && !backedUp) {
                     val message = when (uploadResult) {
                         CloudBackupResult.QUOTA_REACHED -> "클라우드 저장 용량이 부족합니다."
+                        CloudBackupResult.RATE_LIMITED -> cloudRequestLimitMessage(itemUpload?.retryAtMs)
                         CloudBackupResult.VERIFICATION_PENDING ->
                             "서버가 원본을 검증하는 동안 기기 사본을 유지합니다. 보관을 다시 눌러 검증 상태를 확인해 주세요."
                         CloudBackupResult.UNSUPPORTED_MEDIA -> "이 크기 또는 형식의 파일은 현재 보관할 수 없습니다."
