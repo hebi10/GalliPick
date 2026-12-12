@@ -115,6 +115,13 @@ class GalleryFileQueryTest {
             val result = GalleryFileQuery.apply(catalog, filter, GallerySourceFilter.ALL).single()
             assertEquals(GallerySource.CLOUD, result.source)
             assertEquals(original.displayName, result.displayName)
+            val paired = GalleryFileQuery.apply(catalog, filter, GallerySourceFilter.CLOUD).single()
+            assertEquals(original.displayName, paired.displayName)
+            assertEquals(original.capturedAtMs, GalleryFileQuery.dateOf(paired, DateField.CAPTURED))
+            assertEquals(original.verifiedAtMs, GalleryFileQuery.dateOf(paired, DateField.ADDED))
+            assertEquals(null, GalleryFileQuery.dateOf(paired, DateField.MODIFIED))
+            assertEquals(local, paired.device)
+            assertEquals(GallerySource.BOTH, paired.source)
             assertEquals(catalog.single().key, result.key)
             assertTrue(GalleryFileQuery.apply(catalog, filter, GallerySourceFilter.DEVICE).isEmpty())
         }

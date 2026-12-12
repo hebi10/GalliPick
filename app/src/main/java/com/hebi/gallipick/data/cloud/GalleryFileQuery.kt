@@ -41,7 +41,11 @@ internal object GalleryFileQuery {
                     else -> null
                 }
                 GallerySourceFilter.DEVICE -> entry.takeIf { deviceMatch }
-                GallerySourceFilter.CLOUD -> entry.takeIf { cloudMatch }
+                GallerySourceFilter.CLOUD -> when {
+                    !cloudMatch -> null
+                    device == null -> entry
+                    else -> entry.copy(useCloudMetadata = true)
+                }
             }
         }
         return result.sortedWith { first, second ->
@@ -62,7 +66,7 @@ internal object GalleryFileQuery {
     }
 
     fun dateOf(entry: GalleryEntry, field: DateField): Long? {
-        val local = entry.device
+        val local = entry.metadataDevice
         if (local != null) return MediaQuery.dateOf(local, field).takeIf { it > 0 }
         val original = entry.cloud ?: return null
         return when (field) {
@@ -138,8 +142,8 @@ internal object GalleryFileQuery {
         SortField.ADDED -> dateOf(entry, DateField.ADDED)
         SortField.MODIFIED -> dateOf(entry, DateField.MODIFIED)
         SortField.SIZE -> entry.sizeBytes
-        SortField.DURATION -> entry.device?.durationMs?.takeIf { it > 0 } ?: entry.cloud?.durationMs
-        SortField.PIXELS -> entry.device?.pixels?.takeIf { it > 0 }
+        SortField.DURATION -> entry.metadataDevice?.durationMs?.takeIf { it > 0 } ?: entry.cloud?.durationMs
+        SortField.PIXELS -> entry.metadataDevice?.pixels?.takeIf { it > 0 }
             ?: entry.cloud?.let { cloud ->
                 val width = cloud.width
                 val height = cloud.height

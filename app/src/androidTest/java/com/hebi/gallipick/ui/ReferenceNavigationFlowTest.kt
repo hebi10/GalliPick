@@ -684,9 +684,9 @@ class ReferenceNavigationFlowTest {
                 compose.onAllNodesWithText("일시정지").fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText("일시정지").assertIsDisplayed()
-            compose.onNodeWithText("클라우드 원본").performClick()
+            compose.onNodeWithText("클라우드 원본 열기").performClick()
             compose.onNodeWithText("인터넷 연결이 필요합니다.").assertIsDisplayed()
-            compose.onNodeWithText("기기 원본").performClick()
+            compose.onNodeWithText("기기 원본 열기").performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(play).assertIsDisplayed()
             compose.onNodeWithContentDescription("뒤로").performClick()
@@ -783,7 +783,8 @@ class ReferenceNavigationFlowTest {
                             setProtected = { _, _ -> }, refresh = {},
                         ),
                         cloudFiles = CloudFilesUiState(enabled = true, accountUid = "owner",
-                            backup = backup, detailAccess = DetailCloudAccess.READY),
+                            backup = backup, detailAccess = DetailCloudAccess.READY,
+                            accountEmail = "owner@example.test", unmetered = false),
                     )
                 }
             }
@@ -798,6 +799,10 @@ class ReferenceNavigationFlowTest {
         compose.onNode(hasText("클라우드") and selectionActions).assertIsDisplayed().performClick()
         compose.onNodeWithText("파일 2개를 클라우드에 보관할까요?").assertIsDisplayed()
         compose.onNodeWithText("휴대폰에 있는 원본도 그대로 보관합니다.").assertIsDisplayed()
+        compose.onNodeWithText("대상 계정 · owner@example.test").assertExists()
+        compose.onNodeWithText("원본 크기 · 총 ${bytesLabel(local.sizeBytes + second.sizeBytes)}").assertExists()
+        compose.onNodeWithText("촬영 위치 등 원본에 포함된 정보도 함께 보관합니다.").assertExists()
+        compose.onNodeWithText("데이터 요금이 발생할 수 있는 네트워크입니다.").assertExists()
         compose.onNodeWithText("취소").performClick()
         compose.onNodeWithText("2개 선택").assertIsDisplayed()
         compose.onNode(hasText("해제") and selectionActions).performClick()

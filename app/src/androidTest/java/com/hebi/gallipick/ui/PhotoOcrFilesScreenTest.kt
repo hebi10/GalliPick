@@ -88,7 +88,7 @@ class PhotoOcrFilesScreenTest {
             assertTrue(current.value.selected.isEmpty())
             assertEquals(0, trashRequests)
         }
-        compose.onNodeWithText("현재 결과 1개 선택").performClick()
+        compose.onNodeWithText("선택 가능 1개").performClick()
         compose.runOnIdle {
             assertEquals(setOf(photo.uri), current.value.selected)
             assertEquals(0, trashRequests)
@@ -96,7 +96,7 @@ class PhotoOcrFilesScreenTest {
         search.performTextReplacement("서울 여행")
         search.assertTextContains("서울 여행")
         compose.runOnIdle { assertTrue(current.value.selected.isEmpty()) }
-        compose.onNodeWithText("현재 결과 1개 선택").performClick()
+        compose.onNodeWithText("선택 가능 1개").performClick()
         compose.onNodeWithText("파일명·폴더").performClick()
         compose.runOnIdle { assertTrue(current.value.selected.isEmpty()) }
         compose.onNodeWithContentDescription("receipt.jpg").assertExists()

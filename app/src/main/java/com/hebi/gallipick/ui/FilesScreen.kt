@@ -760,6 +760,8 @@ internal fun FilesScreenContent(
                 when {
                     useUnified && visibleGallery.isNotEmpty() -> FilesFooterSummary(
                         "표시 ${visibleGallery.size}/${orderedGallery.size}개",
+                        visibleDeviceItems,
+                        if (sourceFilter == GallerySourceFilter.CLOUD) 0 else visibleGallery.size - visibleDeviceItems.size,
                         selectable,
                         actions.selectAll,
                     )
@@ -767,7 +769,7 @@ internal fun FilesScreenContent(
                         val count = String.format(java.util.Locale.KOREA, "%,d", filtered.size)
                         FilesFooterSummary(
                             "총 ${count}개 · ${bytesLabel(filtered.sumOf { it.sizeBytes })}",
-                            selectable,
+                            visibleDeviceItems, 0, selectable,
                             actions.selectAll,
                         )
                     }
@@ -775,7 +777,7 @@ internal fun FilesScreenContent(
             }
             if (verifiedSelected > 0 && selected.isNotEmpty()) {
                 Text("선택한 기기 파일 중 ${verifiedSelected}개는 서버의 검증된 백업 기록과 내용이 일치합니다. " +
-                    "클라우드 필터에서 원본을 열어 확인한 뒤, Android 확인창에서 기기 사본을 정리해 주세요.",
+                    "미리보기의 ‘클라우드 원본 열기’로 확인한 뒤 Android 확인창에서 기기 사본을 정리해 주세요.",
                     Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = Muted)
             }
@@ -841,6 +843,10 @@ internal fun FilesScreenContent(
                 cloudFiles.detailAccess == DetailCloudAccess.READY
             BatchCloudUploadConfirmation(
                 originals.size, canStart, cloudFiles.online,
+                accountLabel = cloudFiles.accountEmail ?: "현재 로그인한 Google 계정",
+                totalBytes = duplicateBytes(originals),
+                remainingBytes = uploadOwner?.let { backup?.accessFor(it.uid)?.lastKnownRemainingBytes },
+                metered = !cloudFiles.unmetered,
                 onCancel = { batchSelection = null },
                 onStart = {
                     if (canStart && uploader.startBatch(uploadOwner, originals) { item, onProgress, onPhase ->

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +32,10 @@ internal fun BatchCloudUploadConfirmation(
     count: Int,
     canStart: Boolean,
     online: Boolean,
+    accountLabel: String,
+    totalBytes: Long,
+    remainingBytes: Long?,
+    metered: Boolean,
     onCancel: () -> Unit,
     onStart: () -> Unit,
 ) {
@@ -43,7 +49,16 @@ internal fun BatchCloudUploadConfirmation(
                 !canStart -> "파일 선택이나 보관 권한이 변경됐습니다. 다시 확인해 주세요."
                 else -> "휴대폰에 있는 원본도 그대로 보관합니다."
             }
-            Text(message)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(message)
+                CloudOriginalTransferNotice(
+                    accountLabel, "총 ${bytesLabel(totalBytes)}", lastKnownRemainingBytes = remainingBytes,
+                )
+                if (totalBytes > (remainingBytes ?: Long.MAX_VALUE)) {
+                    Text("마지막으로 확인한 남은 공간보다 원본 합계가 큽니다. 일부 파일만 저장될 수 있습니다.")
+                }
+                if (online && metered) Text("데이터 요금이 발생할 수 있는 네트워크입니다.")
+            }
         },
         confirmButton = { ActionButton("보관 시작", onStart, filled = true, enabled = canStart && online) },
         dismissButton = { TextAction("취소", onCancel) },

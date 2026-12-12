@@ -33,6 +33,7 @@ internal data class GalleryEntry(
     val key: GalleryEntryKey,
     val device: MediaItem? = null,
     val cloud: CloudOriginal? = null,
+    val useCloudMetadata: Boolean = false,
 ) {
     init { require(device != null || cloud != null) }
 
@@ -41,14 +42,16 @@ internal data class GalleryEntry(
         device != null -> GallerySource.DEVICE
         else -> GallerySource.CLOUD
     }
-    val displayName: String get() = device?.displayName ?: checkNotNull(cloud).displayName
+    // Keep the verified device URI for offline viewing, even when the filter targets cloud metadata.
+    val metadataDevice: MediaItem? get() = device.takeUnless { useCloudMetadata }
+    val displayName: String get() = metadataDevice?.displayName ?: checkNotNull(cloud).displayName
     val kind: MediaKind get() = device?.kind ?: if (checkNotNull(cloud).mimeType.startsWith("video/")) {
         MediaKind.VIDEO
     } else MediaKind.PHOTO
     val sizeBytes: Long get() = device?.sizeBytes ?: checkNotNull(cloud).sizeBytes
     // A verified upload timestamp is not a capture timestamp.
-    val capturedAtMs: Long? get() = device?.dateTakenMs?.takeIf { it > 0 } ?: cloud?.capturedAtMs
-    val sortTimeMs: Long get() = capturedAtMs ?: device?.dateAddedMs?.takeIf { it > 0 }
+    val capturedAtMs: Long? get() = metadataDevice?.dateTakenMs?.takeIf { it > 0 } ?: cloud?.capturedAtMs
+    val sortTimeMs: Long get() = capturedAtMs ?: metadataDevice?.dateAddedMs?.takeIf { it > 0 }
         ?: cloud?.verifiedAtMs ?: 0L
     val sourceFolders: List<String> get() = (
         listOfNotNull(device?.relativePath?.let(::normalizeCloudFolderPath)) +

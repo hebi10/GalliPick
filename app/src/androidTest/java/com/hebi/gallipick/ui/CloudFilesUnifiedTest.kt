@@ -113,7 +113,7 @@ class CloudFilesUnifiedTest {
         compose.onNode(galleryFile("cloud-holiday.jpg")).performClick()
         compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
         compose.onNodeWithText("지금은 클라우드 원본을 열 수 없습니다.").assertIsDisplayed()
-        compose.onNodeWithText("기기 원본").assertDoesNotExist()
+        compose.onNodeWithText("기기 원본 열기").assertDoesNotExist()
         compose.onNodeWithContentDescription("사진 미리보기: local-photo.jpg").assertDoesNotExist()
         compose.onNodeWithText("세부정보").performClick()
         compose.onNodeWithText("파일 상세").assertIsDisplayed()
@@ -420,21 +420,24 @@ class CloudFilesUnifiedTest {
 
             for (source in listOf("all", "cloud")) {
                 chooseSource(source)
-                compose.onAllNodes(galleryFile(device.displayName)).assertCountEquals(1)
+                val name = if (source == "cloud") original.displayName else device.displayName
+                val hidden = if (source == "cloud") device.displayName else original.displayName
+                compose.onAllNodes(galleryFile(name)).assertCountEquals(1)
                 compose.onAllNodesWithContentDescription("클라우드에 보관됨").assertCountEquals(1)
-                compose.onNode(galleryFile(original.displayName)).assertDoesNotExist()
+                compose.onNode(galleryFile(hidden)).assertDoesNotExist()
 
-                compose.onNode(galleryFile(device.displayName)).performClick()
+                compose.onNode(galleryFile(name)).performClick()
                 compose.onNodeWithTag("media-gallery-pager").assertIsDisplayed()
                 compose.onNodeWithText("파일 상세").assertDoesNotExist()
                 waitForDevicePhoto(device.displayName)
-                compose.onNodeWithText("클라우드 원본").assertIsDisplayed()
+                compose.onNodeWithText("기기에서 보는 중").assertIsDisplayed()
+                compose.onNodeWithText("클라우드 원본 열기").assertIsDisplayed()
 
                 if (source == "cloud") {
-                    compose.onNodeWithText("클라우드 원본").performClick()
+                    compose.onNodeWithText("클라우드 원본 열기").performClick()
                     compose.onNodeWithText("인터넷 연결이 필요합니다. 연결 후 다시 시도해 주세요.").assertIsDisplayed()
                     compose.onNodeWithContentDescription("사진 미리보기: ${device.displayName}").assertDoesNotExist()
-                    compose.onNodeWithText("기기 원본").performClick()
+                    compose.onNodeWithText("기기 원본 열기").performClick()
                     waitForDevicePhoto(device.displayName)
                 }
 
@@ -501,7 +504,7 @@ class CloudFilesUnifiedTest {
         }
         compose.onNode(galleryFile(saved.displayName)).assertIsDisplayed()
         compose.onNode(galleryFile(device.displayName)).assertDoesNotExist()
-        compose.onNodeWithText("현재 결과", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("선택 가능", substring = true).assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(selected = setOf(device.uri)) }
         compose.onNodeWithTag("files-selection-actions").assertDoesNotExist()
     }
@@ -532,16 +535,17 @@ class CloudFilesUnifiedTest {
                 }
             }
         }
-        compose.onNodeWithText("현재 결과 ${page - 2}개 선택").performClick()
+        compose.onNodeWithText("선택 제외 · 즐겨찾기 · 클라우드 전용").assertIsDisplayed()
+        compose.onNodeWithText("선택 가능 ${page - 2}개").performClick()
         compose.runOnIdle {
             assertEquals(devices.sortedByDescending { it.dateTakenMs }.take(page - 1)
                 .filterNot { it.isFavorite }.map { it.uri }.toSet(), selected.value)
         }
         chooseSource("device")
         compose.runOnIdle { assertTrue(selected.value.isEmpty()) }
-        compose.onNodeWithText("현재 결과 ${page}개 선택").assertIsDisplayed()
+        compose.onNodeWithText("선택 가능 ${page}개").assertIsDisplayed()
         chooseSource("cloud")
-        compose.onNodeWithText("현재 결과", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("선택 가능", substring = true).assertDoesNotExist()
     }
 
     @Test fun unifiedGridAddsMoreFilesOnScroll() = verifyProgressivePaging(listView = false)
