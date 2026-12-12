@@ -506,12 +506,12 @@ private enum class VaultMediaType(val label: String, val prefix: String?) {
     ALL("전체", null), PHOTO("사진", "image/"), VIDEO("동영상", "video/"),
 }
 
-private fun vaultUnlockMessage(error: Exception, setup: Boolean): String {
+internal fun vaultUnlockMessage(error: Exception, setup: Boolean): String {
     val failure = error as? CloudBackupException
     return when (failure?.result) {
         CloudBackupResult.TEST_ACCESS_REQUIRED -> if (setup) "비밀번호를 설정하지 못했습니다. 설정 상태를 다시 확인해 주세요."
             else "잠금을 해제하지 못했습니다. 비밀번호를 확인해 주세요."
-        CloudBackupResult.QUOTA_REACHED -> "요청 횟수가 많습니다. 잠시 후 다시 시도해 주세요."
+        CloudBackupResult.RATE_LIMITED, CloudBackupResult.QUOTA_REACHED -> cloudRequestLimitMessage(failure.retryAtMs)
         CloudBackupResult.ACCOUNT_CHANGED -> "계정이 변경됐습니다. 다시 로그인해 주세요."
         else -> "시크릿 클라우드 서버에 연결할 수 없습니다. 다시 시도해 주세요."
     }

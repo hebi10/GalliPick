@@ -25,6 +25,14 @@ class CloudManualUploadTest {
         dateTakenMs = 0, dateAddedMs = 0, dateModifiedMs = 0,
     )
 
+    @Test fun rateLimitedUnlockReportsWaitingInsteadOfAConnectionFailure() {
+        val retry = 1_800_000_000_000L
+        val limited = CloudBackupException(CloudBackupResult.RATE_LIMITED, retryAtMs = retry)
+        assertEquals(cloudRequestLimitMessage(retry), vaultUnlockMessage(limited, setup = false))
+        val legacy = CloudBackupException(CloudBackupResult.RATE_LIMITED)
+        assertEquals(cloudRequestLimitMessage(null), vaultUnlockMessage(legacy, setup = true))
+    }
+
     @Test fun changingAccountCancelsTheTransferWithoutRequestingDeviceCopyReview() = runTest {
         val transfer = CloudManualUpload(backgroundScope)
         val started = CompletableDeferred<Unit>()

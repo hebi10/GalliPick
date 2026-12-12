@@ -213,6 +213,7 @@ private fun CloudAutoBackupStatus.label(): String = when (this) {
     CloudAutoBackupStatus.WIFI_AND_CHARGING_REQUIRED -> "Wi-Fi나 충전 조건이 바뀌어 백업을 보류했습니다."
     CloudAutoBackupStatus.CLOUD_UNAVAILABLE -> "보관함 연결을 기다리고 있습니다."
     CloudAutoBackupStatus.QUOTA_REACHED -> "클라우드 저장 공간이 부족해 백업을 보류했습니다."
+    CloudAutoBackupStatus.RATE_LIMITED -> "요청 횟수 제한으로 백업을 보류했습니다. 나중에 자동으로 다시 시도합니다."
     CloudAutoBackupStatus.RETRY_SCHEDULED -> "연결이 불안정했습니다. 조건을 확인한 뒤 다시 시도합니다."
     CloudAutoBackupStatus.ERROR -> "최근 실행에서 원본 보관을 확인하지 못했습니다."
 }
