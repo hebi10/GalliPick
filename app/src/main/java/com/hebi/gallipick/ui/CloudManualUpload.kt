@@ -18,10 +18,16 @@ import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupProgress
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.domain.MediaItem
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -52,6 +58,7 @@ internal data class CloudManualUploadState(
     val progress: CloudBackupProgress? = null,
     val result: CloudBackupResult? = null,
     val paused: Boolean = false,
+    val retryAtMs: Long? = null,
 ) {
     fun matches(original: MediaItem): Boolean =
         item.uri == original.uri && item.fingerprint == original.fingerprint &&
@@ -60,6 +67,39 @@ internal data class CloudManualUploadState(
 
 internal data class CloudManualUploadBatchOutcome(val item: MediaItem, val result: CloudBackupResult)
 
+internal fun cloudRequestLimitMessage(retryAtMs: Long?, autoResume: Boolean = false): String {
+    val time = retryAtMs?.let {
+        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M월 d일 HH:mm:ss", Locale.KOREA))
+    }
+    return when {
+        time == null -> "클라우드 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요."
+        autoResume -> "클라우드 요청 한도에 도달했습니다. ${time}부터 자동으로 이어서 올립니다."
+        else -> "클라우드 요청 한도에 도달했습니다. ${time}부터 다시 시도해 주세요."
+    }
+}
+
+internal class CloudBatchLimit(val retryAtMs: Long?, private val delayMs: Long?, allowAutoResume: Boolean) {
+    private val manualResume = CompletableDeferred<Unit>()
+    var autoResume by mutableStateOf(allowAutoResume && delayMs != null)
+        private set
+    var ready by mutableStateOf(delayMs == null)
+        private set
+
+    fun disableAutoResume() {
+        autoResume = false
+    }
+
+    fun resume() {
+        if (ready) manualResume.complete(Unit)
+    }
+
+    suspend fun awaitResume() {
+        if (delayMs != null) delay(delayMs)
+        ready = true
+        if (!autoResume) manualResume.await()
+    }
+}
+
 internal class CloudManualUploadBatchState(val owner: CloudManualUploadOwner, val items: List<MediaItem>) {
     private val recordedOutcomes = mutableStateListOf<CloudManualUploadBatchOutcome>()
     val outcomes: List<CloudManualUploadBatchOutcome> get() = recordedOutcomes.toList()
@@ -67,6 +107,8 @@ internal class CloudManualUploadBatchState(val owner: CloudManualUploadOwner, va
     val completed: Int get() = recordedOutcomes.size
 
     var current by mutableStateOf<CloudManualUploadState?>(null)
+        internal set
+    var limit by mutableStateOf<CloudBatchLimit?>(null)
         internal set
     var running by mutableStateOf(true)
         internal set
@@ -80,7 +122,10 @@ internal class CloudManualUploadBatchState(val owner: CloudManualUploadOwner, va
     }
 }
 
-internal class CloudManualUpload(private val scope: CoroutineScope) {
+internal class CloudManualUpload(
+    private val scope: CoroutineScope,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
     private var state by mutableStateOf<CloudManualUploadState?>(null)
     private var batchState by mutableStateOf<CloudManualUploadBatchState?>(null)
     private var job: Job? = null
@@ -121,7 +166,7 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
         batchState = null
         state = CloudManualUploadState(owner, item)
         launchTransfer(onFinished = { state = state?.copy(phase = null, progress = null) }) {
-            val result = uploadOrFailure {
+            val (result, retryAtMs) = uploadOrFailure {
                 upload(
                     { progress -> state = state?.copy(progress = progress) },
                     { phase -> state = state?.copy(phase = phase) },
@@ -129,7 +174,7 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
             }
             ensureActive()
             if (state != null) {
-                state = state?.copy(result = result)
+                state = state?.copy(result = result, retryAtMs = retryAtMs)
                 if (removeDeviceCopyAfterVerification && result == CloudBackupResult.VERIFIED) {
                     pendingDeviceCopyReview = VerifiedDeviceCopyReview(owner, item)
                 }
@@ -152,13 +197,16 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
         batchState = batch
         launchTransfer(onFinished = {
             batch.current = null
+            batch.limit = null
             batch.running = false
         }) {
-            for (item in batch.items) {
+            var autoRetried = false
+            while (batch.completed < batch.total) {
                 ensureActive()
                 if (batchState !== batch || batch.paused || batch.stopped) break
+                val item = batch.items[batch.completed]
                 batch.current = CloudManualUploadState(owner, item)
-                val result = uploadOrFailure {
+                val (result, retryAtMs) = uploadOrFailure {
                     upload(
                         item,
                         { progress -> batch.current = batch.current?.copy(progress = progress) },
@@ -167,6 +215,18 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
                 }
                 ensureActive()
                 if (batchState !== batch || batch.paused || batch.stopped) break
+                if (result == CloudBackupResult.RATE_LIMITED) {
+                    // Keep the current item in the queue. Invalid clocks and repeated limits require a manual retry.
+                    val delayMs = retryAtMs?.minus(clock())?.takeIf { it in 1L..3_720_000L }
+                    val limit = CloudBatchLimit(retryAtMs, delayMs, allowAutoResume = !autoRetried)
+                    batch.current = CloudManualUploadState(owner, item, phase = null, result = result, retryAtMs = retryAtMs)
+                    batch.limit = limit
+                    limit.awaitResume()
+                    batch.limit = null
+                    autoRetried = limit.autoResume
+                    continue
+                }
+                autoRetried = false
                 batch.record(item, result)
                 if (result == CloudBackupResult.ACCOUNT_CHANGED || result == CloudBackupResult.TEST_ACCESS_REQUIRED) {
                     batch.stopped = true
@@ -189,14 +249,16 @@ internal class CloudManualUpload(private val scope: CoroutineScope) {
         job = started.takeUnless { it.isCompleted }
     }
 
-    private suspend fun uploadOrFailure(upload: suspend () -> CloudBackupResult): CloudBackupResult = try {
-        upload()
+    private data class Attempt(val result: CloudBackupResult, val retryAtMs: Long? = null)
+
+    private suspend fun uploadOrFailure(upload: suspend () -> CloudBackupResult): Attempt = try {
+        Attempt(upload())
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: CloudBackupException) {
-        failure.result
+        Attempt(failure.result, failure.retryAtMs)
     } catch (_: Exception) {
-        CloudBackupResult.FAILED
+        Attempt(CloudBackupResult.FAILED)
     }
 
     fun pause(owner: CloudManualUploadOwner) {

@@ -8,7 +8,7 @@
 2. `gallipick-dev.firebasestorage.app` 버킷을 사용합니다. Cloud Storage에서 서울(`asia-northeast3`), Standard, 일관된 버킷 수준 액세스, 공개 액세스 방지 강제 적용을 확인합니다. 원본에 영향을 줄 수 있는 수명 주기 규칙이 없어야 요청이 승인됩니다.
 3. 실행 계정 `gallipick-backup@gallipick-dev.iam.gserviceaccount.com`에 Firestore 문서 읽기·쓰기, 지정 버킷의 메타데이터 조회 및 객체 생성·읽기, 자기 서명 권한(`iam.serviceAccounts.signBlob`)을 부여합니다. 객체 삭제와 교체는 실행 계정에 부여하지 않습니다. 서비스 계정 JSON 키 파일은 필요하지 않습니다.
 4. Firebase Functions 환경 변수 `GALLIPICK_BACKUP_BUCKET`에 정확한 버킷 이름, `GALLIPICK_BACKUP_TEST_UIDS`에 개발용 계정 UID 최대 10개를 쉼표로 구분해 설정합니다. SHA-1을 등록한 디버그 서명 설치본으로 테스트합니다. 실제 UID와 환경 설정 파일은 저장소에 올리지 않습니다.
-5. 아래 검증을 마친 뒤 `GALLIPICK_BACKUP_UPLOADS_ENABLED=true`로 바꿉니다. 기본값에서는 백업 요청이 차단됩니다. 함수는 서울에 배치되며 두 인스턴스까지만 확장합니다. 요청은 시간당 계정별 120회로 제한합니다. 과금 예산 알림을 사용량 상한과 별도로 관리합니다.
+5. 아래 검증을 마친 뒤 `GALLIPICK_BACKUP_UPLOADS_ENABLED=true`로 바꿉니다. 기본값에서는 백업 요청이 차단됩니다. 함수는 서울에 배치되며 두 인스턴스까지만 확장합니다. 계정별로 일반 백업 요청과 다운로드 주소 발급을 각각 시간당 120회로 제한합니다. 과금 예산 알림을 사용량 상한과 별도로 관리합니다.
 
 의존성 설치 및 테스트 명령은 Node.js 22에서 실행합니다.
 

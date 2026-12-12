@@ -29,6 +29,22 @@ internal fun openCloudBackupConnection(
     return connection as HttpsURLConnection
 }
 
+internal fun cloudResourceLimit(reason: String?, retryAtMs: Long?, legacyMessage: String?): CloudBackupException {
+    // Older Functions builds send only the original description.
+    val result = when {
+        reason == "REQUEST_LIMIT" -> CloudBackupResult.RATE_LIMITED
+        reason == "STORAGE_QUOTA" -> CloudBackupResult.QUOTA_REACHED
+        legacyMessage == "The account backup request limit was reached." ||
+            legacyMessage == "Too many unlock attempts. Try again later." -> CloudBackupResult.RATE_LIMITED
+        legacyMessage == "The backup allocation is full." ||
+            legacyMessage == "The account does not have available upload storage." -> CloudBackupResult.QUOTA_REACHED
+        else -> CloudBackupResult.FAILED
+    }
+    return CloudBackupException(result, retryAtMs = retryAtMs?.takeIf {
+        reason == "REQUEST_LIMIT" && it > 0L
+    })
+}
+
 internal fun readCloudBackupCallableResult(
     status: Int,
     maxResponseBytes: Int,
@@ -55,10 +71,14 @@ internal fun readCloudBackupCallableResult(
             if (status == HttpURLConnection.HTTP_OK) failBackup(CloudBackupResult.FAILED) else null
         }
     }
-    when (response?.optJSONObject("error")?.optString("status")) {
+    val error = response?.optJSONObject("error")
+    when (error?.optString("status")) {
         "UNAUTHENTICATED" -> failBackup(CloudBackupResult.TEST_ACCESS_REQUIRED)
         "PERMISSION_DENIED" -> throw CloudBackupException(CloudBackupResult.TEST_ACCESS_REQUIRED, permissionDenied = true)
-        "RESOURCE_EXHAUSTED" -> failBackup(CloudBackupResult.QUOTA_REACHED)
+        "RESOURCE_EXHAUSTED" -> {
+            val details = error.optJSONObject("details")
+            throw cloudResourceLimit(details?.optString("reason"), details?.optLong("retryAtMs"), error.optString("message"))
+        }
         "UNAVAILABLE" -> throw cloudBackupNetworkError(CloudBackupNetworkFailure.SERVICE)
         "DEADLINE_EXCEEDED" -> throw cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT)
         null -> Unit
@@ -68,7 +88,8 @@ internal fun readCloudBackupCallableResult(
         HttpURLConnection.HTTP_OK -> Unit
         HttpURLConnection.HTTP_CLIENT_TIMEOUT, HttpURLConnection.HTTP_GATEWAY_TIMEOUT ->
             throw cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT)
-        429, in 500..599 -> throw cloudBackupNetworkError(CloudBackupNetworkFailure.SERVICE)
+        429 -> failBackup(CloudBackupResult.RATE_LIMITED)
+        in 500..599 -> throw cloudBackupNetworkError(CloudBackupNetworkFailure.SERVICE)
         else -> failBackup(CloudBackupResult.FAILED)
     }
     return response?.optJSONObject("result") ?: failBackup(CloudBackupResult.FAILED)

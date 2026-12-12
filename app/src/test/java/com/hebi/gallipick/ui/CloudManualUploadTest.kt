@@ -7,6 +7,7 @@ import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -23,6 +24,14 @@ class CloudManualUploadTest {
         sizeBytes = 1_342_177_280, width = 1920, height = 1080, durationMs = 10_000,
         dateTakenMs = 0, dateAddedMs = 0, dateModifiedMs = 0,
     )
+
+    @Test fun rateLimitedUnlockReportsWaitingInsteadOfAConnectionFailure() {
+        val retry = 1_800_000_000_000L
+        val limited = CloudBackupException(CloudBackupResult.RATE_LIMITED, retryAtMs = retry)
+        assertEquals(cloudRequestLimitMessage(retry), vaultUnlockMessage(limited, setup = false))
+        val legacy = CloudBackupException(CloudBackupResult.RATE_LIMITED)
+        assertEquals(cloudRequestLimitMessage(null), vaultUnlockMessage(legacy, setup = true))
+    }
 
     @Test fun changingAccountCancelsTheTransferWithoutRequestingDeviceCopyReview() = runTest {
         val transfer = CloudManualUpload(backgroundScope)
@@ -133,6 +142,116 @@ class CloudManualUploadTest {
         assertEquals(4, result.completed)
         assertFalse(result.running)
         assertNull(result.current)
+    }
+
+    @Test fun singleUploadKeepsTheRetryDeadlineWithoutOfferingToRemoveTheDeviceCopy() = runTest {
+        val transfer = CloudManualUpload(backgroundScope)
+        assertTrue(transfer.start(owner, video, removeDeviceCopyAfterVerification = true) { _, _ ->
+            throw CloudBackupException(CloudBackupResult.RATE_LIMITED, retryAtMs = 1_800_003_600_000L)
+        })
+        assertEquals(CloudBackupResult.RATE_LIMITED, transfer.stateFor(owner)?.result)
+        assertEquals(1_800_003_600_000L, transfer.stateFor(owner)?.retryAtMs)
+        assertNull(transfer.stateFor(owner)?.phase)
+        assertNull(transfer.pendingDeviceCopyReview)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun limitedBatchWaitsForTheNextWindowAndResumesAtTheSameOriginal() = runTest {
+        val transfer = CloudManualUpload(backgroundScope) { testScheduler.currentTime }
+        val second = deviceItem(2)
+        val third = deviceItem(3)
+        val attempts = mutableListOf<MediaItem>()
+        assertTrue(transfer.startBatch(owner, listOf(video, second, third)) { item, _, _ ->
+            attempts += item
+            if (attempts.size == 2) throw CloudBackupException(CloudBackupResult.RATE_LIMITED, retryAtMs = 60_000L)
+            CloudBackupResult.VERIFIED
+        })
+        val batch = checkNotNull(transfer.batchStateFor(owner))
+        assertTrue(batch.running)
+        assertTrue(batch.limit?.autoResume == true)
+        assertEquals(second, batch.current?.item)
+        assertEquals(listOf(video), batch.outcomes.map { it.item })
+        assertFalse(transfer.start(owner, third) { _, _ -> CloudBackupResult.VERIFIED })
+        testScheduler.advanceTimeBy(60_000L)
+        assertEquals(listOf(video, second), attempts)
+        testScheduler.runCurrent()
+        assertEquals(listOf(video, second, second, third), attempts)
+        assertEquals(listOf(video, second, third), batch.outcomes.map { it.item })
+        assertNull(batch.limit)
+        assertFalse(batch.running)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun manualResumeCannotBypassTheDeadline() = runTest {
+        val transfer = CloudManualUpload(backgroundScope) { testScheduler.currentTime }
+        var attempts = 0
+        assertTrue(transfer.startBatch(owner, listOf(video)) { _, _, _ ->
+            attempts++
+            if (attempts == 1) throw CloudBackupException(CloudBackupResult.RATE_LIMITED, retryAtMs = 5000L)
+            CloudBackupResult.VERIFIED
+        })
+        val batch = checkNotNull(transfer.batchStateFor(owner))
+        val limit = checkNotNull(batch.limit)
+        limit.disableAutoResume()
+        assertFalse(limit.ready)
+        limit.resume()
+        testScheduler.advanceTimeBy(6000L)
+        assertTrue(limit.ready)
+        assertEquals(1, attempts)
+        limit.resume()
+        testScheduler.runCurrent()
+        assertEquals(2, attempts)
+        assertFalse(batch.running)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun repeatedLimitAndLegacyResponsesWaitForAnExplicitRetry() = runTest {
+        val transfer = CloudManualUpload(backgroundScope) { testScheduler.currentTime }
+        var attempts = 0
+        assertTrue(transfer.startBatch(owner, listOf(video)) { _, _, _ ->
+            when (++attempts) {
+                1, 2 -> throw CloudBackupException(CloudBackupResult.RATE_LIMITED, retryAtMs = attempts * 1000L)
+                3 -> CloudBackupResult.RATE_LIMITED
+                else -> CloudBackupResult.VERIFIED
+            }
+        })
+        val batch = checkNotNull(transfer.batchStateFor(owner))
+        testScheduler.advanceTimeBy(30_000L)
+        assertEquals(2, attempts)
+        assertEquals(0, batch.completed)
+        val limit = checkNotNull(batch.limit)
+        assertFalse(limit.autoResume)
+        limit.resume()
+        limit.resume()
+        testScheduler.runCurrent()
+        assertEquals(3, attempts)
+        val legacy = checkNotNull(batch.limit)
+        assertFalse(legacy.autoResume)
+        assertNull(legacy.retryAtMs)
+        legacy.resume()
+        testScheduler.runCurrent()
+        assertEquals(4, attempts)
+        assertEquals(CloudBackupResult.VERIFIED, batch.outcomes.single().result)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun stopOrLogoutCancelsTheScheduledRetry() = runTest {
+        for (logout in listOf(true, false)) {
+            val transfer = CloudManualUpload(backgroundScope) { testScheduler.currentTime }
+            var attempts = 0
+            assertTrue(transfer.startBatch(owner, listOf(video, deviceItem(2))) { _, _, _ ->
+                attempts++
+                throw CloudBackupException(CloudBackupResult.RATE_LIMITED, retryAtMs = testScheduler.currentTime + 1000L)
+            })
+            val batch = checkNotNull(transfer.batchStateFor(owner))
+            assertTrue(batch.limit?.autoResume == true)
+            if (logout) transfer.clearForOtherAccount(null) else transfer.stopBatch(owner)
+            testScheduler.advanceTimeBy(2000L)
+            assertEquals(1, attempts)
+            assertFalse(batch.running)
+            assertNull(batch.limit)
+            if (logout) assertNull(transfer.batchStateFor(owner)) else assertTrue(batch.stopped)
+        }
     }
 
     @Test fun stoppingABatchRetainsFinishedOutcomesAndSkipsTheRemainingFiles() = runTest {

@@ -187,7 +187,9 @@ test('attempt limit survives service recreation and stays scoped to the locked a
         await assert.rejects(harness.service().handle(owner, { action: 'unlock', password: restoredPassword }),
             { code: 'permission-denied' });
     }
-    await assert.rejects(harness.service().handle(owner, { action: 'unlock', password }), { code: 'resource-exhausted' });
+    await assert.rejects(harness.service().handle(owner, { action: 'unlock', password }), {
+        code: 'resource-exhausted', details: { reason: 'REQUEST_LIMIT', retryAtMs: 1_800_000_000_000 + 30 * minute },
+    });
     assert.match((await harness.service().handle(other, { action: 'unlock', password })).token, /^[A-Za-z0-9_-]{43}$/);
     harness.advance(15 * minute);
     assert.match((await harness.service().handle(owner, { action: 'unlock', password })).token, /^[A-Za-z0-9_-]{43}$/);

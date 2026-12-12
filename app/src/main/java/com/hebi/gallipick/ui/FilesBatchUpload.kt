@@ -62,9 +62,11 @@ internal fun BatchCloudUploadStatus(state: CloudManualUploadBatchState, onStop: 
     ).joinToString(" · ")
     var showResults by remember(state.owner, state.items) { mutableStateOf(false) }
     val current = state.current
+    val limit = state.limit
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val title = when {
+                limit != null -> "파일 ${state.total - state.completed}개 보관 대기 중"
                 state.running -> "선택 파일 클라우드에 보관 중"
                 state.completed < state.total -> "선택 파일 보관 중지"
                 else -> "선택 파일 보관 결과"
@@ -76,6 +78,15 @@ internal fun BatchCloudUploadStatus(state: CloudManualUploadBatchState, onStop: 
         if (state.running) {
             LinearProgressIndicator(progress = { state.completed.toFloat() / state.total },
                 modifier = Modifier.fillMaxWidth(), color = Primary, trackColor = Panel)
+            if (limit != null) {
+                Text(
+                    cloudRequestLimitMessage(limit.retryAtMs, limit.autoResume),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (limit.autoResume) TextAction("자동 재개 끄기", limit::disableAutoResume)
+                else ActionButton("이어서 올리기", limit::resume, enabled = limit.ready)
+            }
             current?.let { upload ->
                 val currentLabel = upload.progress?.let {
                     "${bytesLabel(it.uploadedBytes)} / ${bytesLabel(it.totalBytes)}"
@@ -112,6 +123,7 @@ private fun batchResultLabel(result: CloudBackupResult): String = when (result) 
     CloudBackupResult.VERIFIED -> "저장 완료"
     CloudBackupResult.VERIFICATION_PENDING -> "서버 검증 대기"
     CloudBackupResult.QUOTA_REACHED -> "클라우드 저장 용량 부족"
+    CloudBackupResult.RATE_LIMITED -> "클라우드 요청 한도 도달"
     CloudBackupResult.UNSUPPORTED_MEDIA -> "지원하지 않는 형식 또는 크기"
     CloudBackupResult.ORIGINAL_UNAVAILABLE -> "휴대폰 원본을 읽을 수 없음"
     CloudBackupResult.ACCOUNT_CHANGED -> "계정이 변경됨"

@@ -9,10 +9,37 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CloudBackupTransportTest {
+    @Test
+    fun requestLimitsAndStorageQuotasHaveDifferentRecoveryPaths() {
+        val limited = cloudResourceLimit("REQUEST_LIMIT", 1_800_003_600_000L, null)
+        assertEquals(CloudBackupResult.RATE_LIMITED, limited.result)
+        assertEquals(1_800_003_600_000L, limited.retryAtMs)
+        assertNull(cloudResourceLimit("REQUEST_LIMIT", -42L, null).retryAtMs)
+        val quota = cloudResourceLimit("STORAGE_QUOTA", 1_800_003_600_000L, "The account backup request limit was reached.")
+        assertEquals(CloudBackupResult.QUOTA_REACHED, quota.result)
+        assertNull(quota.retryAtMs)
+        assertEquals(CloudBackupResult.FAILED, cloudResourceLimit(null, null, "Another error.").result)
+    }
+
+    @Test
+    fun legacyLimitsAndBareHttp429DoNotReportAFullDrive() {
+        val limited = cloudResourceLimit(null, null, "The account backup request limit was reached.")
+        assertEquals(CloudBackupResult.RATE_LIMITED, limited.result)
+        assertNull(limited.retryAtMs)
+        val quota = cloudResourceLimit(null, null, "The backup allocation is full.")
+        assertEquals(CloudBackupResult.QUOTA_REACHED, quota.result)
+        val raw = assertThrows(CloudBackupException::class.java) {
+            readCloudBackupCallableResult(429, 128, { null }, {})
+        }
+        assertEquals(CloudBackupResult.RATE_LIMITED, raw.result)
+        assertNull(raw.retryAtMs)
+    }
+
     @Test
     fun forbiddenWithoutACallableBodyRemainsAnAccountRestriction() {
         listOf(null, "", "<html>Forbidden</html>").forEach { body ->

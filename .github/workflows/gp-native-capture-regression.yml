@@ -58,6 +58,7 @@ jobs:
         com.hebi.gallipick.ui.ReferenceFilesFilterTest#narrowFilesGridShowsThreePhotoColumnsAndCanSwitchToReadableList,
         com.hebi.gallipick.ui.ReferenceFilesFilterTest#gridLongPressEntersSelectionAndKeepsTheCornerIndicatorAccessible,
         com.hebi.gallipick.ui.FileToolbarTest,
+        com.hebi.gallipick.data.cloud.CloudRequestLimitDeviceTest,
         com.hebi.gallipick.ui.PhotoOcrFilesScreenTest,
         com.hebi.gallipick.MediaIntegrationTest#photoAnalysisCompletesWhenACatalogRowDisappearsDuringTheBatch,
         com.hebi.gallipick.MediaIntegrationTest#ocrCompletesWhenACatalogRowDisappearsDuringTheBatch,

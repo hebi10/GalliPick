@@ -83,7 +83,8 @@ export function createResumableBackupService({ db, getBucket, authorizeOwner, al
         const usage = readAllocation((await transaction.get(allocation)).data());
         const quota = await uploadQuota(transaction, owner, ownerLimit);
         if (!Number.isSafeInteger(quota) || quota <= 0 || quota > ownerLimit || usage.allocatedBytes > quota) {
-            throw new BackupError('resource-exhausted', 'The account does not have available upload storage.');
+            throw new BackupError('resource-exhausted', 'The account does not have available upload storage.',
+                { reason: 'STORAGE_QUOTA' });
         }
         return { allocation, usage, quota };
     }

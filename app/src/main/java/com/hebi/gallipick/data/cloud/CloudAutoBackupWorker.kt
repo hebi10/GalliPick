@@ -143,6 +143,7 @@ internal class CloudAutoBackupWorker(context: Context, params: WorkerParameters)
                 return when (error.result) {
                     CloudBackupResult.ACCOUNT_CHANGED -> Result.success()
                     CloudBackupResult.NETWORK_ERROR -> retryOrStop(settings, consent)
+                    CloudBackupResult.RATE_LIMITED -> waitForRequestLimit(settings, consent)
                     CloudBackupResult.QUOTA_REACHED -> finish(settings, consent, CloudAutoBackupStatus.QUOTA_REACHED)
                     else -> finish(settings, consent, CloudAutoBackupStatus.CLOUD_UNAVAILABLE)
                 }
@@ -172,6 +173,7 @@ internal class CloudAutoBackupWorker(context: Context, params: WorkerParameters)
                     verifiedAny = verifiedAny || verified
                 }
                 CloudBackupResult.ACCOUNT_CHANGED -> return Result.success()
+                CloudBackupResult.RATE_LIMITED -> return waitForRequestLimit(settings, consent)
                 CloudBackupResult.QUOTA_REACHED -> return finish(settings, consent, CloudAutoBackupStatus.QUOTA_REACHED)
                 CloudBackupResult.TEST_ACCESS_REQUIRED -> return finish(settings, consent, CloudAutoBackupStatus.CLOUD_UNAVAILABLE)
                 CloudBackupResult.NETWORK_ERROR, CloudBackupResult.FAILED -> return retryOrStop(settings, consent)
@@ -184,6 +186,12 @@ internal class CloudAutoBackupWorker(context: Context, params: WorkerParameters)
             else -> CloudAutoBackupStatus.SKIPPED_FILES
         }
         return finish(settings, consent, status)
+    }
+
+    private fun waitForRequestLimit(settings: CloudAutoBackupSettings, consent: CloudAutoBackupConsent): Result {
+        settings.status(consent, CloudAutoBackupStatus.RATE_LIMITED)
+        // Keep the original pending. Periodic work continues after the bounded backoff.
+        return if (runAttemptCount < 2) Result.retry() else Result.success()
     }
 
     private fun retryOrStop(settings: CloudAutoBackupSettings, consent: CloudAutoBackupConsent): Result {

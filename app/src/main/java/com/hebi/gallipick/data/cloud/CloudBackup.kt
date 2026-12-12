@@ -53,7 +53,7 @@ internal enum class CloudBackupPhase { READING_ORIGINAL, UPLOADING, VERIFYING }
 internal enum class CloudBackupResult {
     VERIFIED, ORIGINAL_UNAVAILABLE, UNSUPPORTED_MEDIA, ACCOUNT_CHANGED,
     QUOTA_REACHED, TEST_ACCESS_REQUIRED, NETWORK_ERROR, INTEGRITY_ERROR, DEVICE_STORAGE_ERROR, FAILED,
-    VERIFICATION_PENDING,
+    VERIFICATION_PENDING, RATE_LIMITED,
 }
 
 internal enum class CloudBackupNetworkFailure { CONNECTION, TIMEOUT, SERVICE }
@@ -62,6 +62,7 @@ internal class CloudBackupException(
     val result: CloudBackupResult,
     val permissionDenied: Boolean = false,
     val networkFailure: CloudBackupNetworkFailure? = null,
+    val retryAtMs: Long? = null,
 ) : Exception()
 
 internal data class CloudAutoBackupTransfer(val folder: CloudAutoBackupFolder, val wifiNetwork: Network)
@@ -176,6 +177,8 @@ internal class CloudBackup(
                 }
             }.result
         } catch (error: CloudBackupException) {
+            // Manual uploads retain the server deadline. Scheduled work retries through WorkManager.
+            if (automatic == null && error.result == CloudBackupResult.RATE_LIMITED) throw error
             error.result
         } finally {
             mutex.unlock()
@@ -655,7 +658,7 @@ internal class CloudBackup(
         } catch (error: CancellationException) {
             throw error
         } catch (error: CloudBackupException) {
-            CloudBackupAttempt(error.result)
+            throw error
         } catch (_: Exception) {
             CloudBackupAttempt(CloudBackupResult.FAILED)
         } finally {

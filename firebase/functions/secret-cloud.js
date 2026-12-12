@@ -47,7 +47,8 @@ function reserveAttempt(attempts, now) {
         return { startedAtMs: now, count: 1 };
     }
     if (attempts.count >= maximumAttempts) {
-        throw new BackupError('resource-exhausted', 'Too many unlock attempts. Try again later.');
+        throw new BackupError('resource-exhausted', 'Too many unlock attempts. Try again later.',
+            { reason: 'REQUEST_LIMIT', retryAtMs: attempts.startedAtMs + attemptWindowMs });
     }
     return { ...attempts, count: attempts.count + 1 };
 }

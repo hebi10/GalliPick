@@ -37,8 +37,9 @@ export function productionBackupPlan(plan, protocolVersion, rollout) {
 }
 
 export class BackupError extends Error {
-    constructor(code, message) {
+    constructor(code, message, details) {
         super(message);
+        this.details = details;
         this.code = code;
     }
 }
@@ -194,7 +195,7 @@ export function readAllocation(current) {
 export function checkAllocation(current, byteLimit, countLimit, requestedBytes) {
     const { allocatedBytes, files } = readAllocation(current);
     if (allocatedBytes + requestedBytes > byteLimit || files + 1 > countLimit) {
-        throw new BackupError('resource-exhausted', 'The backup allocation is full.');
+        throw new BackupError('resource-exhausted', 'The backup allocation is full.', { reason: 'STORAGE_QUOTA' });
     }
     return { allocatedBytes: allocatedBytes + requestedBytes, files: files + 1 };
 }
@@ -263,7 +264,8 @@ export function createRequestLimiter(db, collection, requestsPerHour) {
             const previous = (await transaction.get(ref)).data();
             const requests = previous?.hour >= hour ? previous.requests : 0;
             if (!Number.isSafeInteger(requests) || requests < 0 || requests >= requestsPerHour) {
-                throw new BackupError('resource-exhausted', 'The account backup request limit was reached.');
+                throw new BackupError('resource-exhausted', 'The account backup request limit was reached.',
+                    { reason: 'REQUEST_LIMIT', retryAtMs: (hour + 1) * HOUR_MS });
             }
             transaction.set(ref, { hour, requests: requests + 1 });
         });
@@ -294,6 +296,7 @@ export function createBackupService({ db, getBucket, pilotUsers, ownerLimit = 10
     const objectRecord = (owner, uploadId) => db.doc(`${ownerPath(owner)}/originals/${uploadId}`);
     const objectKey = (owner, uploadId) => `${objectPrefix}/${owner}/${privateVault ? 'secret/' : ''}${uploadId}`;
     const countRequest = createRequestLimiter(db, `${catalogNamespace}RequestLimits`, requestsPerHour);
+    const countDownload = createRequestLimiter(db, `${catalogNamespace}DownloadRequestLimits`, requestsPerHour);
     const countListRequest = production
         ? createRequestLimiter(db, `${catalogNamespace}CatalogRequestLimits`, PRODUCTION_CATALOG_REQUESTS_PER_HOUR)
         : countRequest;
@@ -303,7 +306,8 @@ export function createBackupService({ db, getBucket, pilotUsers, ownerLimit = 10
         const quota = await getUploadQuota(transaction, owner, ownerLimit);
         if (!Number.isSafeInteger(quota) || quota <= 0 || quota > ownerLimit
             || (ownerUsage?.allocatedBytes ?? 0) > quota) {
-            throw new BackupError('resource-exhausted', 'The account does not have available upload storage.');
+            throw new BackupError('resource-exhausted', 'The account does not have available upload storage.',
+                { reason: 'STORAGE_QUOTA' });
         }
         if (production && readAllocation(ownerUsage).files > maxOwnerFiles) {
             throw new BackupError('failed-precondition', 'The backup allocation needs reconciliation.');
@@ -422,7 +426,7 @@ export function createBackupService({ db, getBucket, pilotUsers, ownerLimit = 10
             if (typeof uploadId !== 'string' || !UPLOAD_ID.test(uploadId)) {
                 throw new BackupError('invalid-argument', 'A valid backup ID is required.');
             }
-            await countRequest(owner);
+            await countDownload(owner);
             const record = (await objectRecord(owner, uploadId).get()).data();
             if (record?.state !== 'VERIFIED') throw new BackupError('not-found', 'The verified original was not found.');
             const original = catalogOriginal(uploadId, record, protocolFileLimit);
