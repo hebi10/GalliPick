@@ -204,8 +204,8 @@ android {
         applicationId = galliPickApplicationId
         minSdk = 30
         targetSdk = 36
-        versionCode = 55
-        versionName = "0.2.44"
+        versionCode = 56
+        versionName = "0.2.45"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("bool", "gallipick_ads_preview", "false")
         resValue("bool", "gallipick_ad_removal_sales_enabled", "false")
@@ -350,6 +350,7 @@ tasks.configureEach {
 }
 
 dependencies {
+    implementation("com.google.android.play:app-update:2.1.0")
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-compose:1.11.0")

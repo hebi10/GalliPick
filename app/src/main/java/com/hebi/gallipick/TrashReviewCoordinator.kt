@@ -49,6 +49,9 @@ internal class TrashReviewCoordinator(
     private var verifying = false
     private var reviewGeneration = 0L
 
+    val hasActiveWork: Boolean
+        get() = checking || verifying || approval != null || pending.value != null
+
     fun invalidateReview() {
         _pending.value = null
         reviewGeneration++

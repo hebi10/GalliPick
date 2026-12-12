@@ -49,6 +49,7 @@ import com.hebi.gallipick.R
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
+import com.hebi.gallipick.update.PlayUpdateNotice
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,6 +94,7 @@ internal fun GalliPickApp(
     mediaPermissionSettingsRequired: Boolean = false,
     rewardedAds: GalliAdsSession = GalliAdsSession(),
     cleanupApprovalPending: Boolean = false,
+    canInterruptHome: () -> Boolean = { true },
     onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
 ) {
     val state by vm.ui.collectAsState()
@@ -252,6 +254,14 @@ internal fun GalliPickApp(
         if (!showAdPreviews) exitConfirmationVisible = false
     }
     val showHomeAdFlow = showAdPreviews && mainTabVisible && destination == Destination.HOME
+    fun canShowUpdate(current: AppUiState): Boolean =
+        selectedDestination == Destination.HOME && subscreen == AppSubscreen.Main &&
+            current.access != MediaAccess.NONE && current.catalogReady && !current.loading &&
+            current.selected.isEmpty() && current.message == null && current.catalogError == null &&
+            result == null && !cleanupApprovalPending && !exitConfirmationVisible &&
+            !(showHomeAdFlow && openingAdPending) && canInterruptHome()
+    val canPresentUpdate = canShowUpdate(state)
+    val canInterruptUpdate = { canShowUpdate(vm.ui.value) }
 
     BackHandler(enabled = !showFilesGallery &&
         (secondaryScreenVisible || destination != Destination.HOME || showHomeAdFlow)) {
@@ -537,6 +547,7 @@ internal fun GalliPickApp(
                 if (mainTabVisible) {
                     if (showAdPreviews) GalliBottomAdPreview()
                     else if (destination == Destination.HOME) homeBanner?.invoke()
+                    PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = true)
                 }
                 if (!wide && !dedicatedBilling && !showFilesGallery) {
                     Row(
@@ -555,6 +566,7 @@ internal fun GalliPickApp(
             }
         }
     }
+    PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = false)
     if (showHomeAdFlow) {
         if (openingAdPending) {
             GalliOpeningAdPreview(onDismiss = { openingAdPending = false })
