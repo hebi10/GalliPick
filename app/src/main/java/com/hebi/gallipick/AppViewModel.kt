@@ -10,6 +10,7 @@ import com.hebi.gallipick.domain.*
 import com.hebi.gallipick.data.CachedPhotoHash
 import com.hebi.gallipick.data.MediaCachePolicy
 import com.hebi.gallipick.data.VerifiedCatalog
+import com.hebi.gallipick.data.retainedReviewedPhotos
 import com.hebi.gallipick.ui.RewardedAnalysisSession
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -141,7 +142,7 @@ class AppViewModel(
         filterJob?.cancel()
         similarGroupsJob?.cancel()
         catalogItemsByUri = emptyMap()
-        selectedSimilarGroups.clear()
+        // Keep the original reviews private until the refreshed groups can be checked.
         _ui.update { it.copy(items = emptyList(), trashed = emptyList(), filtered = emptyList(),
             duplicates = emptyList(), similarGroups = emptyList(), burstGroups = emptyList(),
             softFocusCandidates = emptyList(), sharpnessPending = 0, selected = emptySet(),
@@ -151,9 +152,10 @@ class AppViewModel(
     private fun publishCatalog(catalog: VerifiedCatalog, storage: StatFs? = null) {
         val current = _ui.value
         val itemsChanged = !current.catalogReady || current.items != catalog.items
+        val reviewingPhotos = selectedSimilarGroups.isNotEmpty()
         val previousSelectionSize = selectedVersions.size
-        if (itemsChanged) {
-            catalogItemsByUri = catalog.items.associateBy { it.uri }
+        if (itemsChanged) catalogItemsByUri = catalog.items.associateBy { it.uri }
+        if (itemsChanged && !reviewingPhotos) {
             val retained = SelectionPolicy.retain(selectedVersions.values, catalog.items)
             selectedVersions.clear()
             retained.forEach { selectedVersions[it.uri] = it }
@@ -161,12 +163,19 @@ class AppViewModel(
         val dropped = previousSelectionSize - selectedVersions.size
         _ui.update { it.copy(
             items = if (itemsChanged) catalog.items else it.items,
-            selected = selectedVersions.keys.toSet(), trashed = catalog.trashed, duplicates = catalog.duplicates,
+            selected = when {
+                !reviewingPhotos -> selectedVersions.keys.toSet()
+                itemsChanged -> emptySet()
+                else -> it.selected
+            },
+            similarGroups = if (itemsChanged && reviewingPhotos) emptyList() else it.similarGroups,
+            burstGroups = if (itemsChanged && reviewingPhotos) emptyList() else it.burstGroups,
+            trashed = catalog.trashed, duplicates = catalog.duplicates,
             totalStorageBytes = storage?.totalBytes ?: it.totalStorageBytes,
             freeStorageBytes = storage?.availableBytes ?: it.freeStorageBytes,
             catalogReady = true, catalogError = null,
             filterPending = itemsChanged || it.filterPending,
-            message = if (dropped > 0) "변경되었거나 접근할 수 없는 선택 ${dropped}개를 해제했습니다." else it.message,
+            message = if (dropped > 0) "변경되었거나 보호·접근 제한된 선택 ${dropped}개를 해제했습니다." else it.message,
         ) }
         if (itemsChanged) {
             updateFiltered()
@@ -203,9 +212,24 @@ class AppViewModel(
                     pending = photos.count { it.sharpnessScore == null || it.exposureScore == null },
                 )
             }
-            if (catalogVerified && repository.catalogReady.value && _ui.value.items === items &&
-                _ui.value.protectedFolders == protectedFolders) {
+            if (catalogVerified && repository.catalogReady.value && _ui.value.catalogReady &&
+                _ui.value.items === items && _ui.value.protectedFolders == protectedFolders) {
+                val reviewingPhotos = selectedSimilarGroups.isNotEmpty()
+                val previousSize = selectedVersions.size
+                if (reviewingPhotos) {
+                    val retained = retainedReviewedPhotos(
+                        selectedSimilarGroups.values, groups.similar + groups.burst, selectedVersions, protectedFolders,
+                    )
+                    selectedVersions.clear()
+                    retained.forEach { selectedVersions[it.uri] = it }
+                    selectedSimilarGroups.entries.removeAll { (_, group) ->
+                        group.photos.none { it.item.uri in selectedVersions }
+                    }
+                }
+                val dropped = previousSize - selectedVersions.size
                 _ui.update { it.copy(
+                    selected = if (reviewingPhotos) selectedVersions.keys.toSet() else it.selected,
+                    message = if (dropped > 0) "사진 묶음 또는 보호 상태가 바뀌어 선택 ${dropped}개를 해제했습니다." else it.message,
                     similarGroups = groups.similar, burstGroups = groups.burst,
                     softFocusCandidates = groups.softFocus, sharpnessPending = groups.pending
                 ) }
@@ -365,8 +389,13 @@ class AppViewModel(
             .forEach { selectedDuplicateGroups[it.hash] = it }
     }
 
-    fun selectedItemsForReview(items: List<MediaItem>): List<MediaItem> = items.mapNotNull { current ->
-        selectedVersions[current.uri]?.takeIf { it.fingerprint == current.fingerprint && it.volumeVersion == current.volumeVersion }
+    fun selectedItemsForReview(items: List<MediaItem>): List<MediaItem> {
+        val visibleSelection = _ui.value.selected
+        return items.mapNotNull { current ->
+            selectedVersions[current.uri]?.takeIf {
+                current.uri in visibleSelection && MediaCachePolicy.sameVersion(it, current)
+            }
+        }
     }
 
     fun selectionSafetyGroups(items: List<MediaItem>): List<DuplicateGroup> {
@@ -387,6 +416,7 @@ class AppViewModel(
 
     private fun applyDuplicateSelection(items: List<MediaItem>) {
         selectedVersions.clear()
+        selectedSimilarGroups.clear()
         selectedDuplicateGroups.clear()
         SelectionPolicy.candidates(items).forEach { selectedVersions[it.uri] = it }
         rememberSafety(selectedVersions.values.toList())
@@ -406,7 +436,7 @@ class AppViewModel(
         _ui.value.similarGroups + _ui.value.burstGroups
 
     private fun similarReady(): Boolean = catalogVerified && repository.catalogReady.value &&
-        !_ui.value.loading && _ui.value.catalogError == null &&
+        _ui.value.catalogReady && !_ui.value.loading && _ui.value.catalogError == null &&
         _ui.value.photoAnalysis.phase == PhotoAnalysisPhase.COMPLETE
 
     fun toggleSimilarCandidate(groupId: String, uri: String) {
@@ -435,16 +465,13 @@ class AppViewModel(
     }
 
     fun selectedSimilarCandidates(): List<MediaItem> {
-        if (!similarReady()) return emptyList()
-        val groups = reviewedPhotoGroups().associateBy { it.id }
-        return selectedSimilarGroups.values.flatMap { original ->
-            val current = groups[original.id]
-            if (current == null || original.photos.map { it.item.uri to it.item.fingerprint } !=
-                current.photos.map { it.item.uri to it.item.fingerprint }) emptyList()
-            else current.photos.map { it.item }.filter { photo ->
-                photo.uri in selectedVersions && SimilarPhotoReviewPolicy.allowed(photo, _ui.value.protectedFolders)
-            }
-        }.distinctBy { it.uri }.take(SelectionPolicy.MAX_SELECTION_SIZE)
+        val current = _ui.value
+        if (!similarReady() || current.selected.isEmpty()) return emptyList()
+        val retained = retainedReviewedPhotos(
+            selectedSimilarGroups.values, reviewedPhotoGroups(), selectedVersions, current.protectedFolders,
+        )
+        return retained.takeIf { it.size == current.selected.size && it.all { item -> item.uri in current.selected } }
+            ?: emptyList()
     }
 
     fun selectionSafetySimilarGroups(items: List<MediaItem>): List<SimilarPhotoGroup> {
@@ -586,9 +613,9 @@ class AppViewModel(
 
     fun setProtected(item: MediaItem, protected: Boolean) = task {
         repository.setProtected(item.uri, protected)
-        if (protected) {
-            selectedVersions.remove(item.uri)
-            _ui.update { it.copy(selected = selectedVersions.keys.toSet()) }
+        if (protected && selectedVersions.remove(item.uri) != null) {
+            if (selectedVersions.isEmpty()) selectedSimilarGroups.clear()
+            _ui.update { it.copy(selected = it.selected - item.uri, message = "보호한 파일을 선택에서 해제했습니다.") }
         }
     }
     fun protectFolder(path: String, protected: Boolean) = task { repository.setFolderProtected(path, protected) }

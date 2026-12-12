@@ -23,14 +23,40 @@ import org.junit.runner.RunWith
 class TrashReviewDialogTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun previewsBothPhotosInOneGroupWithoutSwitchingTabsOrRequestingAMove() {
+        var proceeded = 0
+        val moving = item(1, "move.jpg").copy(kind = MediaKind.PHOTO, mimeType = "image/jpeg")
+        val kept = item(2, "keep.jpg").copy(kind = MediaKind.PHOTO, mimeType = "image/jpeg")
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                Box(Modifier.requiredSize(320.dp, 580.dp)) {
+                    TrashReviewContent(listOf(moving), listOf(kept), false, 0, {}, { proceeded++ })
+                }
+            }
+        } }
+        compose.onNodeWithText("남길 사진 1장 · 이동할 사진 1장").assertIsDisplayed()
+        compose.onNodeWithText("남길 파일 · 유지").assertIsDisplayed()
+        compose.onNodeWithText("keep.jpg").assertIsDisplayed()
+        compose.onNodeWithText("휴지통 이동 대상").assertIsDisplayed()
+        compose.onNodeWithText("move.jpg").assertIsDisplayed()
+        compose.onNodeWithText("남김 1개").assertDoesNotExist()
+        assertEquals(0, proceeded)
+    }
+
     @Test fun separatesMovingFilesFromConfirmedKeptCopiesWithoutStartingAMove() {
         var proceeded = 0
         compose.setContent { GalliPickTheme(AppThemeMode.DARK) { Surface {
-            TrashReviewContent(listOf(item(1, "move.mp4")), listOf(item(2, "keep.mp4")), false, 0, {}, { proceeded++ })
+            TrashReviewContent(
+                listOf(item(1, "move.mp4"), item(3, "move2.mp4")),
+                listOf(item(2, "keep.mp4"), item(4, "keep2.mp4")),
+                false, 0, {}, { proceeded++ }, groupCount = 3,
+            )
         } } }
         compose.onNodeWithText("move.mp4").assertIsDisplayed()
         compose.onNodeWithText("keep.mp4").assertDoesNotExist()
-        compose.onNodeWithText("남김 1묶음").performClick()
+        compose.onNodeWithText("검토한 묶음 3개").assertIsDisplayed()
+        compose.onNodeWithText("이동 2개").assertIsDisplayed()
+        compose.onNodeWithText("남김 2개").performClick()
         compose.onNodeWithText("keep.mp4").assertIsDisplayed()
         compose.onNodeWithText("move.mp4").assertDoesNotExist()
         assertEquals(0, proceeded)
@@ -44,6 +70,8 @@ class TrashReviewDialogTest {
         } } }
         compose.onNodeWithText("취소").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
+        compose.onNodeWithContentDescription("이동할 파일 확인 목록").performScrollToNode(hasText("keep.mp4"))
+        compose.onNodeWithText("keep.mp4").assertIsDisplayed()
         compose.onNodeWithContentDescription("이동할 파일 확인 목록").performScrollToNode(hasText("move.mp4"))
         compose.onNodeWithText("move.mp4").assertIsDisplayed()
     }

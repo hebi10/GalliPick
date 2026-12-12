@@ -58,6 +58,7 @@ jobs:
         com.hebi.gallipick.data.cloud.CloudAutoBackupHistoryTest,
         com.hebi.gallipick.ui.CloudAutoBackupReportTest,
         com.hebi.gallipick.ui.TrashReviewDialogTest,
+        com.hebi.gallipick.MediaIntegrationTest#resumeRevalidatesTheReviewedGroupBeforeRestoringPhotoChoices,
         com.hebi.gallipick.ui.CloudAccountExitUiTest,
         com.hebi.gallipick.ui.Stage6AccessibilityTest#trashConfirmationActionsRemainVisibleWithLargeText,
         com.hebi.gallipick.ui.Stage6AccessibilityTest#longFileNameIsTruncatedWithoutHidingSelectionAtLargeText,

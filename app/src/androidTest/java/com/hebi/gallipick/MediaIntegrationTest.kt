@@ -14,6 +14,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.gallipick.data.CachedMedia
+import com.hebi.gallipick.data.CachedPhotoHash
+import com.hebi.gallipick.data.PhotoAnalysisSession
 import com.hebi.gallipick.data.MediaRepository
 import com.hebi.gallipick.domain.OcrPhase
 import com.hebi.gallipick.domain.PhotoAnalysisPhase
@@ -223,6 +225,46 @@ class MediaIntegrationTest {
         instrumentation.runOnMainSync { vm.refresh() }
         val refreshed = withTimeout(15_000) { vm.ui.first { !it.loading && it.items.any { item -> item.uri == uri && item.fingerprint != before } } }
         assertTrue(refreshed.selected.isEmpty())
+    }
+
+    @Test fun resumeRevalidatesTheReviewedGroupBeforeRestoringPhotoChoices() = runBlocking {
+        val vm = loadedViewModel()
+        val uri = created[0].toString()
+        val photos = vm.ui.value.items.filter { photo -> created.any { it.toString() == photo.uri } }
+        assertEquals(2, photos.size)
+        photos.forEach { photo ->
+            repository.dao.putPhotoHash(CachedPhotoHash(
+                photo.uri, photo.fingerprint, photo.volumeVersion, "0123456789abcdef",
+            ))
+        }
+        repository.dao.setPhotoAnalysisSession(PhotoAnalysisSession(
+            phase = PhotoAnalysisPhase.COMPLETE.name, completed = 2, total = 2,
+        ))
+        val group = withTimeout(15_000) {
+            vm.ui.first { it.photoAnalysis.phase == PhotoAnalysisPhase.COMPLETE && it.similarGroups.isNotEmpty() }
+        }.similarGroups.single()
+        instrumentation.runOnMainSync {
+            vm.prepareSimilarReview()
+            vm.toggleSimilarCandidate(group.id, uri)
+            assertEquals(setOf(uri), vm.ui.value.selected)
+            vm.setAccess(MediaAccess.PARTIAL)
+            assertTrue(vm.ui.value.selected.isEmpty())
+            assertTrue(vm.selectedSimilarCandidates().isEmpty())
+            assertTrue(vm.selectedItemsForReview(photos).isEmpty())
+            vm.refresh()
+        }
+        withTimeout(15_000) { vm.ui.first { !it.loading && it.similarGroups.isNotEmpty() } }
+        instrumentation.runOnMainSync {
+            val candidates = vm.selectedSimilarCandidates()
+            assertEquals(setOf(uri), vm.ui.value.selected)
+            assertEquals(listOf(uri), candidates.map { it.uri })
+            assertEquals(listOf(group.id), vm.selectionSafetySimilarGroups(candidates).map { it.id })
+        }
+        repository.setFolderProtected("Pictures/GalliPickTests/", true)
+        withTimeout(15_000) {
+            vm.ui.first { it.selected.isEmpty() && it.message?.contains("해제") == true }
+        }
+        instrumentation.runOnMainSync { assertTrue(vm.selectedSimilarCandidates().isEmpty()) }
     }
 
     @Test fun changingFiltersClearsPreviouslySelectedFiles() = runBlocking {
