@@ -12,6 +12,8 @@ on:
       - 'app/src/main/java/com/hebi/gallipick/ui/DuplicateCompare.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/MediaPreview.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudCheckoutUiTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/SupportInquiryUiTest.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/SupportInquiry.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudFilesUnifiedTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudScreenNavigationTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CleanupHistoryScreenTest.kt'
@@ -75,6 +77,10 @@ jobs:
         com.hebi.gallipick.ui.CloudCheckoutUiTest#recoveryShowsBothDatesAndRemovesRestoreActionWhenServerLocksAccess,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
         com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#settingsKeepReadableWidthInWideWindows,
+        com.hebi.gallipick.ui.SupportInquiryUiTest#settingsOpensTopicSpecificMailAndExistingAccountDeletionGuide,
+        com.hebi.gallipick.ui.SupportInquiryUiTest#billingShortcutOffersSeparateRefundAndSubscriptionActionsWhileSignedOut,
+        com.hebi.gallipick.ui.SupportInquiryUiTest#missingMailAppLetsUsersCopyRecipientAndTemplate,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#unentitledCloudActionsOpenPlansWithoutReportingCatalogErrors,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#cloudFailureUsesOneDialogAndRetryKeepsDeviceFilesAvailable,
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#explicitReadDenialSkipsCatalogButAReadOnlyAccountCanBrowse,

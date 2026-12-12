@@ -1,9 +1,5 @@
 package com.hebi.gallipick.ui
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -16,12 +12,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -37,7 +31,6 @@ import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +68,7 @@ internal fun SettingsScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var confirmClearOcr by remember { mutableStateOf(false) }
     var showProtectedFolders by remember { mutableStateOf(false) }
+    var showSupport by rememberSaveable { mutableStateOf(false) }
     val folders = remember(state.items, state.protectedFolders) {
         val observed = state.items.groupBy { normalizeUiFolder(it.relativePath) }
         (observed.keys + state.protectedFolders).associateWith { observed[it].orEmpty() }.toSortedMap()
@@ -277,6 +271,9 @@ internal fun SettingsScreen(
                 }
             }
             SettingsGroupTitle("지원")
+            SettingsSection("고객 지원") {
+                ActionButton("문의하기", { showSupport = true }, Modifier.fillMaxWidth())
+            }
             SettingsSection("개인정보") {
                 Text("기기 파일 정리·검색·중복 분석은 기기에서 처리합니다. 클라우드 백업을 선택하면 해당 사진·동영상 원본과 파일 정보가 서버에 전송됩니다.", style = MaterialTheme.typography.bodyMedium)
                 if (adsPrivacyOptionsRequired) {
@@ -286,7 +283,6 @@ internal fun SettingsScreen(
                 Text("원본 사진의 중복을 정확히 확인하기 위해 촬영 위치 정보에 접근합니다. 클라우드에 백업하면 원본에 포함된 촬영 위치도 함께 저장됩니다. 현재 위치를 수집하거나 GPS로 이동 경로를 추적하지 않습니다.", style = MaterialTheme.typography.bodySmall, color = Muted)
                 ActionButton("개인정보처리방침", { uriHandler.openUri("https://hebi10.github.io/GalliPick/privacy.html") }, Modifier.fillMaxWidth())
             }
-            ErrorReportSettings()
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GalliMascot(Modifier.size(38.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -295,6 +291,7 @@ internal fun SettingsScreen(
             }
         }
     }
+    if (showSupport) SupportInquiryDialog(onDismiss = { showSupport = false })
     if (confirmClear) ClearAnalysisCacheDialog(
         onConfirm = { vm.clearAnalysisCache(); confirmClear = false },
         onDismiss = { confirmClear = false },
@@ -311,45 +308,6 @@ internal fun SettingsScreen(
         },
         dismissButton = { TextAction("취소", { confirmClearOcr = false }) },
     )
-}
-
-private const val GALLIPICK_SUPPORT_EMAIL = "asdlkj0104@gmail.com"
-
-@Composable
-private fun ErrorReportSettings() {
-    val context = LocalContext.current
-    val appName = stringResource(R.string.app_name)
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var showAddress by remember { mutableStateOf(false) }
-    SettingsSection("오류 보고하기") {
-        ActionButton("오류 보고 메일 작성", {
-            val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
-            val subject = Uri.encode("[$appName] 오류 보고")
-            val body = Uri.encode("문제가 발생한 화면:\n문제를 재현하는 방법:\n발생한 오류:\n\n앱 버전: $version")
-            try {
-                context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$GALLIPICK_SUPPORT_EMAIL?subject=$subject&body=$body")))
-            } catch (_: ActivityNotFoundException) {
-                showAddress = true
-            } catch (_: SecurityException) {
-                showAddress = true
-            }
-        }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Email)
-    }
-    if (showAddress) {
-        AlertDialog(
-            onDismissRequest = { showAddress = false },
-            title = { Text("오류 보고하기") },
-            text = { Text("메일 앱을 열 수 없습니다. 아래 주소로 오류 내용을 보내 주세요.\n\n$GALLIPICK_SUPPORT_EMAIL") },
-            confirmButton = { TextAction("이메일 주소 복사", {
-                scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("$appName 지원 이메일", GALLIPICK_SUPPORT_EMAIL)))
-                    showAddress = false
-                }
-            }) },
-            dismissButton = { TextAction("닫기", { showAddress = false }) },
-        )
-    }
 }
 
 @Composable
@@ -380,7 +338,7 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
         "보호 폴더" -> Icons.Outlined.Folder
         "분석 캐시" -> Icons.Outlined.CleaningServices
         "사진 글자 검색 데이터" -> Icons.Outlined.TextFields
-        "오류 보고하기" -> Icons.Outlined.Email
+        "고객 지원" -> Icons.Outlined.Email
         "시크릿 클라우드" -> Icons.Outlined.Lock
         "계정 관리" -> Icons.Outlined.ManageAccounts
         else -> Icons.Outlined.Shield

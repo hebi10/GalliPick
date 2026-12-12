@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
@@ -130,6 +131,7 @@ private fun CloudBillingSignIn(
                 emptyList(), selectedProductId = null, unavailableLabel = "로그인 필요",
                 showAdRemovalPlans = adRemovalSalesEnabled, onSelect = {},
             )
+            BillingSupportAction()
         }
         BillingCheckoutFooter(
             label = if (signingIn) "Google 계정 확인 중" else "Google로 로그인",
@@ -479,6 +481,7 @@ private fun CloudBillingControls(
                 }
                 if (managementFailed) CloudStatusMessage("Google Play 구독 관리 화면을 열지 못했습니다.")
             }
+            BillingSupportAction()
         }
         when {
             showPlanPicker -> BillingCheckoutFooter(
@@ -532,6 +535,15 @@ private fun CloudBillingControls(
 }
 
 @Composable
+private fun BillingSupportAction() {
+    var showSupport by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().galliCardSurface(AppSurface).padding(horizontal = 12.dp)) {
+        BillingActionRow("결제·환불 문의", Icons.Outlined.Email) { showSupport = true }
+    }
+    if (showSupport) SupportInquiryDialog(billingOnly = true, onDismiss = { showSupport = false })
+}
+
+@Composable
 private fun BillingAccountAction(status: CloudAccountStatus, onChooseAccount: () -> Unit) {
     status.displayText(signedIn = true)?.let { CloudStatusMessage(it) }
     ActionButton("Google 계정 변경", onChooseAccount, Modifier.fillMaxWidth(), enabled = status.operation == null)
@@ -559,7 +571,7 @@ private fun CloudBillingNotice.preservePending(wasWaiting: Boolean): CloudBillin
 }
 
 private fun openPlaySubscription(activity: Activity, productId: String): Boolean {
-    val uri = Uri.parse("https://play.google.com/store/account/subscriptions").buildUpon()
+    val uri = Uri.parse(PLAY_SUBSCRIPTIONS_URL).buildUpon()
         .appendQueryParameter("sku", productId)
         .appendQueryParameter("package", activity.packageName)
         .build()
