@@ -3,6 +3,7 @@ package com.hebi.gallipick.data.cloud
 import com.hebi.gallipick.domain.MediaItem
 import java.security.MessageDigest
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 internal const val AUTO_BACKUP_BATCH_SIZE = 24
 internal const val AUTO_BACKUP_INTERVAL_MINUTES = 15L
@@ -47,29 +48,79 @@ private fun consentDigest(value: String): String {
     }
 }
 
-internal data class CloudAutoBackupBatch(val items: List<MediaItem>, val pendingCount: Int)
+internal enum class CloudAutoBackupIssue { TOO_LARGE, UNSUPPORTED, READ_FAILED, PREVIOUSLY_SKIPPED }
+
+internal data class CloudAutoBackupExclusion(val item: MediaItem, val reason: CloudAutoBackupIssue)
+
+internal data class CloudAutoBackupBatch(
+    val items: List<MediaItem>,
+    val pendingCount: Int,
+    val verifiedCount: Int,
+    val excluded: List<CloudAutoBackupExclusion>,
+)
 
 internal fun cloudAutoBackupBatch(
     folder: CloudAutoBackupFolder,
     items: List<MediaItem>,
     handled: Set<String>,
     maximumOriginalBytes: Long = CLOUD_BACKUP_MAX_BYTES,
+    skipped: Map<String, CloudAutoBackupIssue> = emptyMap(),
     checkCancelled: () -> Unit = {},
 ): CloudAutoBackupBatch {
-    val pending = items.asSequence()
-        .onEach { checkCancelled() }
-        .filter { folder.isValid && folder.contains(it) && it.canAutoBackUp(maximumOriginalBytes) }
-        .distinctBy { it.uri }
-        .filter { cloudAutoBackupVersion(it) !in handled }
-        .toMutableList()
+    val pending = mutableListOf<MediaItem>()
+    val excluded = mutableListOf<CloudAutoBackupExclusion>()
+    var verified = 0
+    val seen = hashSetOf<String>()
+    for (item in items) {
+        checkCancelled()
+        if (!folder.isValid || !folder.contains(item) || item.isTrashed || !seen.add(item.uri)) continue
+        val version = cloudAutoBackupVersion(item)
+        val issue = skipped[version]
+        if (version in handled && issue == null) {
+            verified++
+            continue
+        }
+        val reason = item.autoBackupIssue(maximumOriginalBytes) ?: issue
+        if (reason == null) pending += item
+        else excluded += CloudAutoBackupExclusion(item, reason)
+    }
     // New photos must not push an existing backlog out of every scheduled run.
     pending.sortWith(compareBy<MediaItem> { it.dateAddedMs }.thenBy { it.id }.thenBy { it.uri })
-    return CloudAutoBackupBatch(pending.take(AUTO_BACKUP_BATCH_SIZE), pending.size)
+    return CloudAutoBackupBatch(pending.take(AUTO_BACKUP_BATCH_SIZE), pending.size, verified, excluded)
+}
+
+internal fun MediaItem.isAutoBackupSource(): Boolean = !isTrashed && volumeVersion.isNotBlank() &&
+    sizeBytes > 0L && CLOUD_MEDIA_MIME_TYPE.matches(mimeType.lowercase(Locale.ROOT))
+
+private fun MediaItem.autoBackupIssue(maximumOriginalBytes: Long): CloudAutoBackupIssue? = when {
+    !isAutoBackupSource() -> CloudAutoBackupIssue.UNSUPPORTED
+    sizeBytes > minOf(maximumOriginalBytes, CLOUD_BACKUP_MAX_BYTES) -> CloudAutoBackupIssue.TOO_LARGE
+    else -> null
 }
 
 internal fun MediaItem.canAutoBackUp(maximumOriginalBytes: Long = CLOUD_BACKUP_MAX_BYTES): Boolean =
-    !isTrashed && volumeVersion.isNotBlank() && sizeBytes in 1..minOf(maximumOriginalBytes, CLOUD_BACKUP_MAX_BYTES) &&
-        CLOUD_MEDIA_MIME_TYPE.matches(mimeType.lowercase(Locale.ROOT))
+    autoBackupIssue(maximumOriginalBytes) == null
+
+internal fun CloudAutoBackupExclusion.canOfferManual(access: CloudBackupAccess, nowMillis: Long): Boolean {
+    if (reason == CloudAutoBackupIssue.UNSUPPORTED || !item.isAutoBackupSource()) return false
+    if (item.sizeBytes <= access.maximumOriginalBytes) return access.allowsUpload(nowMillis)
+    return access.allowsResumableUpload(nowMillis) && item.sizeBytes <= access.maximumResumableOriginalBytes
+}
+
+// A temporary MediaStore read failure must not become a permanent receipt on the first attempt.
+// A null result leaves the original pending if the worker ran out of time before the next attempt.
+internal suspend fun retryCloudAutoBackupRead(
+    canStart: () -> Boolean,
+    attempt: suspend () -> CloudBackupResult,
+): CloudBackupResult? {
+    repeat(3) { index ->
+        if (index > 0) delay(index * 1_000L)
+        if (!canStart()) return null
+        val result = attempt()
+        if (result != CloudBackupResult.ORIGINAL_UNAVAILABLE) return result
+    }
+    return CloudBackupResult.ORIGINAL_UNAVAILABLE
+}
 
 internal fun matchesCloudBackupOriginal(
     expected: MediaItem,

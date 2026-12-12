@@ -2,6 +2,7 @@ package com.hebi.gallipick.data.cloud
 
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -105,6 +106,96 @@ class CloudAutoBackupPolicyTest {
         assertTrue(matchesCloudBackupOriginal(original, original, folder))
         assertFalse(matchesCloudBackupOriginal(original, moved, folder))
         assertFalse(matchesCloudBackupOriginal(original, moved))
+    }
+
+    @Test
+    fun oversizedAndUnreadableAreVisibleButNeverUploadedOrDoubleCounted() {
+        val folder = CloudAutoBackupFolder("external_primary", "DCIM/Camera/")
+        val large = item(3).copy(sizeBytes = CLOUD_BACKUP_MAX_BYTES + 1)
+        val failed = item(4)
+        val previous = item(5)
+        val results = cloudAutoBackupBatch(
+            folder,
+            listOf(item(1).copy(sizeBytes = CLOUD_BACKUP_MAX_BYTES - 1),
+                item(2).copy(sizeBytes = CLOUD_BACKUP_MAX_BYTES), large, large, failed, previous,
+                item(6).copy(sizeBytes = 0L), item(7).copy(mimeType = "image/*"),
+                item(8).copy(isTrashed = true), item(9).copy(volume = "another")),
+            setOf(cloudAutoBackupVersion(previous), cloudAutoBackupVersion(failed)),
+            maximumOriginalBytes = 256L * 1024 * 1024,
+            skipped = mapOf(cloudAutoBackupVersion(failed) to CloudAutoBackupIssue.READ_FAILED),
+        )
+        assertEquals(listOf(1L, 2L), results.items.map { it.id })
+        assertEquals(1, results.verifiedCount)
+        assertEquals(2, results.pendingCount)
+        assertEquals(4, results.excluded.size)
+        assertEquals(listOf(CloudAutoBackupIssue.TOO_LARGE, CloudAutoBackupIssue.READ_FAILED,
+            CloudAutoBackupIssue.UNSUPPORTED, CloudAutoBackupIssue.UNSUPPORTED), results.excluded.map { it.reason })
+        assertEquals(7, results.verifiedCount + results.pendingCount + results.excluded.size)
+    }
+
+    @Test
+    fun aLargeVideoAloneRequiresAttentionUntilConfirmedOrTheFileIsChanged() {
+        val folder = CloudAutoBackupFolder("external_primary", "DCIM/Camera/")
+        val video = item(1).copy(kind = MediaKind.VIDEO, mimeType = "video/mp4", sizeBytes = 100L * 1024 * 1024)
+        val blocked = cloudAutoBackupBatch(folder, listOf(video), emptySet())
+        assertTrue(blocked.items.isEmpty())
+        assertEquals(CloudAutoBackupIssue.TOO_LARGE, blocked.excluded.single().reason)
+        val verified = setOf(cloudAutoBackupVersion(video))
+        val saved = cloudAutoBackupBatch(folder, listOf(video), verified)
+        assertTrue(saved.excluded.isEmpty())
+        assertEquals(1, saved.verifiedCount)
+        val edited = video.copy(generationModified = 5, sizeBytes = 128L)
+        assertEquals(listOf(edited), cloudAutoBackupBatch(folder, listOf(edited), verified).items)
+        assertEquals(CloudAutoBackupIssue.TOO_LARGE, cloudAutoBackupBatch(folder, listOf(edited),
+            verified, maximumOriginalBytes = 127L).excluded.single().reason)
+    }
+
+    @Test
+    fun onlyValidFilesWithinTheCurrentManualOrResumablePlanCanBeReviewed() {
+        val access = CloudBackupAccess(CloudBackupNamespace.PRODUCTION, CLOUD_PRODUCTION_ORIGINAL_MAX_BYTES,
+            uploadExpiryMillis = 100L, supportsResumableTransfers = true, resumableUploadExpiryMillis = 200L,
+            maximumResumableOriginalBytes = CLOUD_RESUMABLE_ORIGINAL_MAX_BYTES)
+        val larger = CloudAutoBackupExclusion(item(1).copy(sizeBytes = CLOUD_BACKUP_MAX_BYTES + 1),
+            CloudAutoBackupIssue.TOO_LARGE)
+        assertTrue(larger.canOfferManual(access, 99L))
+        assertFalse(larger.canOfferManual(access, 100L))
+        assertFalse(larger.canOfferManual(CloudBackupAccess.development, 99L))
+        val boundary = larger.copy(item = item(2).copy(sizeBytes = CLOUD_RESUMABLE_ORIGINAL_MAX_BYTES))
+        assertTrue(boundary.canOfferManual(access, 199L))
+        assertFalse(boundary.canOfferManual(access, 200L))
+        assertFalse(boundary.copy(item = item(2).copy(sizeBytes = CLOUD_RESUMABLE_ORIGINAL_MAX_BYTES + 1))
+            .canOfferManual(access, 99L))
+        assertFalse(larger.copy(reason = CloudAutoBackupIssue.UNSUPPORTED).canOfferManual(access, 99L))
+        assertFalse(larger.copy(item = item(3).copy(isTrashed = true)).canOfferManual(access, 99L))
+        assertTrue(CloudAutoBackupExclusion(item(4), CloudAutoBackupIssue.READ_FAILED).canOfferManual(access, 99L))
+    }
+
+    @Test
+    fun temporaryReadErrorsAreRetriedWithoutRetryingOtherFailures() = runTest {
+        var attempts = 0
+        val recovered = retryCloudAutoBackupRead({ true }) {
+            if (++attempts == 3) CloudBackupResult.VERIFIED else CloudBackupResult.ORIGINAL_UNAVAILABLE
+        }
+        assertEquals(CloudBackupResult.VERIFIED, recovered)
+        assertEquals(3, attempts)
+        attempts = 0
+        assertEquals(CloudBackupResult.ORIGINAL_UNAVAILABLE, retryCloudAutoBackupRead({ true }) {
+            attempts++
+            CloudBackupResult.ORIGINAL_UNAVAILABLE
+        })
+        assertEquals(3, attempts)
+        attempts = 0
+        assertEquals(CloudBackupResult.QUOTA_REACHED, retryCloudAutoBackupRead({ true }) {
+            attempts++
+            CloudBackupResult.QUOTA_REACHED
+        })
+        assertEquals(1, attempts)
+        attempts = 0
+        assertEquals(null, retryCloudAutoBackupRead({ attempts == 0 }) {
+            attempts++
+            CloudBackupResult.ORIGINAL_UNAVAILABLE
+        })
+        assertEquals(1, attempts)
     }
 
     private fun item(id: Long) = MediaItem(

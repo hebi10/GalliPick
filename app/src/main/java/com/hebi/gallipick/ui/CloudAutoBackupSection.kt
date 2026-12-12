@@ -39,6 +39,7 @@ import com.hebi.gallipick.data.cloud.CloudBackupAccess
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.canAutoBackUp
 import com.hebi.gallipick.data.cloud.hasFullAutoBackupPermission
+import com.hebi.gallipick.data.cloud.isAutoBackupSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -49,7 +50,7 @@ internal fun CloudAutoBackupSection(connection: CloudAccountConnection, state: A
     val account = observedAccount ?: return
     val uid = account.uid
     val access = backup.accessFor(uid) ?: return
-    key(uid) {
+    key(uid, access.namespace) {
         CloudAutoBackupControls(connection, backup, access, uid, account.transferAccountLabel, state, requestAccess)
     }
 }
@@ -73,9 +74,9 @@ private fun CloudAutoBackupControls(
     val maximumOriginalBytes = minOf(access.maximumOriginalBytes, CLOUD_BACKUP_MAX_BYTES)
     val uploadAllowed = access.allowsUpload(System.currentTimeMillis())
     val limitLabel = cloudOriginalLimitLabel(maximumOriginalBytes)
-    val folders = remember(state.items, permission, uploadAllowed, maximumOriginalBytes) {
+    val folders = remember(state.items, permission, uploadAllowed) {
         if (!permission || !uploadAllowed) emptyList()
-        else state.items.asSequence().filter { it.canAutoBackUp(maximumOriginalBytes) }
+        else state.items.asSequence().filter { it.isAutoBackupSource() }
             .mapNotNull { CloudAutoBackupFolder.from(it) }.distinct()
             .sortedWith(compareBy<CloudAutoBackupFolder> { it.relativePath }.thenBy { it.volume }).toList()
     }
@@ -89,17 +90,17 @@ private fun CloudAutoBackupControls(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("자동 백업", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("데이터 사용량 제한이 없는 Wi-Fi에 연결되어 충전 중일 때 선택한 폴더를 백업합니다.",
+        Text("데이터 사용량 제한이 없는 Wi-Fi에 연결되어 충전 중일 때 파일당 $limitLabel 이하인 원본만 자동으로 백업합니다.",
             color = Muted, style = MaterialTheme.typography.bodySmall)
         active?.let { schedule ->
             Text("예약 폴더 · ${schedule.consent.folder.label()}")
-            Text("이 기기에서 백업 확인 · ${schedule.verifiedCount}개", color = Muted, style = MaterialTheme.typography.bodySmall)
-            schedule.pendingCount?.let { count ->
-                Text("최근 검사 기준 대기 · ${count}개", color = Muted, style = MaterialTheme.typography.bodySmall)
-            }
-            if (schedule.skippedCount > 0) {
-                Text("건너뛴 원본 · ${schedule.skippedCount}개. 수동 백업에서 파일을 확인해 주세요.",
-                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (permission && state.catalogReady && !state.loading && state.catalogError == null) {
+                key(schedule.consent) {
+                    CloudAutoBackupReport(settings, schedule, state.items, access, uid, backup, accountLabel)
+                }
+            } else {
+                Text("이 기기의 백업 확인 기록 · ${schedule.verifiedCount}개", color = Muted,
+                    style = MaterialTheme.typography.bodySmall)
             }
             Text(schedule.status.label(), color = Muted, style = MaterialTheme.typography.bodySmall)
             ActionButton("자동 백업 끄기", {
@@ -127,7 +128,7 @@ private fun CloudAutoBackupControls(
             }
             state.loading -> Text("기기 폴더를 확인하는 중입니다.", color = Muted)
             state.catalogError != null -> Text("기기 폴더를 확인하지 못했습니다.", color = Muted)
-            folders.isEmpty() -> Text("현재 폴더에 백업할 수 있는 ${limitLabel} 이하 원본이 없습니다.", color = Muted)
+            folders.isEmpty() -> Text("현재 접근 범위에 자동 백업을 설정할 폴더가 없습니다.", color = Muted)
             else -> ActionButton(if (active == null) "자동 백업 폴더 선택" else "자동 백업 폴더 변경", {
                 choosing = true
             }, Modifier.fillMaxWidth(), enabled = !saving)
@@ -136,7 +137,7 @@ private fun CloudAutoBackupControls(
         error?.let { Text(it, color = Muted) }
     }
 
-    if (choosing && uploadAllowed) {
+    if (choosing && uploadAllowed && permission) {
         AlertDialog(
             onDismissRequest = { choosing = false },
             title = { Text("자동 백업할 폴더") },
@@ -153,7 +154,12 @@ private fun CloudAutoBackupControls(
             confirmButton = { TextButton({ choosing = false }) { Text("닫기") } },
         )
     }
-    selected?.takeIf { uploadAllowed }?.let { folder ->
+    selected?.takeIf { uploadAllowed && permission }?.let { folder ->
+        val (eligible, excluded) = remember(state.items, folder, maximumOriginalBytes) {
+            val originals = state.items.filter { !it.isTrashed && folder.contains(it) }.distinctBy { it.uri }
+            val eligible = originals.count { it.canAutoBackUp(maximumOriginalBytes) }
+            eligible to (originals.size - eligible)
+        }
         AlertDialog(
             onDismissRequest = { selected = null },
             title = { Text("이 폴더의 자동 백업을 켤까요?") },
@@ -162,7 +168,11 @@ private fun CloudAutoBackupControls(
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("${folder.label()}의 원본과 나중에 이 폴더에 추가되는 파일을 자동으로 백업합니다.")
+                    Text("${folder.label()}에서 파일당 $limitLabel 이하인 원본만 자동 백업합니다. 이후 추가되는 파일에도 같은 기준이 적용됩니다.")
+                    Text("현재 폴더 · 자동 백업 대상 ${eligible}개 · 제외 ${excluded}개")
+                    if (excluded > 0) {
+                        Text("파일 크기나 형식이 기준에 맞지 않으면 제외됩니다. 예약 후 제외된 파일을 확인할 수 있습니다.")
+                    }
                     CloudOriginalTransferNotice(
                         accountLabel, "파일당 $limitLabel 이하", lastKnownRemainingBytes = access.lastKnownRemainingBytes,
                     )
@@ -208,7 +218,7 @@ private fun CloudAutoBackupStatus.label(): String = when (this) {
     CloudAutoBackupStatus.CONTINUING -> "조건이 맞으면 남은 파일을 이어서 백업합니다."
     CloudAutoBackupStatus.VERIFIED -> "최근 실행에서 원본 보관을 확인했습니다."
     CloudAutoBackupStatus.NO_NEW_FILES -> "최근 실행에서 자동 백업할 새 파일이 없었습니다."
-    CloudAutoBackupStatus.SKIPPED_FILES -> "최근 실행에서 읽지 못했거나 지원하지 않는 원본을 건너뛰었습니다."
+    CloudAutoBackupStatus.SKIPPED_FILES -> "최근 실행에서 자동 백업 대상에서 제외된 파일이 있었습니다."
     CloudAutoBackupStatus.PERMISSION_REQUIRED -> "미디어 접근 권한이 바뀌어 백업을 보류했습니다."
     CloudAutoBackupStatus.WIFI_AND_CHARGING_REQUIRED -> "Wi-Fi나 충전 조건이 바뀌어 백업을 보류했습니다."
     CloudAutoBackupStatus.CLOUD_UNAVAILABLE -> "보관함 연결을 기다리고 있습니다."
