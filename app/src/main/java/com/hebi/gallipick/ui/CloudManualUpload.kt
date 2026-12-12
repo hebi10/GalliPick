@@ -129,6 +129,9 @@ internal class CloudManualUpload(
     private var state by mutableStateOf<CloudManualUploadState?>(null)
     private var batchState by mutableStateOf<CloudManualUploadBatchState?>(null)
     private var job: Job? = null
+
+    val hasActiveUpload: Boolean
+        get() = state?.let { it.result == null } == true || batchState?.running == true
     var pendingDeviceCopyReview by mutableStateOf<VerifiedDeviceCopyReview?>(null)
         private set
 

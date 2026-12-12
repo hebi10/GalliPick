@@ -47,15 +47,20 @@ import com.hebi.gallipick.ui.GalliPickTheme
 import com.hebi.gallipick.ui.LocalCloudManualUpload
 import com.hebi.gallipick.ui.rememberCloudManualUpload
 import com.hebi.gallipick.ui.TrashReviewDialog
+import com.hebi.gallipick.update.LocalPlayUpdates
+import com.hebi.gallipick.update.PlayUpdates
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
     private val fileRestore: CloudFileRestoreViewModel by viewModels()
     private val mediaPermissionPreferences by lazy { getSharedPreferences("media_permission", MODE_PRIVATE) }
     private var mediaPermissionSettingsRequired by mutableStateOf(false)
+    private var requestingMediaPermissions by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val updates = PlayUpdates(this)
+        lifecycle.addObserver(updates)
         enableEdgeToEdge()
         val cloudAccount = (application as GalliPickApplication).cloudAccount
         val adRemovalSalesEnabled = resources.getBoolean(R.bool.gallipick_ad_removal_sales_enabled)
@@ -93,10 +98,15 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycle.removeObserver(observer) }
             }
             val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+                requestingMediaPermissions = false
                 if (result.keys.any { it != Manifest.permission.ACCESS_MEDIA_LOCATION }) {
                     mediaPermissionPreferences.edit().putBoolean("requested", true).apply()
                 }
                 refreshMediaAccess()
+            }
+            fun requestMediaPermission() {
+                requestingMediaPermissions = true
+                permissionLauncher.launch(requiredPermissions())
             }
             val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
                 trashReview.onApprovalResult(result.resultCode == Activity.RESULT_OK)
@@ -152,10 +162,10 @@ class MainActivity : ComponentActivity() {
                     vm.showMessage("휴대폰 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
                 }
             }
-            CompositionLocalProvider(LocalCloudManualUpload provides manualUpload) {
+            CompositionLocalProvider(LocalCloudManualUpload provides manualUpload, LocalPlayUpdates provides updates) {
                 GalliPickApp(
                     vm = vm,
-                    onRequestPermission = { permissionLauncher.launch(requiredPermissions()) },
+                    onRequestPermission = ::requestMediaPermission,
                     onOpenSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) },
                     mediaPermissionSettingsRequired = mediaPermissionSettingsRequired,
                     onTrash = { trashReview.review(it, restore = false, isResumed = isResumed) },
@@ -228,6 +238,11 @@ class MainActivity : ComponentActivity() {
                     onAdsPrivacyOptions = adsSession.openPrivacyOptions,
                     rewardedAds = adsSession,
                     cleanupApprovalPending = pending != null,
+                    canInterruptHome = {
+                        !requestingMediaPermissions && !trashReview.hasActiveWork &&
+                            !manualUpload.hasActiveUpload && restore.state?.saving != true &&
+                            manualUpload.pendingDeviceCopyReview == null
+                    },
                 )
             }
 
