@@ -673,9 +673,11 @@ class CloudFilesUnifiedTest {
         }
         for (source in listOf("cloud", "all")) {
             chooseSource(source)
-            compose.onAllNodes(galleryFile(device.displayName)).assertCountEquals(1)
+            val visibleName = if (source == "cloud") saved.displayName else device.displayName
+            val otherName = if (source == "cloud") device.displayName else saved.displayName
+            compose.onAllNodes(galleryFile(visibleName)).assertCountEquals(1)
             compose.onAllNodesWithContentDescription("클라우드에 보관됨").assertCountEquals(1)
-            compose.onNode(galleryFile(saved.displayName)).assertDoesNotExist()
+            compose.onNode(galleryFile(otherName)).assertDoesNotExist()
             compose.onNodeWithText(title).assertDoesNotExist()
             compose.onNodeWithText("모바일 데이터로 썸네일 보기").assertDoesNotExist()
             compose.onNodeWithText("자동 썸네일 요청을 제한했습니다", substring = true).assertDoesNotExist()
