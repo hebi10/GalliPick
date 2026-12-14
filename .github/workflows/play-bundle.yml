@@ -38,6 +38,7 @@ jobs:
       CLOUD_PILOT: ${{ inputs.cloud_pilot }}
       CLOUD_PRODUCTION: ${{ inputs.cloud_production }}
       CLOUD_ENVIRONMENT: ${{ inputs.cloud_production && 'production' || 'development' }}
+      GALLIPICK_ADS_ENABLED: ${{ vars.GALLIPICK_ADS_ENABLED || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,14 +116,23 @@ jobs:
           ORG_GRADLE_PROJECT_gallipickPlayCloudPilot: ${{ inputs.cloud_pilot || inputs.cloud_production }}
           ORG_GRADLE_PROJECT_gallipickCloudEnvironment: ${{ env.CLOUD_ENVIRONMENT }}
           ORG_GRADLE_PROJECT_gallipickPlayAppSigningSha1: ${{ vars.GALLIPICK_PLAY_APP_SIGNING_SHA1 }}
+          ORG_GRADLE_PROJECT_gallipickAdsEnabled: ${{ env.GALLIPICK_ADS_ENABLED }}
+          ORG_GRADLE_PROJECT_gallipickAdMobAppId: ${{ env.GALLIPICK_ADS_ENABLED == 'true' && secrets.GALLIPICK_ADMOB_APP_ID || '' }}
+          ORG_GRADLE_PROJECT_gallipickAdMobBannerUnitId: ${{ env.GALLIPICK_ADS_ENABLED == 'true' && secrets.GALLIPICK_ADMOB_BANNER_UNIT_ID || '' }}
         run: gradle --no-daemon --no-configuration-cache :app:verifyGalliPickR8Configuration :app:verifyGalliPickSigning :app:testDebugUnitTest :app:lintRelease :app:bundleRelease --max-workers=2
       - name: Verify and stage Play bundle
+        env:
+          ORG_GRADLE_PROJECT_gallipickAdMobAppId: ${{ env.GALLIPICK_ADS_ENABLED == 'true' && secrets.GALLIPICK_ADMOB_APP_ID || '' }}
+          ORG_GRADLE_PROJECT_gallipickAdMobBannerUnitId: ${{ env.GALLIPICK_ADS_ENABLED == 'true' && secrets.GALLIPICK_ADMOB_BANNER_UNIT_ID || '' }}
         shell: bash
         run: |
           set -euo pipefail
           args=()
           if [[ "$CLOUD_PILOT" == true || "$CLOUD_PRODUCTION" == true ]]; then
             args+=(--cloud-environment "$CLOUD_ENVIRONMENT")
+          fi
+          if [[ "$GALLIPICK_ADS_ENABLED" == true ]]; then
+            args+=(--ads-enabled)
           fi
           python3 scripts/release/verify_aab.py --tag "$RELEASE_TAG" --bundle app/build/outputs/bundle/release/app-release.aab --bundletool "$RUNNER_TEMP/bundletool.jar" --output play-dist "${args[@]}"
       - name: Save verified Play upload files
