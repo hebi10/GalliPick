@@ -43,7 +43,6 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.AgeRestrictedTreatment
-import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.RequestConfiguration
 import com.google.android.ump.ConsentInformation
@@ -429,10 +428,6 @@ internal fun GalliHomeBanner(
                 override fun onAdLoaded() {
                     if (!disposed && canRequestAdsNow()) loaded = true
                 }
-
-                override fun onAdFailedToLoad(error: LoadAdError) {
-                    if (!disposed) loaded = false
-                }
             }
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
@@ -457,6 +452,7 @@ internal fun GalliHomeBanner(
                 adView.destroy()
             }
         }
+        // Keep a loaded banner attached so the SDK can recover on its next refresh.
         if (loaded) {
             HomeBannerFrame(Modifier.testTag("home-admob-banner")) {
                 AndroidView(
