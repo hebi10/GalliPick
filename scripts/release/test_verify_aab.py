@@ -28,6 +28,12 @@ MANIFEST = '''<manifest xmlns:android="http://schemas.android.com/apk/res/androi
 METADATA = {"package": "com.hebi.gallipick", "version_code": 8, "version_name": "0.1.7",
             "min_sdk": 30, "target_sdk": 36, "debuggable": False}
 JAVA_SOURCE = Path(__file__).with_name("VerifyAabSignature.java")
+LIVE_AD_APP_ID = "ca-app-pub-1234567890123456~1234567890"
+LIVE_AD_BANNER_UNIT_ID = "ca-app-pub-1234567890123456/0987654321"
+LIVE_AD_ENVIRONMENT = {
+    "ORG_GRADLE_PROJECT_gallipickAdMobAppId": LIVE_AD_APP_ID,
+    "ORG_GRADLE_PROJECT_gallipickAdMobBannerUnitId": LIVE_AD_BANNER_UNIT_ID,
+}
 
 
 def firebase_resource(project):
@@ -118,6 +124,18 @@ class AabMetadataTests(unittest.TestCase):
             with self.assertRaises(ReleaseError) as failure:
                 api.command_output(["java", "fixture"], "Bundle validation")
         self.assertNotIn("sensitive", str(failure.exception))
+
+    def test_live_ads_reject_missing_ids_and_ids_from_different_publishers(self):
+        api = self.api()
+        for banner_id in ("", LIVE_AD_BANNER_UNIT_ID.replace("1234567890123456", "2345678901234567")):
+            with patch.dict(os.environ, LIVE_AD_ENVIRONMENT), \
+                    patch.dict(os.environ, {"ORG_GRADLE_PROJECT_gallipickAdMobBannerUnitId": banner_id}), \
+                    patch.object(api, "command_output") as tool:
+                with self.assertRaisesRegex(ReleaseError, "same publisher") as failure:
+                    api.verify_enabled_advertising(["bundletool"], Path("fixture.aab"))
+                tool.assert_not_called()
+                self.assertNotIn(LIVE_AD_APP_ID, str(failure.exception))
+                self.assertNotIn(LIVE_AD_BANNER_UNIT_ID, str(failure.exception))
 
     def test_staged_bundle_checksums_and_json_describe_only_verified_public_facts(self):
         api = self.api()
@@ -223,7 +241,7 @@ class AabSignatureTests(unittest.TestCase):
 
     def run_cli(self, bundle, *, manifest=MANIFEST, validation_fails=False,
                 cloud_environment=None, cloud_resources="", ads_preview="false",
-                standalone_sales="false"):
+                standalone_sales="false", live_ads=None):
         self.assertIsNotNone(verify_aab, "AAB verification is not implemented")
         # Only the unavailable official bundletool and git commit boundary are doubled.
         # The archive, snapshot, XML validation, Java signature verification and output are real.
@@ -238,6 +256,12 @@ class AabSignatureTests(unittest.TestCase):
         tool = project / "bundletool.jar"
         tool.write_bytes(b"bundletool boundary fixture")
         output = project / "output"
+        advertising_resources = {
+            "bool/gallipick_ads_preview": f"[BOOLEAN] {ads_preview}",
+            "bool/gallipick_ad_removal_sales_enabled": f"[BOOLEAN] {standalone_sales}",
+        }
+        if live_ads is not None:
+            advertising_resources.update(live_ads)
 
         def external(command, **kwargs):
             if command == ["git", "rev-parse", "HEAD"]:
@@ -255,13 +279,12 @@ class AabSignatureTests(unittest.TestCase):
                 if operation == ["dump", "resources", "--bundle=" + str(snapshot),
                                  "--resource=string/cloud_firebase_project_id", "--values"]:
                     return subprocess.CompletedProcess(command, 0, cloud_resources, "")
-                for resource, value in (("gallipick_ads_preview", ads_preview),
-                                        ("gallipick_ad_removal_sales_enabled", standalone_sales)):
+                for resource, value in advertising_resources.items():
                     if operation == ["dump", "resources", "--bundle=" + str(snapshot),
-                                     f"--resource=bool/{resource}", "--values"]:
+                                     f"--resource={resource}", "--values"]:
                         return subprocess.CompletedProcess(command, 0,
-                            f"Package 'com.hebi.gallipick':\n0x7f040006 - bool/{resource}\n"
-                            f"    (default) - [BOOLEAN] {value}\n", "")
+                            f"Package 'com.hebi.gallipick':\n0x7f040006 - {resource}\n"
+                            f"    (default) - {value}\n", "")
                 self.fail("Unexpected bundletool invocation")
             return real_run(command, **kwargs)
 
@@ -269,6 +292,8 @@ class AabSignatureTests(unittest.TestCase):
                 "--tag", "v0.1.7", "--output", str(output)]
         if cloud_environment:
             argv.extend(["--cloud-environment", cloud_environment])
+        if live_ads is not None:
+            argv.append("--ads-enabled")
         previous = Path.cwd()
         try:
             os.chdir(project)
@@ -315,6 +340,33 @@ class AabSignatureTests(unittest.TestCase):
             with self.subTest(flags=flags), self.assertRaisesRegex(ReleaseError, "advertising"):
                 self.run_cli(bundle, cloud_environment="production",
                              cloud_resources=firebase_resource("gallipick-production"), **flags)
+
+    def test_cli_requires_enabled_ads_and_both_ids_in_the_signed_snapshot(self):
+        bundle = self.bundle("live-ads.aab", r8=True)
+        resources = {
+            "bool/gallipick_ads_enabled": "[BOOLEAN] true",
+            "string/gallipick_admob_app_id": f'[STR] "{LIVE_AD_APP_ID}"',
+            "string/gallipick_admob_banner_unit_id": f'[STR] "{LIVE_AD_BANNER_UNIT_ID}"',
+        }
+        wrong_values = {
+            "bool/gallipick_ads_enabled": "[BOOLEAN] false",
+            "string/gallipick_admob_app_id": '[STR] "unexpected-app-id"',
+            "string/gallipick_admob_banner_unit_id": '[STR] "unexpected-banner-id"',
+        }
+        with patch.dict(os.environ, LIVE_AD_ENVIRONMENT):
+            output = self.run_cli(bundle, live_ads=resources)
+            self.assertEqual((output / "GalliPick-v0.1.7-release.aab").read_bytes(), bundle.read_bytes())
+            provenance = (output / "provenance.json").read_text()
+            self.assertNotIn(LIVE_AD_APP_ID, provenance)
+            self.assertNotIn(LIVE_AD_BANNER_UNIT_ID, provenance)
+            for resource, value in wrong_values.items():
+                with self.subTest(resource=resource), self.assertRaises(ReleaseError) as failure:
+                    self.run_cli(bundle, live_ads={**resources, resource: value})
+                message = str(failure.exception)
+                self.assertIn(resource, message)
+                self.assertNotIn(value, message)
+                self.assertNotIn(LIVE_AD_APP_ID, message)
+                self.assertNotIn(LIVE_AD_BANNER_UNIT_ID, message)
 
 
 if __name__ == "__main__":

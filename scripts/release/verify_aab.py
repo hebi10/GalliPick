@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -166,16 +167,38 @@ def stage_release(bundle, destination, tag, metadata, signature, source_commit, 
     return output
 
 
+def advertising_resource_matches(tool, snapshot, resource, value):
+    resources = command_output(tool + ["dump", "resources", "--bundle=" + str(snapshot),
+                                       f"--resource={resource}", "--values"],
+                               "Bundletool advertising resource inspection")
+    pattern = (r"Package 'com\.hebi\.gallipick':\n"
+               rf"0x[0-9a-f]{{8}} - {re.escape(resource)}\n"
+               rf"\s*\(default\) - {re.escape(value)}")
+    return re.fullmatch(pattern, resources.strip()) is not None
+
+
 def verify_production_advertising(tool, snapshot):
     for flag in PRODUCTION_DISABLED_AD_FLAGS:
-        resources = command_output(tool + ["dump", "resources", "--bundle=" + str(snapshot),
-                                           f"--resource=bool/{flag}", "--values"],
-                                   "Bundletool advertising resource inspection")
-        pattern = (r"Package 'com\.hebi\.gallipick':\n"
-                   rf"0x[0-9a-f]{{8}} - bool/{flag}\n"
-                   r"\s*\(default\) - \[BOOLEAN\] false")
-        if not re.fullmatch(pattern, resources.strip()):
+        if not advertising_resource_matches(tool, snapshot, f"bool/{flag}", "[BOOLEAN] false"):
             raise ReleaseError(f"The production advertising resource {flag} must be disabled.")
+
+
+def verify_enabled_advertising(tool, snapshot):
+    app_id = os.environ.get("ORG_GRADLE_PROJECT_gallipickAdMobAppId", "")
+    banner_id = os.environ.get("ORG_GRADLE_PROJECT_gallipickAdMobBannerUnitId", "")
+    app_id_match = re.fullmatch(r"ca-app-pub-([0-9]{16})~[0-9]{10}", app_id)
+    banner_id_match = re.fullmatch(r"ca-app-pub-([0-9]{16})/[0-9]{10}", banner_id)
+    if app_id_match is None or banner_id_match is None or app_id_match[1] != banner_id_match[1]:
+        raise ReleaseError("Live advertising requires valid AdMob app and banner IDs from the same publisher.")
+
+    expected_resources = (
+        ("bool/gallipick_ads_enabled", "[BOOLEAN] true"),
+        ("string/gallipick_admob_app_id", f'[STR] "{app_id}"'),
+        ("string/gallipick_admob_banner_unit_id", f'[STR] "{banner_id}"'),
+    )
+    for resource, value in expected_resources:
+        if not advertising_resource_matches(tool, snapshot, resource, value):
+            raise ReleaseError(f"The AAB advertising resource {resource} does not match the requested configuration.")
 
 
 def main():
@@ -185,6 +208,7 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cloud-environment", choices=CLOUD_PROJECTS)
+    parser.add_argument("--ads-enabled", action="store_true")
     args = parser.parse_args()
     if not args.bundle.is_file() or not args.bundletool.is_file():
         raise ReleaseError("A built AAB and verified bundletool JAR are required.")
@@ -209,6 +233,8 @@ def main():
             validate_cloud_project(resources, args.cloud_environment)
         if args.cloud_environment == "production":
             verify_production_advertising(tool, snapshot)
+        if args.ads_enabled:
+            verify_enabled_advertising(tool, snapshot)
         output = stage_release(snapshot, args.output, args.tag, metadata, signature, commit,
                                sha256(args.bundletool), args.cloud_environment)
     print(f"Verified Play upload bundle staged: {output.name} with SHA256SUMS and public provenance.")

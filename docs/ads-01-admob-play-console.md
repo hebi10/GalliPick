@@ -43,6 +43,8 @@ gradle -PgallipickAdsEnabled=true \
 
 위는 **설정 형식 예시**입니다. 실제 ID는 AdMob 계정에서 발급받아 사용하며 QuickCut의 ID를 재사용하지 않습니다. 현재 저장소에 실제 광고 ID를 저장하지 않습니다.
 
+OPS-03의 [Play Store bundle](../.github/workflows/play-bundle.yml)은 `GALLIPICK_ADMOB_APP_ID`와 `GALLIPICK_ADMOB_BANNER_UNIT_ID`를 GitHub Actions Secrets에서 받습니다. AdMob 준비 상태와 Play 신고를 확인한 후 저장소 변수 `GALLIPICK_ADS_ENABLED`를 `true`로 설정하면 다음 승인된 서명 AAB에 새 설정을 적용합니다. 변수의 기본값은 `false`입니다. 활성화 빌드에서 ID가 누락되거나 AAB에 저장된 광고 설정이 다르면 업로드용 아티팩트 생성이 실패합니다.
+
 ## 3. Play Console 작업 — GalliPick 별도 앱
 
 GalliPick의 과거 Play 신고 `광고 없음` / `광고 ID 미사용`은 광고가 포함된 새 빌드와 일치하지 않습니다. 콘솔의 **앱 콘텐츠**에서 다음을 실제 변경·저장해야 합니다.
