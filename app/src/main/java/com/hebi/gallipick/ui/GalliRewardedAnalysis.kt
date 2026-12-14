@@ -27,15 +27,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.android.libraries.ads.mobile.sdk.common.AdLoadResult
-import com.google.android.libraries.ads.mobile.sdk.common.AdRequest
-import com.google.android.libraries.ads.mobile.sdk.common.FullScreenContentError
-import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAd
-import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAdEventCallback
+import com.google.android.gms.ads.AdError
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.FullScreenContentCallback
+import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.rewarded.RewardedAd
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 private const val GOOGLE_REWARDED_TEST_UNIT = "ca-app-pub-3940256099942544/5224354917"
 
@@ -109,10 +112,24 @@ internal fun rememberRewardedAnalysisAccess(
             return@LaunchedEffect
         }
         val ad = try {
-            val result = withTimeoutOrNull(15_000) {
-                RewardedAd.load(AdRequest.Builder(GOOGLE_REWARDED_TEST_UNIT).build())
+            withTimeoutOrNull(15_000) {
+                suspendCancellableCoroutine<RewardedAd?> { completion ->
+                    RewardedAd.load(
+                        activity,
+                        GOOGLE_REWARDED_TEST_UNIT,
+                        AdRequest.Builder().build(),
+                        object : RewardedAdLoadCallback() {
+                            override fun onAdLoaded(ad: RewardedAd) {
+                                if (completion.isActive) completion.resume(ad)
+                            }
+
+                            override fun onAdFailedToLoad(error: LoadAdError) {
+                                if (completion.isActive) completion.resume(null)
+                            }
+                        },
+                    )
+                }
             }
-            if (result is AdLoadResult.Success) result.ad else null
         } catch (cancelled: CancellationException) {
             session.fail(attempt)
             throw cancelled
@@ -122,7 +139,6 @@ internal fun rememberRewardedAnalysisAccess(
         if (ad == null || !resumed() || !offerAllowed || !canRequestAd() ||
             !session.beginViewing(attempt, currentAccount(), host)
         ) {
-            ad?.destroy()
             session.fail(attempt)
             return@LaunchedEffect
         }
@@ -184,11 +200,10 @@ private fun showRewardedAnalysisAd(
     currentAccount: () -> RewardedAnalysisAccount?,
 ) {
     fun release() {
-        ad.adEventCallback = null
-        ad.destroy()
+        ad.fullScreenContentCallback = null
     }
     try {
-        ad.adEventCallback = object : RewardedAdEventCallback {
+        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
                 activity.runOnUiThread {
                     currentAccount()?.let { session.dismissAd(attempt, it) } ?: session.fail(attempt)
@@ -196,7 +211,7 @@ private fun showRewardedAnalysisAd(
                 }
             }
 
-            override fun onAdFailedToShowFullScreenContent(fullScreenContentError: FullScreenContentError) {
+            override fun onAdFailedToShowFullScreenContent(error: AdError) {
                 activity.runOnUiThread {
                     session.fail(attempt)
                     release()

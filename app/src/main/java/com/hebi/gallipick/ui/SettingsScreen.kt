@@ -47,6 +47,7 @@ internal fun SettingsScreen(
     photoListView: Boolean = false,
     onPhotoListViewChange: (Boolean) -> Unit = {},
     cloudConnection: CloudAccountConnection? = null,
+    onChangeAdvertisingAge: (() -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val appName = stringResource(R.string.app_name)
@@ -236,11 +237,14 @@ internal fun SettingsScreen(
                     color = Muted, style = MaterialTheme.typography.bodySmall)
                 ActionButton("사진 글자 색인 초기화", { confirmClearOcr = true }, Modifier.fillMaxWidth())
             }
-            if (adsPrivacyOptionsRequired) {
-                SettingsSection("광고 개인정보 선택") {
-                    Text("광고에 대한 개인정보 동의 여부를 다시 선택할 수 있습니다.",
-                        style = MaterialTheme.typography.bodySmall, color = Muted)
-                    ActionButton("광고 개인정보 선택 변경", onAdsPrivacyOptions, Modifier.fillMaxWidth())
+            if (adsPrivacyOptionsRequired || onChangeAdvertisingAge != null) {
+                SettingsSection("광고 개인정보") {
+                    if (adsPrivacyOptionsRequired) {
+                        ActionButton("광고 개인정보 선택 변경", onAdsPrivacyOptions, Modifier.fillMaxWidth())
+                    }
+                    onChangeAdvertisingAge?.let {
+                        ActionButton("연령대 다시 확인", it, Modifier.fillMaxWidth())
+                    }
                 }
             }
             SettingsGroupTitle("클라우드 설정")
@@ -276,8 +280,8 @@ internal fun SettingsScreen(
             }
             SettingsSection("개인정보") {
                 Text("기기 파일 정리·검색·중복 분석은 기기에서 처리합니다. 클라우드 백업을 선택하면 해당 사진·동영상 원본과 파일 정보가 서버에 전송됩니다.", style = MaterialTheme.typography.bodyMedium)
-                if (adsPrivacyOptionsRequired) {
-                    Text("광고 요청에 사용되는 기기 정보와 광고 식별자 등의 처리 기준은 개인정보처리방침을 참고해 주세요.",
+                if (adsPrivacyOptionsRequired || onChangeAdvertisingAge != null) {
+                    Text("광고 요청에 쓰이는 정보와 처리 기준은 개인정보처리방침을 참고해 주세요.",
                         style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
                 Text("원본 사진의 중복을 정확히 확인하기 위해 촬영 위치 정보에 접근합니다. 클라우드에 백업하면 원본에 포함된 촬영 위치도 함께 저장됩니다. 현재 위치를 수집하거나 GPS로 이동 경로를 추적하지 않습니다.", style = MaterialTheme.typography.bodySmall, color = Muted)

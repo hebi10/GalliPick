@@ -368,6 +368,29 @@ class AabSignatureTests(unittest.TestCase):
                 self.assertNotIn(LIVE_AD_APP_ID, message)
                 self.assertNotIn(LIVE_AD_BANNER_UNIT_ID, message)
 
+    def test_cli_rejects_advertising_permissions_in_an_ads_enabled_bundle(self):
+        bundle = self.bundle("live-ads-permissions.aab", r8=True)
+        resources = {
+            "bool/gallipick_ads_enabled": "[BOOLEAN] true",
+            "string/gallipick_admob_app_id": f'[STR] "{LIVE_AD_APP_ID}"',
+            "string/gallipick_admob_banner_unit_id": f'[STR] "{LIVE_AD_BANNER_UNIT_ID}"',
+        }
+        permissions = (
+            ("uses-permission", "com.google.android.gms.permission.AD_ID"),
+            ("uses-permission", "android.permission.ACCESS_ADSERVICES_AD_ID"),
+            ("uses-permission", "android.permission.ACCESS_ADSERVICES_ATTRIBUTION"),
+            ("uses-permission", "android.permission.ACCESS_ADSERVICES_TOPICS"),
+            ("uses-permission-sdk-23", "com.google.android.gms.permission.AD_ID"),
+            ("uses-permission-sdk-m", "com.google.android.gms.permission.AD_ID"),
+        )
+        with patch.dict(os.environ, LIVE_AD_ENVIRONMENT):
+            for element, permission in permissions:
+                manifest = MANIFEST.replace("</manifest>", f'<{element} android:name="{permission}"/></manifest>')
+                with self.subTest(permission=permission, element=element), self.assertRaisesRegex(
+                    ReleaseError, "must not declare advertising"
+                ):
+                    self.run_cli(bundle, manifest=manifest, live_ads=resources)
+
 
 if __name__ == "__main__":
     unittest.main()

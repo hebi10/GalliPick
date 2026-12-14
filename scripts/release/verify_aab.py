@@ -22,9 +22,15 @@ JAVA_VERIFIER = Path(__file__).with_name("VerifyAabSignature.java")
 PRIVATE_MARKER = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
 CLOUD_PROJECTS = {"development": "gallipick-dev", "production": "gallipick-production"}
 PRODUCTION_DISABLED_AD_FLAGS = ("gallipick_ads_preview", "gallipick_ad_removal_sales_enabled")
+FORBIDDEN_ADVERTISING_PERMISSIONS = {
+    "com.google.android.gms.permission.AD_ID",
+    "android.permission.ACCESS_ADSERVICES_AD_ID",
+    "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+    "android.permission.ACCESS_ADSERVICES_TOPICS",
+}
 
 
-def parse_manifest(xml):
+def parse_manifest(xml, *, ads_enabled=False):
     try:
         if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", xml, re.IGNORECASE):
             raise ValueError()
@@ -33,6 +39,12 @@ def parse_manifest(xml):
         sdks = manifest.findall("uses-sdk")
         if manifest.tag != "manifest" or len(applications) != 1 or len(sdks) != 1:
             raise ValueError()
+        if ads_enabled and any(
+            child.tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m")
+            and child.get(ANDROID + "name") in FORBIDDEN_ADVERTISING_PERMISSIONS
+            for child in manifest
+        ):
+            raise ReleaseError("The ads-enabled AAB must not declare advertising ID, attribution or topics permissions.")
         application, sdk = applications[0], sdks[0]
         debuggable = application.get(ANDROID + "debuggable", "false")
         if debuggable not in ("true", "false"):
@@ -224,7 +236,7 @@ def main():
         tool = ["java", "-jar", str(args.bundletool.resolve())]
         command_output(tool + ["validate", "--bundle=" + str(snapshot)], "Bundletool validation")
         xml = command_output(tool + ["dump", "manifest", "--bundle=" + str(snapshot), "--module=base"], "Bundletool manifest inspection")
-        metadata = parse_manifest(xml)
+        metadata = parse_manifest(xml, ads_enabled=args.ads_enabled)
         validate_metadata(args.tag, source, metadata)
         if args.cloud_environment:
             resources = command_output(tool + ["dump", "resources", "--bundle=" + str(snapshot),

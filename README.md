@@ -16,11 +16,11 @@ GalliPick은 사진과 동영상을 검색하고, 중복 파일과 유사 사진
 
 | 구성 | 클라우드 | 광고 |
 | --- | --- | --- |
-| 기본 `release` · `playPreparation` | `localOnly` 연결을 사용하며 Firebase 계정 연결 없이 기기 내 정리 기능을 제공합니다. | 기본값은 광고 요청 비활성화입니다. `noAds` 매니페스트가 광고 ID 관련 권한 두 가지를 제거합니다. |
+| 기본 `release` · `playPreparation` | `localOnly` 연결을 사용하며 Firebase 계정 연결 없이 기기 내 정리 기능을 제공합니다. | 기본값은 광고 요청 비활성화입니다. |
 | Play Cloud `release` | `gallipickPlayCloudPilot=true`와 해당 환경의 Firebase 설정이 필요합니다. 개발 환경이 기본이며, 운영 환경은 `gallipickCloudEnvironment=production`으로 명시합니다. | 광고를 활성화하지 않은 경우 홈의 미리보기 배너를 앱에서 표시할 수 있습니다. |
 | 광고 활성화 `release` | Play Cloud와 별도로 빌드에서 설정합니다. | `gallipickAdsEnabled=true`와 GalliPick AdMob 앱·배너 ID가 필요합니다. 동의 상태와 서버에서 확인한 광고 제거 권한에 따라 홈 배너를 요청합니다. |
 
-`localOnly`와 `noAds`는 소스 및 매니페스트 구성입니다. 공통 매니페스트에는 인터넷 권한이 선언되어 있고, Google Mobile Ads와 Play Billing 의존성은 공통으로 포함됩니다. 일반 `debug`는 개발용 클라우드 소스를 포함하며 광고 요청은 기본으로 꺼져 있습니다. [Gradle 설정](app/build.gradle.kts) · [공통 매니페스트](app/src/main/AndroidManifest.xml) · [광고 운영 안내](docs/ads-01-admob-play-console.md)
+`localOnly`는 클라우드 연결을 사용하지 않는 소스 구성입니다. 인터넷 권한과 Google Mobile Ads 및 Play Billing 의존성은 공통으로 포함되며, 광고 ID와 광고 측정·주제 관련 권한은 공통 매니페스트에서 제거합니다. 일반 `debug`는 개발용 클라우드 소스를 포함하며 광고 요청은 기본으로 꺼져 있습니다. [Gradle 설정](app/build.gradle.kts) · [공통 매니페스트](app/src/main/AndroidManifest.xml) · [광고 운영 안내](docs/ads-01-admob-play-console.md)
 
 ## 클라우드와 시크릿 보관함
 
