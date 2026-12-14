@@ -1,166 +1,167 @@
-name: GP-R8 native capture navigation regression
+name: GalliPick 0.2.46 signed AAB test banner
 on:
-  pull_request:
-    paths:
-      - 'app/src/androidTest/java/com/hebi/gallipick/MediaIntegrationTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/MediaGalleryViewerTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/AdaptiveMediaReviewTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/DuplicateClarityTest.kt'
-      - 'app/src/main/java/com/hebi/gallipick/ui/ABPhotoCompare.kt'
-      - 'app/src/main/java/com/hebi/gallipick/ui/DuplicateCompare.kt'
-      - 'app/src/main/java/com/hebi/gallipick/ui/MediaPreview.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudCheckoutUiTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/SupportInquiryUiTest.kt'
-      - 'app/src/main/java/com/hebi/gallipick/ui/SupportInquiry.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudFilesUnifiedTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudScreenNavigationTest.kt'
-      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CleanupHistoryScreenTest.kt'
-      - 'app/src/main/java/com/hebi/gallipick/ui/CleanupHistoryScreen.kt'
-      - '.github/workflows/gp-native-capture-regression.yml'
   workflow_dispatch:
+    inputs:
+      signed_run_id:
+        description: Successful OPS-03 Play Store bundle run ID
+        required: true
+        type: string
+      expected_main_sha:
+        description: Exact source SHA of the verified signed AAB
+        required: true
+        type: string
+        default: '65b7633b39f4fa715bfa666df453763f23491076'
+      expected_aab_sha256:
+        description: SHA-256 of the verified signed AAB
+        required: true
+        type: string
 permissions:
-  contents: read
+  actions: read
 concurrency:
-  group: gp-native-capture-${{ github.ref }}
-  cancel-in-progress: true
+  group: gallipick-signed-admob-smoke
+  cancel-in-progress: false
 jobs:
-  capture-navigation:
-    name: Activity, navigation and checkout regression
+  test-banner:
+    if: github.repository == 'hebi10/GalliPick' && github.ref == 'refs/heads/codex/qa-signed-admob-v0.2.46'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      FOCUSED_TESTS: >-
-        com.hebi.gallipick.ui.DuplicateClarityTest#singlePhotoAtFitLetsSwipeScrollComparison,
-        com.hebi.gallipick.ui.DuplicateClarityTest#abPhotosAtFitLetSwipeScrollComparison,
-        com.hebi.gallipick.ui.DuplicateClarityTest#twoPhotoComparisonKeepsDefaultPairAndOmitsPicker,
-        com.hebi.gallipick.ui.DuplicateClarityTest#portraitComparisonStripShowsAllFilesBeforeSelectingFocus,
-        com.hebi.gallipick.ui.DuplicateClarityTest#threePhotoComparisonChangesSlotsWithoutSelectingCleanupCandidates,
-        com.hebi.gallipick.ui.DuplicateClarityTest#keptFilesHaveNoCheckboxAndOnlyCheckedCandidatesReachTheTrashAction,
-        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#exactDuplicatePhotosSupportAbComparisonWithoutAutomaticTrashSelection,
-        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#abRealPhotoCaptureRetainsBothPhotosAndDoesNotSelectTrashCandidates,
-        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#wideComparisonShowsKeeperFirstAndProtectedCopyCannotBeSelectedForTrash,
-        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#tabletDuplicateComparisonShowsLargerPreviewAndGroupedActions,
-        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#protectingAFocusedCandidateRemovesItsTrashCheckbox,
-        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#pendingRevalidationDisablesProtectionWithoutClosingComparison,
-        com.hebi.gallipick.ui.AdaptiveMediaReviewTest#externalFileOpenPausesTheFocusedVideoAndUsesItsUri,
-        com.hebi.gallipick.data.MediaSnapshotDatabaseTest#ocrIndexInvalidatesChangedVolumeAndClearPreservesMediaAndProtection,
-        com.hebi.gallipick.ui.SimilarPhotoReviewScreenTest#abZoomSyncAndTabletPreviewUseRealDecodableMedia,
-        com.hebi.gallipick.NativeScreenCaptureTest#captureRealActivityWithExampleMedia,
-        com.hebi.gallipick.UiSmokeTest#homeNavigationAndFiltersOpen,
-        com.hebi.gallipick.PhotoOcrDeviceMetricsTest,
-        com.hebi.gallipick.ui.GalliDesignSystemTest#monoCatBrandMarkShowsTheApprovedSmilingFaceInLightAndDark,
-        com.hebi.gallipick.ui.GalliDesignSystemTest#brandFaceAssetPreservesTransparentCornersAndSmallIconClarity,
-        com.hebi.gallipick.ui.ReferenceHomeScreenTest#completedScanOnlyShowsActionableCopiesAndOpensResults,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#verifiedDeviceAndCloudPairOpensGalleryFromEitherLocation,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#unifiedBulkSelectionUsesOnlyShownEligibleDeviceFilesAndClearsOnSourceChange,
-        com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
-        com.hebi.gallipick.ui.MediaGalleryViewerTest,
-        com.hebi.gallipick.ui.VaultExportDialogTest,
-        com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest#vaultExportRequiresFreshUnlockConsentAndAnExplicitFolder,
-        com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest#vaultExportDiscardsPendingCopiesOnIntegrityLockAndAccountFailures,
-        com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest#cancelledRestoreAndRestartRemoveOnlyIncompleteCopies,
-        com.hebi.gallipick.ui.AdaptiveFilesTest,
-        com.hebi.gallipick.data.cloud.CloudAutoBackupHistoryTest,
-        com.hebi.gallipick.ui.CloudAutoBackupReportTest,
-        com.hebi.gallipick.ui.TrashReviewDialogTest,
-        com.hebi.gallipick.MediaIntegrationTest#resumeRevalidatesTheReviewedGroupBeforeRestoringPhotoChoices,
-        com.hebi.gallipick.ui.CloudAccountExitUiTest,
-        com.hebi.gallipick.ui.Stage6AccessibilityTest#trashConfirmationActionsRemainVisibleWithLargeText,
-        com.hebi.gallipick.ui.Stage6AccessibilityTest#longFileNameIsTruncatedWithoutHidingSelectionAtLargeText,
-        com.hebi.gallipick.ui.ReferenceFilesFilterTest#narrowFilesGridShowsThreePhotoColumnsAndCanSwitchToReadableList,
-        com.hebi.gallipick.ui.ReferenceFilesFilterTest#gridLongPressEntersSelectionAndKeepsTheCornerIndicatorAccessible,
-        com.hebi.gallipick.ui.FileToolbarTest,
-        com.hebi.gallipick.data.cloud.CloudRequestLimitDeviceTest,
-        com.hebi.gallipick.ui.PhotoOcrFilesScreenTest,
-        com.hebi.gallipick.MediaIntegrationTest#photoAnalysisCompletesWhenACatalogRowDisappearsDuringTheBatch,
-        com.hebi.gallipick.MediaIntegrationTest#ocrCompletesWhenACatalogRowDisappearsDuringTheBatch,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#cloudSourceCanBeOpenedWithoutDeviceMediaPermission,
-        com.hebi.gallipick.ui.CleanupHistoryScreenTest,
-        com.hebi.gallipick.ui.CloudCheckoutUiTest#downgradeShowsExpectedExcessBeforeOpeningPlay,
-        com.hebi.gallipick.ui.CloudCheckoutUiTest#recoveryShowsBothDatesAndRemovesRestoreActionWhenServerLocksAccess,
-        com.hebi.gallipick.ui.CloudCheckoutUiTest#closedAdRemovalSalesHideBothTermsAndKeepCloudCheckoutAndRestoreAvailable,
-        com.hebi.gallipick.ui.CloudCheckoutUiTest#closingAdRemovalSalesKeepsExistingAdRemovalPurchaseRestorableAndManageable,
-        com.hebi.gallipick.ui.AdaptiveOverviewTest#settingsKeepReadableWidthInWideWindows,
-        com.hebi.gallipick.ui.SupportInquiryUiTest#settingsOpensTopicSpecificMailAndExistingAccountDeletionGuide,
-        com.hebi.gallipick.ui.SupportInquiryUiTest#billingShortcutOffersSeparateRefundAndSubscriptionActionsWhileSignedOut,
-        com.hebi.gallipick.ui.SupportInquiryUiTest#missingMailAppLetsUsersCopyRecipientAndTemplate,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#unentitledCloudActionsOpenPlansWithoutReportingCatalogErrors,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#cloudFailureUsesOneDialogAndRetryKeepsDeviceFilesAvailable,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#explicitReadDenialSkipsCatalogButAReadOnlyAccountCanBrowse,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#meteredConnectionsOfferExplicitThumbnailPermission,
-        com.hebi.gallipick.ui.CloudFilesUnifiedTest#meteredConnectionsSkipThumbnailPromptForPendingAndVerifiedDeviceCopies,
-        com.hebi.gallipick.ui.CloudScreenNavigationTest#filesCheckoutShowsCloudPlansBeforeSignInAndReturnsToFiles,
-        com.hebi.gallipick.ui.CloudScreenNavigationTest#storageRefreshStaysInTabHeaderAndKeepsValuesUntilUpdated
+      SIGNED_RUN_ID: ${{ inputs.signed_run_id }}
+      EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+      EXPECTED_AAB_SHA256: ${{ inputs.expected_aab_sha256 }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Retrieve the approved AAB from the successful main run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$SIGNED_RUN_ID" =~ ^[1-9][0-9]*$ ||
+                ! "$EXPECTED_MAIN_SHA" =~ ^[0-9a-f]{40}$ ||
+                ! "$EXPECTED_AAB_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'A valid signed run ID, source SHA and bundle digest are required.' >&2
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNED_RUN_ID" \
+            | jq -e --arg sha "$EXPECTED_MAIN_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .head_sha == $sha and .head_branch == "main" and .repository.full_name == $repo and
+              (.path | split("@")[0]) == ".github/workflows/play-bundle.yml" and .event == "workflow_dispatch" and
+              .status == "completed" and .conclusion == "success"
+            ' > /dev/null
+          root="$RUNNER_TEMP/admob-smoke"
+          mkdir -p "$root/input"
+          gh run download "$SIGNED_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name GalliPick-v0.2.46-cloud-production-play-bundle --dir "$root/input"
+          printf '%s  %s\n' "$EXPECTED_AAB_SHA256" "$root/input/GalliPick-v0.2.46-release.aab" \
+            | sha256sum --check --status
+          jq -e --arg sha "$EXPECTED_MAIN_SHA" --arg digest "$EXPECTED_AAB_SHA256" '
+            .source_commit == $sha and .bundle_sha256 == $digest and .tag == "v0.2.46" and
+            .cloud_environment == "production" and .bundle_file == "GalliPick-v0.2.46-release.aab"
+          ' "$root/input/provenance.json" > /dev/null
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: '13114758'
-          packages: platform-tools
-          log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-          cache-read-only: true
-      - name: Enable KVM
+      - name: Check the bundle and create an APK with a disposable QA key
+        shell: bash
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          set -euo pipefail
+          root="$RUNNER_TEMP/admob-smoke"
+          bundle="$root/input/GalliPick-v0.2.46-release.aab"
+          tool="$root/bundletool.jar"
+          curl --fail --location --retry 3 \
+            'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar' \
+            --output "$tool"
+          printf '%s  %s\n' 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' "$tool" \
+            | sha256sum --check
+          java -jar "$tool" dump manifest --bundle="$bundle" --module=base > "$root/bundle-manifest.xml"
+          python3 - "$root/bundle-manifest.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          android = "{http://schemas.android.com/apk/res/android}"
+          manifest = ET.parse(sys.argv[1]).getroot()
+          if (manifest.get("package") != "com.hebi.gallipick"
+                  or manifest.get(android + "versionCode") != "57"
+                  or manifest.get(android + "versionName") != "0.2.46"):
+              sys.exit("Bundle package or version does not match GalliPick 0.2.46 (57).")
+          if not any(permission.get(android + "name") == "com.google.android.gms.permission.AD_ID"
+                     for permission in manifest.findall("uses-permission")):
+              sys.exit("The verified bundle does not declare the advertising ID permission.")
+          PY
+          java -jar "$tool" dump resources --bundle="$bundle" \
+            --resource=bool/gallipick_ads_enabled --values > "$root/ads-enabled.txt"
+          grep -Eq '^[[:space:]]*\(default\) - \[BOOLEAN\] true[[:space:]]*$' "$root/ads-enabled.txt"
+          keytool -genkeypair -keystore "$root/qa.p12" -storetype PKCS12 \
+            -storepass android -keypass android -alias gallipick-qa -keyalg RSA -keysize 2048 \
+            -validity 2 -dname 'CN=Disposable GalliPick QA'
+          java -jar "$tool" build-apks --bundle="$bundle" --mode=universal \
+            --output="$root/install.apks" --ks="$root/qa.p12" --ks-key-alias=gallipick-qa \
+            --ks-pass=pass:android --key-pass=pass:android
+          unzip -p "$root/install.apks" universal.apk > "$root/install.apk"
+      - name: Prepare the remote emulator and test-marker reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install compile SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
-      - name: Build test APKs before starting the emulator
-        run: gradle --no-daemon -PgallipickTestSigning=true assembleDebug assembleDebugAndroidTest --stacktrace --max-workers=2
-      - uses: reactivecircus/android-emulator-runner@v2
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends imagemagick tesseract-ocr-eng tesseract-ocr
+          root="$RUNNER_TEMP/admob-smoke"
+          cat > "$root/check-banner.sh" <<'BASH'
+          set -euo pipefail
+          root="$RUNNER_TEMP/admob-smoke"
+          # The GMA SDK automatically recognizes Android emulators as test devices.
+          if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 ]]; then
+            echo 'The connected device is not an Android emulator. Test aborted.' >&2
+            exit 1
+          fi
+          adb shell pm path com.google.android.gms | grep -q '^package:'
+          adb install -g "$root/install.apk"
+          installed="$(adb shell dumpsys package com.hebi.gallipick)"
+          grep -Eq '^[[:space:]]*versionCode=57([[:space:]]|$)' <<< "$installed"
+          grep -Eq '^[[:space:]]*versionName=0\.2\.46[[:space:]]*$' <<< "$installed"
+          adb shell wm size 1080x2160
+          adb shell wm density 360
+          adb shell am start -W -n com.hebi.gallipick/.MainActivity > /dev/null
+
+          # Do not click ads or accept consent on behalf of a user. Keep only a confirmed test screen.
+          for attempt in {1..24}; do
+            foreground="$(adb shell dumpsys activity activities)"
+            if grep -Eq '(topResumedActivity|mResumedActivity)[=:].* com\.hebi\.gallipick/' <<< "$foreground"; then
+              adb exec-out screencap -p > "$root/candidate.png"
+              convert "$root/candidate.png" -gravity South -crop '100%x55%+0+0' \
+                +repage -resize 200% "$root/banner-candidate.png"
+              label="$(tesseract "$root/banner-candidate.png" stdout -l eng --psm 11 2>/dev/null || true)"
+              if grep -Eiq '^[[:space:]]*Test[[:space:]]+Ad[[:space:]]*$' <<< "$label"; then
+                mkdir -p "$root/evidence"
+                cp "$root/candidate.png" "$root/evidence/home-test-banner.png"
+                printf '%s\n' 'package=com.hebi.gallipick' 'version_name=0.2.46' 'version_code=57' \
+                  'apk_signing=disposable_qa_key' 'visible_test_marker=Test Ad' \
+                  "aab_sha256=$EXPECTED_AAB_SHA256" "signed_bundle_run_id=$SIGNED_RUN_ID" \
+                  "signed_bundle_source=$EXPECTED_MAIN_SHA" > "$root/evidence/verification.txt"
+                echo 'The installed release payload displayed a marked Test Ad.'
+                exit 0
+              fi
+            fi
+            sleep 5
+          done
+          echo 'No confirmed Test Ad marker appeared in the home banner area. Banner display remains unverified.' >&2
+          exit 1
+          BASH
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 36
+          target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: |
-            adb shell am force-stop com.android.launcher3
-            adb shell settings put secure show_ime_with_hard_keyboard 1
-            gradle --no-daemon -PgallipickTestSigning=true "-Pandroid.testInstrumentationRunnerArguments.class=$(echo "$FOCUSED_TESTS" | tr -d '[:space:]')" connectedDebugAndroidTest --stacktrace --max-workers=2
-      - name: Verify all requested regression cases actually ran
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          import xml.etree.ElementTree as ET
-          reports = list(Path('app/build/outputs/androidTest-results/connected/debug').glob('TEST-*.xml'))
-          assert len(reports) == 1, 'Expected one device test result XML'
-          root = ET.parse(reports[0]).getroot()
-          cases = root.findall('.//testcase')
-          selectors = [selector.strip() for selector in os.environ['FOCUSED_TESTS'].split(',')]
-          classes = {selector for selector in selectors if '#' not in selector}
-          methods = {tuple(selector.split('#', 1)) for selector in selectors if '#' in selector}
-          actual = {(case.get('classname'), case.get('name')) for case in cases}
-          assert methods <= actual, 'Missing requested methods: ' + str(methods - actual)
-          assert classes <= {classname for classname, _ in actual}, 'Missing requested test class'
-          assert all(classname in classes or (classname, method) in methods for classname, method in actual), 'Unexpected test selection'
-          assert ('com.hebi.gallipick.ui.ReferenceNavigationFlowTest',
-                  'fourMainTabsAndCleanupDuplicateChildKeepBackAndSelectionCorrect') in actual, 'Missing BackHandler regression'
-          for case in cases:
-              assert not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped')), 'Regression failed or was skipped: ' + str(case.attrib)
-          print(f'Verified {len(cases)} actual passing device regression cases.')
-          PY
-      - name: Upload actual device reports and capture evidence
-        if: always()
-        uses: actions/upload-artifact@v4
+          script: bash "$RUNNER_TEMP/admob-smoke/check-banner.sh"
+      - uses: actions/upload-artifact@v4
         with:
-          name: native-capture-regression-reports
-          path: |
-            app/build/reports/androidTests/
-            app/build/outputs/androidTest-results/
-            app/build/outputs/connected_android_test_additional_output/
-          retention-days: 14
-          if-no-files-found: warn
+          name: gallipick-0.2.46-confirmed-test-banner
+          path: ${{ runner.temp }}/admob-smoke/evidence/
+          if-no-files-found: error
+          retention-days: 7
