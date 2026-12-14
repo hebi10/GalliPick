@@ -13,6 +13,15 @@ class AppSettings(context: Context) {
     fun loadFileListView(): Boolean = prefs.getBoolean("file_list_view", false)
     fun loadSecretCloudVisible(): Boolean = prefs.getBoolean("secret_cloud_visible", false)
 
+    internal fun loadAdvertisingAge(): AdvertisingAge? = runCatching {
+        val stored = prefs.getString("advertising_age_v1", null)
+        AdvertisingAge.entries.firstOrNull { it.name == stored }
+    }.getOrNull()
+
+    internal fun saveAdvertisingAge(age: AdvertisingAge) {
+        prefs.edit().putString("advertising_age_v1", age.name).apply()
+    }
+
     fun saveSecretCloudVisible(visible: Boolean) {
         prefs.edit().putBoolean("secret_cloud_visible", visible).apply()
     }

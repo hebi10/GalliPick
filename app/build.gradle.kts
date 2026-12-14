@@ -292,20 +292,16 @@ android {
     sourceSets {
         getByName("debug") {
             java.srcDir("src/cloud/java")
-            if (!adsDebugTest) manifest.srcFile("src/noAds/AndroidManifest.xml")
         }
         getByName("release") {
             java.srcDir(if (playCloudPilot) "src/cloud/java" else "src/localOnly/java")
-            if (!adsReleaseEnabled) manifest.srcFile("src/noAds/AndroidManifest.xml")
         }
         getByName("playPreparation") {
             java.srcDir("src/localOnly/java")
-            manifest.srcFile("src/noAds/AndroidManifest.xml")
         }
         if (buildBenchmark != null) {
             getByName("releaseBenchmark") {
                 java.srcDir(if (buildBenchmark == "playCloud") "src/cloud/java" else "src/localOnly/java")
-                manifest.srcFile("src/noAds/AndroidManifest.xml")
             }
         }
     }
@@ -355,7 +351,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.material3:material3")
-    implementation("com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.6.0")
+    implementation("com.google.android.gms:play-services-ads:25.5.0")
     implementation("com.google.android.ump:user-messaging-platform:4.0.0")
     implementation("com.android.billingclient:billing:9.1.0")
     implementation("androidx.compose.material:material-icons-extended")

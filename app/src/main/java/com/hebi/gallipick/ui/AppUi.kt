@@ -96,6 +96,7 @@ internal fun GalliPickApp(
     cleanupApprovalPending: Boolean = false,
     canInterruptHome: () -> Boolean = { true },
     onKeepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? = null,
+    onChangeAdvertisingAge: (() -> Unit)? = null,
 ) {
     val state by vm.ui.collectAsState()
     val activity = LocalActivity.current
@@ -530,6 +531,7 @@ internal fun GalliPickApp(
                                             state, vm, onRequestPermission, onOpenSettings, { openTrash(Destination.SETTINGS) },
                                             adsPrivacyOptionsRequired = adsPrivacyOptionsRequired,
                                             onAdsPrivacyOptions = onAdsPrivacyOptions,
+                                            onChangeAdvertisingAge = onChangeAdvertisingAge,
                                             openAdRemoval = if (showAdRemovalSettings) {
                                                 { openBilling(Destination.SETTINGS) }
                                             } else null,

@@ -24,6 +24,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.hebi.gallipick.ui.AdRemovalStatus
+import com.hebi.gallipick.ui.AdvertisingAgeDialog
 import com.hebi.gallipick.ui.CloudAccountCard
 import com.hebi.gallipick.ui.CloudAccountSettings
 import com.hebi.gallipick.ui.CloudAdPlanObservation
@@ -39,6 +41,7 @@ import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudRestoreStore
 import com.hebi.gallipick.data.cloud.CloudSpaceAnalysis
 import com.hebi.gallipick.data.cloud.CloudSpaceBackupProof
+import com.hebi.gallipick.domain.AdvertisingAge
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.ui.GalliHomeBanner
 import com.hebi.gallipick.ui.rememberGalliAdsSession
@@ -54,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
     private val fileRestore: CloudFileRestoreViewModel by viewModels()
     private val mediaPermissionPreferences by lazy { getSharedPreferences("media_permission", MODE_PRIVATE) }
+    private val appSettings by lazy { AppSettings(applicationContext) }
     private var mediaPermissionSettingsRequired by mutableStateOf(false)
     private var requestingMediaPermissions by mutableStateOf(false)
 
@@ -63,13 +67,25 @@ class MainActivity : ComponentActivity() {
         lifecycle.addObserver(updates)
         enableEdgeToEdge()
         val cloudAccount = (application as GalliPickApplication).cloudAccount
+        val adsEnabled = resources.getBoolean(R.bool.gallipick_ads_enabled)
         val adRemovalSalesEnabled = resources.getBoolean(R.bool.gallipick_ad_removal_sales_enabled)
         val isDebuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         setContent {
           val uiState by vm.ui.collectAsState()
           var cloudAdPlan by remember { mutableStateOf<CloudAdPlanObservation?>(null) }
           var billingScreenVisible by remember { mutableStateOf(false) }
-          val adsSession = rememberGalliAdsSession(this@MainActivity, cloudAccount, cloudAdPlan, billingScreenVisible)
+          var advertisingAge by remember { mutableStateOf(appSettings.loadAdvertisingAge()) }
+          var showAdvertisingAge by remember { mutableStateOf(false) }
+          val adsSession = rememberGalliAdsSession(
+              this@MainActivity, cloudAccount, cloudAdPlan, billingScreenVisible,
+              underAgeOrUnknown = advertisingAge != AdvertisingAge.ADULT,
+              ageScreenAnswered = advertisingAge != null,
+          )
+          fun saveAdvertisingAge(age: AdvertisingAge) {
+              appSettings.saveAdvertisingAge(age)
+              advertisingAge = age
+              showAdvertisingAge = false
+          }
           val useDarkTheme = uiState.themeMode.isDark(isSystemInDarkTheme())
           val view = LocalView.current
           SideEffect {
@@ -227,7 +243,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     } else null,
-                    homeBanner = { GalliHomeBanner(this@MainActivity, adsSession) },
+                    homeBanner = {
+                        if (adsEnabled && advertisingAge == null && adsSession.removal == AdRemovalStatus.NOT_PURCHASED &&
+                            !requestingMediaPermissions && pending == null
+                        ) {
+                            LaunchedEffect(Unit) { showAdvertisingAge = true }
+                        }
+                        GalliHomeBanner(this@MainActivity, adsSession)
+                    },
                     refreshCloudAccessInAppUi = false,
                     adRemovalSalesEnabled = adRemovalSalesEnabled,
                     adRemoval = adsSession.removal,
@@ -236,12 +259,25 @@ class MainActivity : ComponentActivity() {
                     onBillingScreenVisible = { billingScreenVisible = it },
                     adsPrivacyOptionsRequired = adsSession.privacyOptionsRequired,
                     onAdsPrivacyOptions = adsSession.openPrivacyOptions,
+                    onChangeAdvertisingAge = if (adsEnabled) {
+                        { showAdvertisingAge = true }
+                    } else null,
                     rewardedAds = adsSession,
                     cleanupApprovalPending = pending != null,
                     canInterruptHome = {
-                        !requestingMediaPermissions && !trashReview.hasActiveWork &&
+                        !showAdvertisingAge && !requestingMediaPermissions && !trashReview.hasActiveWork &&
                             !manualUpload.hasActiveUpload && restore.state?.saving != true &&
                             manualUpload.pendingDeviceCopyReview == null
+                    },
+                )
+            }
+
+            if (showAdvertisingAge) {
+                AdvertisingAgeDialog(
+                    onAnswer = ::saveAdvertisingAge,
+                    onDismiss = {
+                        if (advertisingAge == null) saveAdvertisingAge(AdvertisingAge.UNKNOWN)
+                        else showAdvertisingAge = false
                     },
                 )
             }
