@@ -71,6 +71,20 @@ internal fun visibleDestinations(cloudEnabled: Boolean = false): List<Destinatio
     Destination.entries.filter { it != Destination.CLOUD || cloudEnabled }
 
 @Composable
+internal fun AppViewport(
+    modifier: Modifier = Modifier,
+    systemBars: WindowInsets = WindowInsets.systemBars,
+    displayCutout: WindowInsets = WindowInsets.displayCutout,
+    content: @Composable BoxWithConstraintsScope.() -> Unit,
+) {
+    // Measure navigation breakpoints after insetting. Input screens handle the IME separately.
+    BoxWithConstraints(
+        modifier.fillMaxSize().windowInsetsPadding(systemBars.union(displayCutout)),
+        content = content,
+    )
+}
+
+@Composable
 internal fun GalliPickApp(
     vm: AppViewModel,
     onRequestPermission: () -> Unit,
@@ -278,7 +292,7 @@ internal fun GalliPickApp(
         navigate(Destination.FILES)
     }
     Surface(Modifier.fillMaxSize(), color = AppBackground) {
-        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        AppViewport {
             val wide = maxWidth >= 650.dp
             val navigationFontScale = LocalDensity.current.fontScale
             val compactBottomNavigation = cloudEnabled && maxWidth < 380.dp * navigationFontScale
