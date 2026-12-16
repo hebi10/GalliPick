@@ -724,6 +724,65 @@ test('first checkout intents cap concurrent selections and reclaim slots when th
     await assert.rejects(service.prepareFirstCheckoutIntent(auth, cloudOffer(10)), isCode('resource-exhausted'));
 });
 
+const hour = 60 * 60 * 1000;
+
+function delayedReceipt(checkout, startsAt) {
+    const purchase = firstCheckoutReceipt({ ...checkout, startsAt });
+    purchase.lineItems[0].expiryTime = new Date(now + 30 * 24 * hour).toISOString();
+    purchase.acknowledgementState = 'ACKNOWLEDGEMENT_STATE_PENDING';
+    return purchase;
+}
+
+test('an on-time first purchase survives a later checkout and unrelated reconciliation until its delayed RTDN', async () => {
+    const { service, purchases, acknowledged, setTime } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const first = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    const startedAt = first.expiresAtMs - 1;
+    purchases.set(token(1), delayedReceipt(first, startedAt));
+    setTime(first.expiresAtMs);
+    const second = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    assert.notEqual(second.checkoutIntentId, first.checkoutIntentId);
+    purchases.set(token(2), subscription({ product: cloudOffer(50), state: 'EXPIRED', testPurchase: null }));
+    await verify(service, 'owner-a', token(2));
+    setTime(startedAt + 72 * hour - 1);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), true);
+    assert.equal((await service.getPlan(auth)).quotaBytes, 10_000_000_000);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), true);
+    assert.deepEqual(acknowledged, [[token(1), 'gallipick_cloud_10gb']]);
+    purchases.set(token(3), delayedReceipt(first, startedAt));
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(3))), false);
+});
+
+test('delayed recovery never extends checkout validity or accepts a purchase aged 72 hours', async () => {
+    const { service, purchases, acknowledged, setTime } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const first = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    setTime(first.expiresAtMs + hour);
+    for (const startsAt of [now - 1, first.expiresAtMs, first.expiresAtMs + 1]) {
+        purchases.set(token(1), delayedReceipt(first, startsAt));
+        assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), false);
+    }
+    purchases.set(token(1), delayedReceipt(first, now));
+    setTime(now + 72 * hour);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), false);
+    assert.equal((await service.getPlan(auth)).quotaBytes, 0);
+    assert.deepEqual(acknowledged, []);
+});
+
+test('a delayed RTDN must still refer to the same checkout on the second Play lookup', async () => {
+    const { service, purchases, acknowledged, setTime } = createHarness({ settings: liveCloud });
+    const auth = user('owner-a');
+    const first = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    setTime(first.expiresAtMs);
+    const second = await service.prepareFirstCheckoutIntent(auth, cloudOffer(10));
+    setTime(now + hour);
+    let reads = 0;
+    purchases.set(token(1), () => ++reads === 1 ? delayedReceipt(first, now) : delayedReceipt(second, first.expiresAtMs));
+    await assert.rejects(service.reconcileNotification(purchasedEvent(token(1))), isCode('failed-precondition'));
+    assert.equal((await service.getPlan(auth)).quotaBytes, 0);
+    assert.deepEqual(acknowledged, []);
+});
+
 test('a legacy singular checkout intent remains usable after a different selection is prepared', async () => {
     const { service, purchases, records, setTime } = createHarness({ settings: liveCloud });
     const uid = 'owner-a';
@@ -787,6 +846,152 @@ test('a checkout receipt must still match when Play is re-read for the billing t
     assert.equal((await service.getPlan(auth)).activeProductId, null);
     purchases.set(token(1), good);
     assert.equal(await service.reconcileNotification(purchasedEvent(token(1))), true);
+});
+
+async function expiredCloudForResubscribe({ settings = liveCloud, auth = user('owner-a'), acknowledge } = {}) {
+    const harness = createHarness({ settings, acknowledge });
+    const { service, purchases, setTime } = harness;
+    const testPurchase = settings.mode === 'license-test' ? {} : null;
+    const product = cloudOffer(10);
+    const previous = subscription({ uid: auth.uid, product, testPurchase, expires: now + 1000 });
+    purchases.set(token(1), previous);
+    await service.verify(auth, { purchaseToken: token(1) });
+    setTime(now + 3000);
+    previous.subscriptionState = 'SUBSCRIPTION_STATE_EXPIRED';
+    await service.reconcileNotification(renewalEvent(token(1)));
+    // The expired token identifies the former owner locally, even if Play no longer serves it.
+    purchases.set(token(1), () => { throw new Error('Expired Play receipts must not be fetched'); });
+    const purchase = subscription({ uid: auth.uid, product, testPurchase, acknowledged: false,
+        startTime: new Date(now + 2000).toISOString(), expires: now + 24 * hour });
+    purchase.outOfAppPurchaseContext = {
+        expiredPurchaseToken: token(1), expiredExternalAccountIdentifiers: previous.externalAccountIdentifiers,
+    };
+    purchase.externalAccountIdentifiers = undefined;
+    purchases.set(token(2), purchase);
+    return { ...harness, purchase, auth };
+}
+
+test('Play Store resubscription after expiry restores the bound owner and subsequent renewals without a checkout', async () => {
+    const { service, purchase, auth, acknowledged, records } = await expiredCloudForResubscribe();
+    assert.equal((await service.getPlan(auth)).quotaBytes, 0);
+    assert.equal(await service.reconcileNotification(renewalEvent(token(2))), false);
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(2))), true);
+    assert.equal((await service.getPlan(auth)).quotaBytes, 10_000_000_000);
+    assert.equal((await service.getPlan(user('owner-b'))).quotaBytes, 0);
+    purchase.outOfAppPurchaseContext = undefined;
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(2))), true);
+    purchase.lineItems[0].expiryTime = new Date(now + 48 * hour).toISOString();
+    assert.equal(await service.reconcileNotification(renewalEvent(token(2))), true);
+    assert.equal((await service.getPlan(auth)).expiresAtMs, now + 48 * hour);
+    assert.deepEqual(acknowledged, [[token(2), 'gallipick_cloud_10gb']]);
+    assert.equal([1, 2].some(i => JSON.stringify([...records]).includes(token(i))), false);
+});
+
+test('a signed-in Play Store resubscription requires the previous token owner even when an external ID is present', async () => {
+    const { service, purchase, acknowledged } = await expiredCloudForResubscribe();
+    purchase.outOfAppPurchaseContext.expiredExternalAccountIdentifiers = undefined;
+    purchase.externalAccountIdentifiers = { obfuscatedExternalAccountId: accountId('owner-b') };
+    await assert.rejects(verify(service, 'owner-b', token(2)), isCode('permission-denied'));
+    purchase.externalAccountIdentifiers = undefined;
+    assert.equal((await verify(service, 'owner-a', token(2))).quotaBytes, 10_000_000_000);
+    assert.equal(acknowledged.length, 1);
+});
+
+test('Play Store resubscription rejects contradictory owners, unverified history, invalid dates and unavailable products', async () => {
+    const { service, purchase, purchases, auth, records, acknowledged } = await expiredCloudForResubscribe();
+    const oldPath = `gallipickProductionBillingTokens/${accountId(token(1))}`;
+    const oldBinding = records.get(oldPath);
+    const context = purchase.outOfAppPurchaseContext;
+    const line = purchase.lineItems[0];
+    const wrongOwner = { obfuscatedExternalAccountId: accountId('owner-b') };
+    for (const changes of [
+        { outOfAppPurchaseContext: { ...context, expiredPurchaseToken: token(3) } },
+        { outOfAppPurchaseContext: { ...context, expiredExternalAccountIdentifiers: wrongOwner } },
+        { externalAccountIdentifiers: wrongOwner },
+        { linkedPurchaseToken: token(1) },
+        { startTime: new Date(now + 999).toISOString() },
+        { startTime: new Date(now + 3001).toISOString() },
+        { startTime: undefined },
+        { testPurchase: {} },
+        { subscriptionState: 'SUBSCRIPTION_STATE_ON_HOLD' },
+        { lineItems: [{ ...line, productId: cloudOffer(50).productId }] },
+        { lineItems: [{ ...line, offerDetails: { basePlanId: 'annual' } }] },
+    ]) {
+        purchases.set(token(2), { ...purchase, ...changes });
+        assert.equal(await service.reconcileNotification(purchasedEvent(token(2))), false);
+    }
+    purchases.set(token(2), purchase);
+    for (const changes of [{ invalidated: true }, { retiredBy: accountId(token(3)) }, { owner: wrongOwner.obfuscatedExternalAccountId }]) {
+        records.set(oldPath, { ...oldBinding, ...changes });
+        assert.equal(await service.reconcileNotification(purchasedEvent(token(2))), false);
+    }
+    assert.equal((await service.getPlan(auth)).quotaBytes, 0);
+    assert.deepEqual(acknowledged, []);
+});
+
+test('Play Store resubscription requires consistent evidence that the previous paid period ended', async () => {
+    const { service, auth, records, acknowledged } = await expiredCloudForResubscribe();
+    const account = records.get(`gallipickProductionBillingAccounts/${accountId(auth.uid)}`);
+    const history = account.cloudLifecycle;
+    const event = purchasedEvent(token(2));
+    for (const changes of [{ tokenHash: accountId(token(3)) }, { expiresAtMs: now + hour },
+        { recoveryAllowed: false }, { deletionRequestedAtMs: now }, { checkedAtMs: undefined }]) {
+        account.cloudLifecycle = { ...history, ...changes };
+        assert.equal(await service.reconcileNotification(event), false);
+    }
+    account.cloudLifecycle = history;
+    account.entitlements[history.tokenHash] = { ...cloudOffer(10), expiresAtMs: now + hour, checkedAtMs: now };
+    assert.equal(await service.reconcileNotification(event), false);
+    assert.equal((await service.getPlan(auth)).expiresAtMs, now + hour);
+    assert.deepEqual(acknowledged, []);
+});
+
+test('Play Store resubscription after Cloud data removal preserves the fresh upload consent requirement', async () => {
+    const { service, auth, records } = await expiredCloudForResubscribe({ settings: guardedLiveCloud });
+    records.set(`gallipickAccountExitRequests/${accountId(auth.uid)}`, { scope: 'CLOUD', status: 'COMPLETED' });
+    assert.equal(await service.reconcileNotification(purchasedEvent(token(2))), true);
+    const plan = await service.getPlan(auth);
+    assert.equal(plan.quotaBytes, 10_000_000_000);
+    assert.equal(plan.cloudUploadReactivationRequired, true);
+    assert.equal(plan.uploadAllowed, false);
+    await assert.rejects(service.requireCloudAccess(auth, 'write'), isCode('permission-denied'));
+});
+
+test('Play Store resubscription rechecks account exit, token history and the Play response at commit', async () => {
+    for (const invalidate of [
+        (records, receipt) => { receipt.outOfAppPurchaseContext = undefined; },
+        (records, receipt) => { receipt.startTime = new Date(now + 2500).toISOString(); },
+        records => { records.get(`gallipickProductionBillingTokens/${accountId(token(1))}`).invalidated = true; },
+        records => { records.set(`gallipickAccountExitRequests/${accountId('owner-a')}`, { scope: 'ACCOUNT', status: 'COMPLETED' }); },
+        records => { records.set(`gallipickAccountExitRequests/${accountId('owner-a')}`, { scope: 'CLOUD', status: 'RUNNING' }); },
+    ]) {
+        const { service, purchase, purchases, auth, records, acknowledged } = await expiredCloudForResubscribe();
+        let reads = 0;
+        purchases.set(token(2), () => {
+            if (++reads === 2) invalidate(records, purchase);
+            return purchase;
+        });
+        await assert.rejects(service.reconcileNotification(purchasedEvent(token(2))),
+            error => error instanceof BackupError && ['failed-precondition', 'permission-denied'].includes(error.code));
+        assert.equal((await service.getPlan(auth)).quotaBytes, 0);
+        assert.deepEqual(acknowledged, []);
+    }
+});
+
+test('Play Store resubscription retries an unacknowledged grant only in the original authorized license ledger', async () => {
+    const profiles = productionBillingProfiles(PRODUCTION_PROJECT, ownerTestCloudEnv);
+    const auth = googleAccountWithEmail('owner-tester', ownerTestEmail);
+    let attempts = 0;
+    const { service, serviceFor } = await expiredCloudForResubscribe({ settings: profiles.ownerTest, auth,
+        acknowledge: async () => { if (++attempts === 1) throw new Error('Temporary failure'); } });
+    const event = purchasedEvent(token(2));
+    assert.equal(await serviceFor(profiles.primary).reconcileNotification(event), false);
+    assert.equal(await serviceFor(licenseCloud).reconcileNotification(event), false);
+    await assert.rejects(service.reconcileNotification(event), isCode('unavailable'));
+    assert.equal((await service.getPlan(auth)).quotaBytes, 10_000_000_000);
+    assert.equal(await service.reconcileNotification(event), true);
+    assert.equal(attempts, 2);
+    assert.equal((await serviceFor(profiles.primary).getPlan(auth)).quotaBytes, 0);
 });
 
 test('first checkout records verified license scope without retrieving or storing a raw email', async () => {
