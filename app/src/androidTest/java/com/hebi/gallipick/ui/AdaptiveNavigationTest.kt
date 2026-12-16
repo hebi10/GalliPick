@@ -1,7 +1,11 @@
 package com.hebi.gallipick.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -20,6 +24,36 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AdaptiveNavigationTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun navigationAvoidsCutoutsOnEitherSideWithoutStackingOverlappingSystemBars() {
+        val cutout = mutableStateOf(WindowInsets(left = 48, top = 16))
+        compose.setContent {
+            GalliPickTheme {
+                AppViewport(
+                    systemBars = WindowInsets(top = 24, right = 12, bottom = 32),
+                    displayCutout = cutout.value,
+                ) {
+                    Row(Modifier.fillMaxSize().testTag("app-content")) {
+                        AppDestinationRail(Destination.HOME, {})
+                    }
+                }
+            }
+        }
+
+        val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        fun assertContentInsets(left: Float, right: Float) {
+            val content = compose.onNodeWithTag("app-content").fetchSemanticsNode().boundsInRoot
+            assertEquals(window.left + left, content.left, 1f)
+            assertEquals(window.top + 24f, content.top, 1f)
+            assertEquals(window.right - right, content.right, 1f)
+            assertEquals(window.bottom - 32f, content.bottom, 1f)
+            val home = tab(Destination.HOME).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(home.left >= content.left && home.top >= content.top)
+        }
+        assertContentInsets(left = 48f, right = 12f)
+        compose.runOnIdle { cutout.value = WindowInsets(right = 48) }
+        assertContentInsets(left = 0f, right = 48f)
+    }
 
     @Test fun phoneLandscapeShowsEveryDestinationWithFullTouchTargets() {
         var opened: Destination? = null

@@ -20,7 +20,8 @@
         <provider android:name="com.google.firebase.provider.FirebaseInitProvider" tools:node="remove" />
         <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="@string/gallipick_admob_app_id" />
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
