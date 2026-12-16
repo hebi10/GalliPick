@@ -2,6 +2,7 @@ package com.hebi.gallipick.ui
 
 import android.app.Activity
 import android.content.Context
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -43,9 +45,11 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.AgeRestrictedTreatment
+import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.RequestConfiguration
 import com.google.android.ump.ConsentInformation
+import com.google.android.ump.FormError
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
 import com.hebi.gallipick.R
@@ -55,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -70,6 +75,25 @@ private const val CLOUD_AD_ENTITLEMENT_FAST_RETRIES = 2
 private val consentOperations = Mutex()
 private val adsInitialization = Mutex()
 private var familyAdsReady = false
+
+// Only observe connectivity after a failure. Removing the placement or revoking
+// permission cancels both the delay and any pending wait for a validated network.
+@Composable
+private fun AdRequestEffect(key: Any, enabled: Boolean, request: suspend () -> AdAttempt) {
+    if (!enabled) return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state by lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    var waiting by remember(key, lifecycle) { mutableStateOf(false) }
+    val online by rememberUpdatedState(rememberCloudNetworkStatus(waiting).online)
+    val currentRequest by rememberUpdatedState(request)
+    LaunchedEffect(key, lifecycle) {
+        runAdAttempts(awaitReady = { retry ->
+            waiting = retry
+            snapshotFlow { state == Lifecycle.State.RESUMED && (!retry || online) }.first { it }
+            waiting = false
+        }) { currentRequest() }
+    }
+}
 
 internal data class GalliAdsSession(
     val configured: Boolean = false,
@@ -109,12 +133,10 @@ internal fun rememberGalliAdsSession(
         activity.resources.getBoolean(R.bool.gallipick_rewarded_ads_test)
     }
     val uid = cloudConnection?.session?.account?.collectAsStateWithLifecycle()?.value?.uid
-    val rewardedAccountStatus = if (rewardedTestEnabled) {
-        cloudConnection?.session?.status?.collectAsStateWithLifecycle()?.value
-    } else null
-    val accountGeneration = rewardedAccountStatus?.generation ?: 0L
+    val accountStatus = cloudConnection?.session?.status?.collectAsStateWithLifecycle()?.value
+    val accountGeneration = accountStatus?.generation ?: 0L
     var refreshRequest by remember(activity) { mutableIntStateOf(0) }
-    val removal = if (rewardedAccountStatus?.operation != null) AdRemovalStatus.VERIFYING else {
+    val removal = if (accountStatus?.operation != null) AdRemovalStatus.VERIFYING else {
         rememberCloudAdRemovalStatus(
             cloudConnection,
             planObservation.takeUnless { rewardedTestEnabled },
@@ -176,30 +198,38 @@ internal fun rememberGalliAdsSession(
         }
     }
 
-    LaunchedEffect(consentRequest) {
+    // UMP also determines whether the privacy-options entry point is required.
+    AdRequestEffect(consentRequest, !consentInfoUpdated) {
         try {
             // UMP shares one consent state. Finish an outstanding SDK operation before changing its age tag.
             consentOperations.withLock {
-                if (!isCurrentConsentRequest()) return@withLock
-                val updated = suspendCoroutine<Boolean> { completion ->
+                if (!isCurrentConsentRequest()) return@withLock AdAttempt.STOP
+                val result = suspendCoroutine<AdAttempt> { completion ->
                     consentInformation.requestConsentInfoUpdate(
                         activity,
                         ConsentRequestParameters.Builder().setTagForUnderAgeOfConsent(underAgeOrUnknown).build(),
-                        { completion.resume(true) },
-                        { completion.resume(false) },
+                        { completion.resume(AdAttempt.DONE) },
+                        { error ->
+                            Log.w("GalliAds", "Consent update failed, code=${error.errorCode}")
+                            val invalid = error.errorCode == FormError.ErrorCode.INVALID_OPERATION
+                            completion.resume(if (invalid) AdAttempt.STOP else AdAttempt.RETRY)
+                        },
                     )
                 }
                 currentCoroutineContext().ensureActive()
-                if (updated && isCurrentConsentRequest()) {
+                if (result == AdAttempt.DONE && isCurrentConsentRequest()) {
                     updateConsentStatus(allowAdRequests = underAgeOrUnknown)
                     consentInfoUpdated = true
                 }
+                result
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             canRequestAds = false
             privacyRequired = false
+            Log.w("GalliAds", "Consent update unavailable")
+            AdAttempt.RETRY
         }
     }
 
@@ -212,16 +242,17 @@ internal fun rememberGalliAdsSession(
         }
     }
 
-    LaunchedEffect(consentRequest, canRequestAds, removal) {
-        if (isCurrentConsentRequest() && canRequestAds && removal == AdRemovalStatus.NOT_PURCHASED && !initialized) {
-            initialized = try {
-                initializeFamilyAds(activity.applicationContext)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                false
-            }
+    AdRequestEffect(consentRequest, canRequestAds && removal == AdRemovalStatus.NOT_PURCHASED && !initialized) {
+        if (!isCurrentConsentRequest() || !canRequestAds) return@AdRequestEffect AdAttempt.STOP
+        initialized = try {
+            initializeFamilyAds(activity.applicationContext)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
         }
+        if (!initialized) Log.w("GalliAds", "SDK initialization unavailable")
+        if (initialized) AdAttempt.DONE else AdAttempt.RETRY
     }
 
     return GalliAdsSession(
@@ -233,7 +264,8 @@ internal fun rememberGalliAdsSession(
         rewardedTestEnabled = rewardedTestEnabled,
         entitlementUid = uid,
         entitlementGeneration = accountGeneration,
-        canRequestAdsNow = { isCurrentConsentRequest() && consentInfoUpdated && canRequestAds },
+        canRequestAdsNow = { isCurrentConsentRequest() && consentInfoUpdated && canRequestAds &&
+            removal == AdRemovalStatus.NOT_PURCHASED && !billingScreenVisible },
         refreshVerification = { refreshRequest++ },
         openPrivacyOptions = {
             if (isCurrentConsentRequest() && privacyRequired && !privacyFormShowing) {
@@ -301,6 +333,10 @@ internal fun rememberCloudAdRemovalStatus(
         }
 
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // A purchase on another device may have changed the account while we were away.
+            if (currentPlan?.removalFor(uid, System.currentTimeMillis()) == AdRemovalStatus.NOT_PURCHASED) {
+                currentPlan = null
+            }
             var recoverPurchase = true
             var retries = 0
             while (true) {
@@ -421,34 +457,43 @@ internal fun GalliHomeBanner(
         }
         var loaded by remember(adView) { mutableStateOf(false) }
         val canRequestAdsNow by rememberUpdatedState(session.canRequestAdsNow)
-        DisposableEffect(adView, lifecycle) {
-            var disposed = false
-            var requested = false
-            adView.adListener = object : AdListener() {
-                override fun onAdLoaded() {
-                    if (!disposed && canRequestAdsNow()) loaded = true
+        AdRequestEffect(adView, !loaded) {
+            if (!canRequestAdsNow()) return@AdRequestEffect AdAttempt.STOP
+            suspendCancellableCoroutine { result ->
+                adView.adListener = object : AdListener() {
+                    override fun onAdLoaded() {
+                        if (!result.isActive) return
+                        if (canRequestAdsNow()) loaded = true
+                        result.resume(AdAttempt.DONE)
+                    }
+
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        if (!result.isActive) return
+                        Log.w("GalliAds", "Initial banner failed, code=${error.code}")
+                        val retry = error.code != AdRequest.ERROR_CODE_INVALID_REQUEST && canRequestAdsNow()
+                        result.resume(if (retry) AdAttempt.RETRY else AdAttempt.STOP)
+                    }
+                }
+                try {
+                    adView.loadAd(AdRequest.Builder().build())
+                } catch (_: IllegalStateException) {
+                    Log.w("GalliAds", "Banner unavailable")
+                    if (result.isActive) result.resume(AdAttempt.STOP)
                 }
             }
+        }
+        DisposableEffect(adView, lifecycle) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_RESUME -> {
-                        if (canRequestAdsNow()) {
-                            if (requested) {
-                                adView.resume()
-                            } else {
-                                requested = true
-                                adView.loadAd(AdRequest.Builder().build())
-                            }
-                        }
-                    }
-                    Lifecycle.Event.ON_PAUSE -> if (requested) adView.pause()
+                    Lifecycle.Event.ON_RESUME -> if (canRequestAdsNow()) adView.resume()
+                    Lifecycle.Event.ON_PAUSE -> adView.pause()
                     else -> Unit
                 }
             }
             lifecycle.addObserver(observer)
             onDispose {
-                disposed = true
                 lifecycle.removeObserver(observer)
+                adView.adListener = object : AdListener() {}
                 adView.destroy()
             }
         }

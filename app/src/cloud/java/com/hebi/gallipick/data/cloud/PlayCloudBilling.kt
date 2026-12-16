@@ -75,6 +75,8 @@ internal class PlayCloudBilling(
 
         override suspend fun loadPlan(): CloudBillingPlan = loadServerPlan(includeVerifiedCount = false)
 
+        override suspend fun loadAdEntitlementPlan(): CloudBillingPlan = serverPlan()
+
         override suspend fun loadOverviewPlan(): CloudBillingPlan =
             loadServerPlan(includeVerifiedCount = backupAccess?.development == false)
 

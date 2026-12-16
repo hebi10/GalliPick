@@ -1,5 +1,6 @@
 package com.hebi.gallipick.ui
 
+import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBillingNotice
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 import com.hebi.gallipick.data.cloud.CloudBillingSession
@@ -7,6 +8,7 @@ import com.hebi.gallipick.data.cloud.GALLIPICK_STANDALONE_AD_FREE
 import com.hebi.gallipick.data.cloud.activeCloudProductId
 import com.hebi.gallipick.data.cloud.activeStandaloneAdFreeProductId
 import com.hebi.gallipick.data.cloud.activeSubscriptionProductId
+import kotlinx.coroutines.delay
 
 internal enum class AdRemovalStatus {
     NOT_PURCHASED,
@@ -62,7 +64,12 @@ internal suspend fun loadCloudAdPlan(
     recoverPurchase: Boolean,
     nowMillis: Long,
 ): CloudBillingPlan? {
-    val plan = session.loadPlan()
+    val plan = try {
+        session.loadAdEntitlementPlan()
+    } catch (error: CloudBackupException) {
+        if (!error.permissionDenied) throw error
+        return null
+    }
     if (!recoverPurchase || !plan.enabled || cloudAdRemovalStatus(plan, nowMillis) != AdRemovalStatus.NOT_PURCHASED) {
         return plan
     }
@@ -71,6 +78,19 @@ internal suspend fun loadCloudAdPlan(
         CloudBillingNotice.VERIFIED -> purchase.plan
         CloudBillingNotice.NO_PURCHASE -> purchase.plan ?: plan
         else -> null
+    }
+}
+
+internal enum class AdAttempt { DONE, RETRY, STOP }
+
+internal suspend fun runAdAttempts(
+    awaitReady: suspend (retry: Boolean) -> Unit,
+    request: suspend () -> AdAttempt,
+) {
+    for (attempt in 0..2) {
+        if (attempt > 0) delay(30_000L * attempt)
+        awaitReady(attempt > 0)
+        if (request() != AdAttempt.RETRY) return
     }
 }
 

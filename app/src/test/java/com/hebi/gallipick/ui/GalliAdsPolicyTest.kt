@@ -1,6 +1,8 @@
 package com.hebi.gallipick.ui
 
 import android.app.Activity
+import com.hebi.gallipick.data.cloud.CloudBackupException
+import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBillingNotice
 import com.hebi.gallipick.data.cloud.CloudBillingOffer
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
@@ -10,7 +12,11 @@ import com.hebi.gallipick.data.cloud.CloudBillingUpdate
 import com.hebi.gallipick.data.cloud.activeCloudProductId
 import com.hebi.gallipick.data.cloud.activeStandaloneAdFreeProductId
 import com.hebi.gallipick.data.cloud.activeSubscriptionProductId
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -175,6 +181,47 @@ class GalliAdsPolicyTest {
         assertEquals(0, inactive.recoverCalls)
     }
 
+    @Test fun permissionDeniedCannotBeUsedAsEvidenceThatAnAccountIsFree() = runBlocking {
+        val session = FakeAdsBillingSession(
+            inactivePlan, CloudBillingUpdate(notice = CloudBillingNotice.NO_PURCHASE),
+            lookupFailure = CloudBackupException(CloudBackupResult.TEST_ACCESS_REQUIRED, permissionDenied = true),
+        )
+        val result = loadCloudAdPlan(session, recoverPurchase = true, nowMillis = 1_999L)
+        assertEquals(AdRemovalStatus.VERIFYING, cloudAdRemovalStatus(result, nowMillis = 1_999L))
+    }
+
+    @Test fun transientAdFailuresBackOffAndStopAfterTheThirdAttempt() = runTest {
+        val attempts = mutableListOf<Long>()
+        runAdAttempts(awaitReady = {}) {
+            attempts += testScheduler.currentTime
+            AdAttempt.RETRY
+        }
+        assertEquals(listOf(0L, 30_000L, 90_000L), attempts)
+    }
+
+    @Test fun leavingAPlacementCancelsScheduledRetries() = runTest {
+        var attempts = 0
+        val placement = launch(start = CoroutineStart.UNDISPATCHED) {
+            runAdAttempts(awaitReady = {}) {
+                attempts++
+                AdAttempt.RETRY
+            }
+        }
+        placement.cancelAndJoin()
+        assertEquals(1, attempts)
+    }
+
+    @Test fun onlyTransientFailuresCanRetryAndEachRetryWaitsForReadiness() = runTest {
+        for (result in listOf(AdAttempt.DONE, AdAttempt.STOP)) {
+            val events = mutableListOf<String>()
+            runAdAttempts(awaitReady = { retry -> events += if (retry) "online" else "ready" }) {
+                events += "request"
+                if (events.size == 2) AdAttempt.RETRY else result
+            }
+            assertEquals(listOf("ready", "request", "online", "request"), events)
+        }
+    }
+
     @Test fun pendingAndFailedPlayLookupKeepTheAdDecisionUnconfirmed() = runBlocking {
         for (notice in listOf(CloudBillingNotice.PENDING, CloudBillingNotice.FAILED)) {
             val session = FakeAdsBillingSession(inactivePlan, CloudBillingUpdate(inactivePlan, notice))
@@ -190,11 +237,13 @@ class GalliAdsPolicyTest {
     private class FakeAdsBillingSession(
         private val plan: CloudBillingPlan,
         private val update: CloudBillingUpdate,
+        private val lookupFailure: CloudBackupException? = null,
     ) : CloudBillingSession {
         var recoverCalls = 0
             private set
 
         override suspend fun loadPlan() = plan
+        override suspend fun loadAdEntitlementPlan() = lookupFailure?.let { throw it } ?: loadPlan()
         override suspend fun recover(): CloudBillingUpdate {
             recoverCalls++
             return update
