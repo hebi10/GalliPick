@@ -39,6 +39,8 @@ internal interface CloudBillingSession : Closeable {
     val purchaseUpdates: Flow<Unit> get() = emptyFlow()
 
     suspend fun loadPlan(): CloudBillingPlan
+    // A restricted backup account is not proof that the user has no paid entitlement.
+    suspend fun loadAdEntitlementPlan(): CloudBillingPlan = loadPlan()
     suspend fun loadOverviewPlan(): CloudBillingPlan = loadPlan()
     suspend fun load(): CloudBillingSnapshot
     suspend fun recover(): CloudBillingUpdate
