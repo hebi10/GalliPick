@@ -136,7 +136,11 @@ internal fun FilesScreenContent(
     var ocrQuery by rememberSaveable { mutableStateOf("") }
     var ocrFilter by rememberSaveable(stateSaver = fileFilterSaver) { mutableStateOf(MediaFilter()) }
     var sourceFilter by rememberSaveable(openedFromCloudLibrary) {
-        mutableStateOf(if (openedFromCloudLibrary) GallerySourceFilter.CLOUD else GallerySourceFilter.ALL)
+        mutableStateOf(when {
+            openedFromCloudLibrary -> GallerySourceFilter.CLOUD
+            state.filter.deviceOnly -> GallerySourceFilter.DEVICE
+            else -> GallerySourceFilter.ALL
+        })
     }
     var libraryFilter by rememberSaveable(openedFromCloudLibrary, cloudFiles.accountUid, stateSaver = fileFilterSaver) {
         mutableStateOf(MediaFilter())
@@ -154,6 +158,10 @@ internal fun FilesScreenContent(
             clearSelection()
             when {
                 searchMode == FileSearchMode.OCR -> ocrFilter = filter
+                filter.deviceOnly -> {
+                    sourceFilter = GallerySourceFilter.DEVICE
+                    actions.setFilter(filter)
+                }
                 useLibraryFilter -> libraryFilter = filter
                 else -> actions.setFilter(filter)
             }
@@ -195,8 +203,14 @@ internal fun FilesScreenContent(
             closeGallery()
         }
     }
+    val switchLocation: (GallerySourceFilter) -> Unit = { option ->
+        changeSource(option)
+        if (sourceFilter == option && option != GallerySourceFilter.DEVICE && filesFilter.deviceOnly) {
+            updateFilter(filesFilter.copy(deviceOnly = false, volume = "", category = null, downloadsOnly = false))
+        }
+    }
     LaunchedEffect(pendingCloudSource, cloudFiles.checkingCatalogAccess) {
-        if (pendingCloudSource && !cloudFiles.checkingCatalogAccess) changeSource(GallerySourceFilter.CLOUD)
+        if (pendingCloudSource && !cloudFiles.checkingCatalogAccess) switchLocation(GallerySourceFilter.CLOUD)
     }
     val clearConditions = {
         updateFilter(MediaFilter())
@@ -425,7 +439,7 @@ internal fun FilesScreenContent(
                                 }
                             },
                             sourceFilter = sourceFilter, showSourceFilter = cloudFiles.enabled,
-                            onSourceFilterChange = changeSource,
+                            onSourceFilterChange = switchLocation,
                             onClearConditions = clearConditions,
                             onStartSelection = if (selectable.isNotEmpty() && !selectionMode) {
                                 { startSelection = true }
@@ -874,7 +888,7 @@ internal fun FilesScreenContent(
             onRequestCloudSubscription = if (cloudFiles.canOpenCatalog) null else {
                 {
                     showFilter = false
-                    changeSource(GallerySourceFilter.CLOUD)
+                    switchLocation(GallerySourceFilter.CLOUD)
                 }
             })
         if (showSave) SavePresetDialog({ name ->

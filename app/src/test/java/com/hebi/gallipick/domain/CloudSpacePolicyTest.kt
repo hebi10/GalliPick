@@ -6,6 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CloudSpacePolicyTest {
+    @Test fun reviewGoalsUseTheDeviceFileUnits() {
+        assertEquals(5L * 1024 * 1024 * 1024, CloudSpaceTarget.FIVE_GB.bytes)
+    }
+
     @Test
     fun excludesProtectedFilesSelectedKeepersAndFilesWithCompanions() {
         val portrait = media(1, name = "portrait.jpg")

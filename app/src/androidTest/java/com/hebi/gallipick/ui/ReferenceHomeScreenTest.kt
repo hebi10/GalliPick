@@ -88,6 +88,24 @@ class ReferenceHomeScreenTest {
         compose.onNodeWithText("기기 저장공간").assertIsDisplayed()
         compose.onNodeWithText("96.0 GB / 128.0 GB (75%)").assertIsDisplayed()
         compose.onNodeWithText("접근 가능한 미디어 0개").assertIsDisplayed()
+        compose.onNodeWithText("내부 저장공간 32.0 GB 남음").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun partialAccessOpensOnlyTheShownVideoVolume() {
+        val video = MediaItem("content://media/1", 1, "CARD", "video.mp4", MediaKind.VIDEO, "video/mp4",
+            "Movies/", 4096L, 100, 100, 5000, 1, 2, 3)
+        var opened: MediaFilter? = null
+        compose.setContent {
+            GalliPickTheme {
+                HomeScreen(exampleState.copy(access = MediaAccess.PARTIAL, catalogReady = true, items = listOf(video)),
+                    {}, { opened = it }, {}, {})
+            }
+        }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("동영상 1개 · 4 KB").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("동영상 1개 · 4 KB").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(MediaFilter(kind = MediaKind.VIDEO, sortField = SortField.SIZE, volume = "CARD", deviceOnly = true), opened)
+        }
     }
 
     @Test fun noMediaPermissionKeepsSelectionActionReachable() {

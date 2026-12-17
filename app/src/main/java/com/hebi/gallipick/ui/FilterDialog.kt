@@ -53,6 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.GallerySourceFilter
 import com.hebi.gallipick.domain.FileGroupMode
+import com.hebi.gallipick.domain.storageVolumeLabel
 import com.hebi.gallipick.domain.FilterPreset
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
@@ -113,6 +114,8 @@ internal fun FilterDialogContent(
     var query by rememberSaveable(current) { mutableStateOf(current.query) }
     var folder by rememberSaveable(current) { mutableStateOf(current.folder) }
     var downloadsOnly by rememberSaveable(current) { mutableStateOf(current.downloadsOnly) }
+    var category by rememberSaveable(current) { mutableStateOf(current.category) }
+    var volume by rememberSaveable(current) { mutableStateOf(current.volume) }
     var groupByDate by rememberSaveable(current) { mutableStateOf(current.groupByDate) }
     var groupMode by rememberSaveable(current) { mutableStateOf(current.groupMode) }
     var mimeType by rememberSaveable(current) { mutableStateOf(current.mimeType) }
@@ -162,6 +165,7 @@ internal fun FilterDialogContent(
                 current.orientation != null || current.minPixels != null ||
                 current.favoritesOnly || current.protectedOnly ||
                 current.query.isNotBlank() || current.folder.isNotBlank() || current.downloadsOnly ||
+                current.category != null || current.volume.isNotEmpty() ||
                 current.minSizeBytes != null || current.maxSizeBytes != null ||
                 current.minDurationMs != null || current.maxDurationMs != null,
         )
@@ -180,6 +184,7 @@ internal fun FilterDialogContent(
     }
     val activeAdvancedCount = listOf(
         query.isNotBlank(), folder.isNotBlank(), downloadsOnly,
+        category != null, volume.isNotEmpty(),
         minSize.isNotBlank() || maxSize.isNotBlank(),
         minDuration.isNotBlank() || maxDuration.isNotBlank(),
         mimeType.isNotBlank(), orientation != null, minPixels != null,
@@ -191,9 +196,15 @@ internal fun FilterDialogContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChoice("전체", kind == null) { kind = null }
-                FilterChoice("사진", kind == MediaKind.PHOTO) { kind = MediaKind.PHOTO }
-                FilterChoice("동영상", kind == MediaKind.VIDEO) { kind = MediaKind.VIDEO }
+                FilterChoice("전체", kind == null) { kind = null; category = null }
+                FilterChoice("사진", kind == MediaKind.PHOTO) {
+                    kind = MediaKind.PHOTO
+                    category = category?.takeIf { it.kind == kind }
+                }
+                FilterChoice("동영상", kind == MediaKind.VIDEO) {
+                    kind = MediaKind.VIDEO
+                    category = category?.takeIf { it.kind == kind }
+                }
             }
         }
         Column(Modifier.bringIntoViewRequester(dateRequester)) {
@@ -267,6 +278,11 @@ internal fun FilterDialogContent(
                                 onRequestCloudSubscription()
                             } else {
                                 selectedSource = option
+                                if (option != GallerySourceFilter.DEVICE && current.deviceOnly) {
+                                    category = null
+                                    volume = ""
+                                    downloadsOnly = false
+                                }
                             }
                         }
                     }
@@ -286,6 +302,12 @@ internal fun FilterDialogContent(
                 "폴더", folder.ifBlank { "모든 폴더" },
                 listOf("" to "모든 폴더") + folders.map { it to it },
             ) { folder = it }
+            category?.let {
+                FilterChoice("${it.label()} · 폴더명 또는 파일명 기준 해제", true) { category = null }
+            }
+            if (volume.isNotEmpty()) {
+                FilterChoice("${storageVolumeLabel(volume)} 조건 해제", true) { volume = "" }
+            }
             FilterChoice("다운로드 폴더만 (하위 폴더 포함)", downloadsOnly) {
                 downloadsOnly = !downloadsOnly
             }
@@ -478,12 +500,14 @@ internal fun FilterDialogContent(
                                         val minimumDuration = if (kind == MediaKind.VIDEO) parseBound(minDuration, 60_000.0, "최소 길이", current.minDurationMs) else null
                                         val maximumDuration = if (kind == MediaKind.VIDEO) parseBound(maxDuration, 60_000.0, "최대 길이", current.maxDurationMs) else null
                                         checkOrder(minimumDuration, maximumDuration, "동영상 길이")
-                                        val from = parseDateBound(fromDate, false)
-                                        val to = parseDateBound(toDate, true)
+                                        val from = if (fromDate == dateText(current.fromDateMs)) current.fromDateMs else parseDateBound(fromDate, false)
+                                        val to = if (toDate == dateText(current.toDateMs)) current.toDateMs else parseDateBound(toDate, true)
                                         checkOrder(from, to, "날짜")
                                         onApply(current.copy(
                                             kind = kind, query = query.trim(), folder = folder, mimeType = mimeType,
                                             downloadsOnly = downloadsOnly, groupByDate = groupByDate,
+                                            category = category, volume = volume,
+                                            deviceOnly = current.deviceOnly && (selectedSource == null || selectedSource == GallerySourceFilter.DEVICE),
                                             groupMode = groupMode,
                                             minSizeBytes = minimumSize, maxSizeBytes = maximumSize,
                                             minDurationMs = minimumDuration, maxDurationMs = maximumDuration,

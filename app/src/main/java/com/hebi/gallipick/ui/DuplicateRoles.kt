@@ -55,11 +55,17 @@ private fun MediaItem.inCameraFolder(): Boolean = relativePath.split('/').any { 
 
 internal fun duplicateRoles(group: DuplicateGroup, preferredUri: String?, protectedFolders: Set<String>): DuplicateRoles {
     val unique = group.copy(items = group.items.filterNot { it.isTrashed }.distinctBy { it.uri })
-    val keeper = DuplicatePolicy.recommendedKeep(unique, preferredUri)
     val candidates = DuplicateReviewPolicy.candidates(listOf(unique), unique.items,
         preferredUri?.let { mapOf(unique.hash to it) } ?: emptyMap(), protectedFolders)
+    return duplicateRoles(unique, preferredUri, protectedFolders, candidates)
+}
+
+internal fun duplicateRoles(
+    group: DuplicateGroup, preferredUri: String?, protectedFolders: Set<String>, candidates: List<MediaItem>,
+): DuplicateRoles {
+    val keeper = DuplicatePolicy.recommendedKeep(group, preferredUri)
     val candidateUris = candidates.mapTo(hashSetOf()) { it.uri }
-    val kept = unique.items.filter { it.uri !in candidateUris }
+    val kept = group.items.filter { it.uri !in candidateUris }
         .sortedBy { if (it.uri == keeper.uri) 0 else 1 }
     return DuplicateRoles(keeper, preferredUri, kept, candidates, protectedFolders)
 }

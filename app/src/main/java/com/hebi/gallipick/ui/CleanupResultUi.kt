@@ -33,6 +33,8 @@ data class CleanupOperationResult(
     val unknownCount: Int = 0,
     val requestedBytes: Long = 0,
     val confirmedCompletedBytes: Long = 0,
+    val internalFreeBefore: Long? = null,
+    val internalFreeAfter: Long? = null,
 ) {
     companion object {
         fun verified(outcome: TrashOutcome, restore: Boolean, requestedCount: Int, requestedBytes: Long): CleanupOperationResult {
@@ -160,6 +162,18 @@ fun CleanupResultDialog(
                                     Text(bytesLabel(result.confirmedCompletedBytes), style = MaterialTheme.typography.headlineMedium, color = Ink)
                                 }
                                 Text("요청한 파일의 용량 ${bytesLabel(result.requestedBytes)}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                                if (result.completedCount > 0) {
+                                    if (result.internalFreeBefore != null && result.internalFreeAfter != null) {
+                                        Text(
+                                            "내부 여유 공간 ${bytesLabel(result.internalFreeBefore)} → ${bytesLabel(result.internalFreeAfter)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                        Text("작업 전후 측정값에는 다른 앱의 사용량 변화도 반영됩니다.",
+                                            style = MaterialTheme.typography.bodySmall, color = Muted)
+                                    } else {
+                                        Text("내부 여유 공간 확인 필요", style = MaterialTheme.typography.bodySmall, color = Muted)
+                                    }
+                                }
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

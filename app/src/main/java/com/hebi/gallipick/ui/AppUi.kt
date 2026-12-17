@@ -471,9 +471,9 @@ internal fun GalliPickApp(
                                     AppSubscreen.FolderStorage -> FolderStorageScreen(
                                         state = state,
                                         onBack = ::closeSubscreen,
-                                        onOpenFolder = { path ->
+                                        onOpenFolder = { entry ->
                                             navigateFiles(com.hebi.gallipick.domain.MediaFilter(
-                                                folder = path,
+                                                folder = entry.path, volume = entry.volume, deviceOnly = true,
                                                 sortField = com.hebi.gallipick.domain.SortField.SIZE,
                                                 sortDirection = com.hebi.gallipick.domain.SortDirection.DESCENDING,
                                             ))

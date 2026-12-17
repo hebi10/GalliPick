@@ -1,6 +1,10 @@
 package com.hebi.gallipick
 
+import android.app.Application
 import android.os.Bundle
+import android.os.Environment
+import android.os.StatFs
+import android.os.storage.StorageManager
 import androidx.lifecycle.SavedStateHandle
 import com.hebi.gallipick.domain.DuplicateGroup
 import com.hebi.gallipick.domain.MediaItem
@@ -12,9 +16,11 @@ import com.hebi.gallipick.ui.CleanupResultStatus
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal class CloudDeviceCopyCheck(
     val verify: suspend () -> Boolean,
@@ -157,6 +163,9 @@ internal class TrashReviewCoordinator(
                     }
                     vm.dismissMessage()
                 }
+                val internalFreeBefore = if (onlyPrimaryMedia(request.items.map { it.volume })) {
+                    internalAvailableBytes()
+                } else null
                 val current = revalidate(request.items, request.restore)
                 val selectedUris = current.mapTo(hashSetOf()) { it.uri }
                 val survivorsValid = request.safetyGroups.all { repository.hasSurvivingCopy(it, selectedUris) } &&
@@ -183,6 +192,7 @@ internal class TrashReviewCoordinator(
                             current.map { item ->
                                 TrashIdentity(item.uri, item.id, item.volume, item.kind, item.sizeBytes, item.volumeVersion)
                             },
+                            internalFreeBefore,
                         )
                         setApproval(TrashApproval.Awaiting(approvalRequest))
                         launchPrompt(current, request.restore)
@@ -228,6 +238,10 @@ internal class TrashReviewCoordinator(
         scope.launch {
             try {
                 val outcome = repository.inspectTrashOutcome(request.identities, request.restore)
+                val result = CleanupOperationResult.verified(outcome, request.restore, request.identities.size, request.sizeBytes)
+                val internalFreeAfter = if (outcome.completed > 0 && request.internalFreeBefore != null) {
+                    internalAvailableBytes()
+                } else null
                 if (outcome.completed > 0) {
                     try {
                         val saved = repository.recordConfirmedCleanup(
@@ -243,7 +257,10 @@ internal class TrashReviewCoordinator(
                 } else {
                     vm.dismissMessage()
                 }
-                setResult(CleanupOperationResult.verified(outcome, request.restore, request.identities.size, request.sizeBytes))
+                setResult(if (internalFreeAfter == null) result else result.copy(
+                    internalFreeBefore = request.internalFreeBefore,
+                    internalFreeAfter = internalFreeAfter,
+                ))
                 setApproval(null)
             } catch (e: CancellationException) {
                 throw e
@@ -255,6 +272,21 @@ internal class TrashReviewCoordinator(
                 verifying = false
                 vm.refresh()
             }
+        }
+    }
+
+    private suspend fun internalAvailableBytes(): Long? = withContext(Dispatchers.IO) {
+        try {
+            val primary = vm.getApplication<Application>().getSystemService(StorageManager::class.java)
+                ?.primaryStorageVolume ?: return@withContext null
+            // Physical or adopted primary storage may not share the data partition shown on Home.
+            if (!primary.isEmulated || primary.isRemovable || primary.uuid != null ||
+                primary.state != Environment.MEDIA_MOUNTED) return@withContext null
+            StatFs(Environment.getDataDirectory().path).availableBytes.takeIf { it >= 0L }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            null
         }
     }
 
@@ -289,6 +321,8 @@ private fun CleanupOperationResult.toSavedBundle() = Bundle().apply {
     putInt("unknown", unknownCount)
     putLong("requestedBytes", requestedBytes)
     putLong("completedBytes", confirmedCompletedBytes)
+    internalFreeBefore?.let { putLong("internalFreeBefore", it) }
+    internalFreeAfter?.let { putLong("internalFreeAfter", it) }
 }
 
 private fun Bundle.toTrashResult(): CleanupOperationResult? {
@@ -296,5 +330,7 @@ private fun Bundle.toTrashResult(): CleanupOperationResult? {
     return CleanupOperationResult(
         status, getBoolean("restore"), getInt("requested"), getInt("completed"),
         getInt("unchanged"), getInt("unknown"), getLong("requestedBytes"), getLong("completedBytes"),
+        internalFreeBefore = getLong("internalFreeBefore", -1L).takeIf { it >= 0L },
+        internalFreeAfter = getLong("internalFreeAfter", -1L).takeIf { it >= 0L },
     )
 }

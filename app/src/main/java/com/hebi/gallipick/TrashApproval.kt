@@ -1,5 +1,6 @@
 package com.hebi.gallipick
 
+import android.provider.MediaStore
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.SelectionPolicy
 import com.hebi.gallipick.domain.TrashIdentity
@@ -8,10 +9,15 @@ internal data class TrashApprovalRequest(
     val operationId: String,
     val restore: Boolean,
     val identities: List<TrashIdentity>,
+    // Deliberately omitted from save(). Never compare measurements across process restarts.
+    val internalFreeBefore: Long? = null,
 ) {
     val sizeBytes: Long
         get() = trashRequestBytes(identities.map { it.sizeBytes })
 }
+
+internal fun onlyPrimaryMedia(volumes: List<String>): Boolean =
+    volumes.isNotEmpty() && volumes.all { it == MediaStore.VOLUME_EXTERNAL_PRIMARY }
 
 internal sealed interface TrashApproval {
     val request: TrashApprovalRequest

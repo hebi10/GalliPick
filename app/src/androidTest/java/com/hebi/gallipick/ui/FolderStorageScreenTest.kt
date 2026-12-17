@@ -84,7 +84,7 @@ class FolderStorageScreenTest {
             GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(.6f)) {
                     Surface(Modifier.requiredSize(360.dp, 760.dp)) {
-                        FolderStorageScreen(state, onBack, onOpenFolder, requestAccess = {}, refresh = {})
+                        FolderStorageScreen(state, onBack, { onOpenFolder(it.path) }, requestAccess = {}, refresh = {})
                     }
                 }
             }

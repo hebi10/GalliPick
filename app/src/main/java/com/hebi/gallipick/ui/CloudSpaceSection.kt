@@ -1,6 +1,5 @@
 package com.hebi.gallipick.ui
 
-import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -77,7 +76,7 @@ private fun CloudSpaceControls(
     loadVerifiedBackups: suspend () -> Set<CloudSpaceBackupProof>,
 ) {
     val context = LocalContext.current
-    fun sizeLabel(bytes: Long): String = Formatter.formatFileSize(context, bytes)
+    fun sizeLabel(bytes: Long): String = bytesLabel(bytes)
 
     val analysis = remember(context, repository) { CloudSpaceAnalysis(context, repository) }
     val scope = rememberCoroutineScope()
@@ -152,7 +151,7 @@ private fun CloudSpaceControls(
             style = MaterialTheme.typography.bodyMedium)
         Text("백업 확인 ${sizeLabel(result.verifiedBackupBytes)} · 백업 미확인 ${sizeLabel(unverifiedBytes)}",
             color = Muted, style = MaterialTheme.typography.bodySmall)
-        Text("현재 확보한 용량 ${sizeLabel(0)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("후보를 확인하는 동안 기기 파일은 그대로 유지됩니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
         if (matched != null && result.verifiedBackupBytes == 0L) {
             Text("비교 범위에서 원본이 일치하는 백업을 찾지 못했습니다.", color = Muted)
         }
