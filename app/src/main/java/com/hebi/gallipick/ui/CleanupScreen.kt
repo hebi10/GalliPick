@@ -90,6 +90,8 @@ internal fun CleanupScreen(
     onRequestAccess: (() -> Unit)? = null,
     onOpenPermissionSettings: (() -> Unit)? = null,
     onRetryCatalog: (() -> Unit)? = null,
+    onStorageGoal: (() -> Unit)? = null,
+    onLargeVideos: (() -> Unit)? = null,
     browse: (MediaFilter) -> Unit,
 ) {
     val catalogIssue = when {
@@ -139,6 +141,16 @@ internal fun CleanupScreen(
                     (onOpenPermissionSettings ?: onRequestAccess)?.let { changeAccess ->
                         TextAction(if (onOpenPermissionSettings == null) "접근 변경" else "앱 권한 설정", changeAccess)
                     }
+                }
+            }
+            if (catalogIssue == null) {
+                onStorageGoal?.let {
+                    CleanupNavigationRow("목표 용량 정리", "목표만큼 검토할 파일을 모아 봅니다.",
+                        Icons.Outlined.Storage, "목표 용량 정리 열기", it)
+                }
+                onLargeVideos?.let {
+                    CleanupNavigationRow("큰 동영상 검토", "용량이 큰 순서로 최대 10개를 비교합니다.",
+                        Icons.Outlined.PlayArrow, "큰 동영상 검토 열기", it)
                 }
             }
             if (onOpenDuplicates != null) {

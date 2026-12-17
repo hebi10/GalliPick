@@ -75,6 +75,7 @@ internal fun TrashScreen(
     onRequestPermission: () -> Unit,
     onRetry: () -> Unit,
     onOpenPermissionSettings: (() -> Unit)? = null,
+    operationNotice: String? = null,
 ) {
     val availability = state.catalogAvailability
     val items = state.trashed
@@ -113,7 +114,8 @@ internal fun TrashScreen(
                 IconAction("뒤로", Icons.Outlined.ArrowBack, onClick = onBack)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("휴지통", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+                    Text(if (operationNotice == null) "휴지통" else "이 작업만 복원",
+                        Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
                     if (availability == MediaCatalogAvailability.READY) {
                         val scope = if (partial) "허용한 파일 중 " else ""
                         Text("${scope}보관 파일 ${items.size}개 · 파일 용량 ${bytesLabel(items.sumOf { it.sizeBytes })}",
@@ -156,7 +158,7 @@ internal fun TrashScreen(
                         accessAction, Icons.Outlined.PhotoLibrary,
                     )
                     Text(
-                        "보관 기간이 지나면 Android가 휴지통 파일을 삭제할 수 있습니다. 복원은 Android에서 승인해 주세요.",
+                        operationNotice ?: "보관 기간이 지나면 Android가 휴지통 파일을 삭제할 수 있습니다. 복원은 Android에서 승인해 주세요.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Muted,
                         modifier = Modifier.fillMaxWidth().galliCardSurface(Panel).padding(14.dp),
@@ -164,8 +166,10 @@ internal fun TrashScreen(
                 }
             }
             if (items.isEmpty()) {
-                val emptyTitle = if (partial) "허용한 파일 중 휴지통에 있는 파일이 없습니다" else "휴지통이 비어 있습니다"
-                val emptyDescription = if (partial) "다른 파일을 확인하려면 접근 범위를 변경해 주세요."
+                val emptyTitle = if (operationNotice != null) "이 작업에서 복원할 수 있는 파일이 없습니다"
+                    else if (partial) "허용한 파일 중 휴지통에 있는 파일이 없습니다" else "휴지통이 비어 있습니다"
+                val emptyDescription = if (operationNotice != null) "다른 작업을 보려면 정리 기록으로 돌아가세요."
+                    else if (partial) "다른 파일을 확인하려면 접근 범위를 변경해 주세요."
                     else "휴지통으로 이동한 사진과 동영상이 여기에 표시됩니다."
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     guidance()

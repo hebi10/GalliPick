@@ -9,6 +9,8 @@ internal sealed interface AppSubscreen {
     data class Trash(val fromHistory: Boolean = false) : AppSubscreen
     data object Duplicates : AppSubscreen
     data object FolderStorage : AppSubscreen
+    data object StorageGoal : AppSubscreen
+    data object LargeVideoReview : AppSubscreen
     data object CleanupHistory : AppSubscreen
     data object PhotoAnalysis : AppSubscreen
     data object ReviewInbox : AppSubscreen
@@ -41,6 +43,8 @@ internal fun AppSubscreen.save(): List<String> = when (this) {
     is AppSubscreen.Trash -> listOf(if (fromHistory) "history-trash" else "trash")
     AppSubscreen.Duplicates -> listOf("duplicates")
     AppSubscreen.FolderStorage -> listOf("folder-storage")
+    AppSubscreen.StorageGoal -> listOf("storage-goal")
+    AppSubscreen.LargeVideoReview -> listOf("large-video-review")
     AppSubscreen.CleanupHistory -> listOf("cleanup-history")
     AppSubscreen.PhotoAnalysis -> listOf("photo-analysis")
     AppSubscreen.ReviewInbox -> listOf("review-inbox")
@@ -55,6 +59,8 @@ internal fun restoreAppSubscreen(saved: List<String>): AppSubscreen {
         "history-trash" -> AppSubscreen.Trash(fromHistory = true)
         "duplicates" -> AppSubscreen.Duplicates
         "folder-storage" -> AppSubscreen.FolderStorage
+        "storage-goal" -> AppSubscreen.StorageGoal
+        "large-video-review" -> AppSubscreen.LargeVideoReview
         "cleanup-history" -> AppSubscreen.CleanupHistory
         "photo-analysis" -> AppSubscreen.PhotoAnalysis
         "review-inbox" -> AppSubscreen.ReviewInbox
