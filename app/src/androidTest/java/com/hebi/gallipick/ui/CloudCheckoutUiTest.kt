@@ -212,6 +212,7 @@ class CloudCheckoutUiTest {
         val spinner = compose.onNodeWithContentDescription("구독 정보 확인 중")
         try {
             spinner.assertIsDisplayed()
+            compose.onNodeWithText("로딩 중", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("조회 중", substring = true).assertDoesNotExist()
             planChoice("10 GB").assertDoesNotExist()
             planChoice("50 GB").assertDoesNotExist()
@@ -222,6 +223,7 @@ class CloudCheckoutUiTest {
             loading.complete(Unit)
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("cloud-billing-cta").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("로딩 중", useUnmergedTree = true).assertDoesNotExist()
         spinner.assertDoesNotExist()
         compose.onNodeWithText("내 구독").assertIsDisplayed()
         compose.captureDesignEvidence("billing-upgrade", dark = false)

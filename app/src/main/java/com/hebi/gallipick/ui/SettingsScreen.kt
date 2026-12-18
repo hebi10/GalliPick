@@ -72,7 +72,7 @@ internal fun SettingsScreen(
     var cacheCleared by remember { mutableStateOf(false) }
     var confirmClearOcr by remember { mutableStateOf(false) }
     var showProtectedFolders by remember { mutableStateOf(false) }
-    var showSupport by rememberSaveable { mutableStateOf(false) }
+    var showSupport by rememberSaveable(cloudAccount?.uid) { mutableStateOf(false) }
     val folders = remember(state.items, state.protectedFolders) {
         val observed = state.items.groupBy { normalizeUiFolder(it.relativePath) }
         (observed.keys + state.protectedFolders).associateWith { observed[it].orEmpty() }.toSortedMap()
@@ -306,7 +306,7 @@ internal fun SettingsScreen(
             }
         }
     }
-    if (showSupport) SupportInquiryDialog(onDismiss = { showSupport = false })
+    if (showSupport) SupportInquiryDialog(cloudConnection?.support, onDismiss = { showSupport = false })
     if (confirmClear) ClearAnalysisCacheDialog(
         onConfirm = {
             confirmClear = false

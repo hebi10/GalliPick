@@ -204,8 +204,8 @@ android {
         applicationId = galliPickApplicationId
         minSdk = 30
         targetSdk = 36
-        versionCode = 61
-        versionName = "0.2.50"
+        versionCode = 62
+        versionName = "0.2.51"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("bool", "gallipick_ads_preview", "false")
         resValue("bool", "gallipick_ad_removal_sales_enabled", "false")

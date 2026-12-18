@@ -49,7 +49,7 @@ internal enum class CloudRoute(val title: String, val description: String) {
     SPACE("공간 확보 검토", "백업이 확인된 기기 파일을 검토합니다."),
     BILLING_SIGN_IN("광고 제거", "클라우드 구독 혜택 보기"),
     BILLING("요금제·결제", "요금제를 선택하고 구독을 신청하거나 관리합니다."),
-    ACCOUNT_MANAGEMENT("계정·구독 관리", "구독 관리, 클라우드 데이터 삭제, 회원 탈퇴"),
+    ACCOUNT_MANAGEMENT("계정·구독 관리", "구독 관리, 고객 지원, 클라우드 데이터 삭제, 회원 탈퇴"),
 }
 
 internal enum class CloudAccessState {
