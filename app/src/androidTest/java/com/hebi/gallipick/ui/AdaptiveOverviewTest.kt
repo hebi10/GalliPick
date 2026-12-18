@@ -281,13 +281,18 @@ class AdaptiveOverviewTest {
             }
         }
         compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
-        val screenshot = compose.onNodeWithText("오래된 스크린샷 후보").fetchSemanticsNode().boundsInRoot
-        val screenRecording = compose.onNodeWithText("화면 녹화 후보").fetchSemanticsNode().boundsInRoot
-        assertTrue("Reference categories are presented in a consistent vertical list", screenshot.top < screenRecording.top)
+        // Clipped bounds collapse to zero below the fold. Compare the full layout before scrolling.
+        val screenshot = compose.onNodeWithText("오래된 스크린샷 후보")
+        val screenRecording = compose.onNodeWithText("화면 녹화 후보")
+        val screenshotY = screenshot.fetchSemanticsNode().positionInRoot.y
+        val recordingY = screenRecording.fetchSemanticsNode().positionInRoot.y
+        assertTrue("Reference categories are presented in a consistent vertical list", screenshotY < recordingY)
         val emptyCategory = compose.onNode(hasText("큰 동영상") and hasClickAction())
-        val emptyBounds = emptyCategory.fetchSemanticsNode().boundsInRoot
-        assertTrue("The first category should remain at the beginning of the list", emptyBounds.top < screenshot.top)
-        assertTrue("Even empty categories must remain compact", emptyBounds.height <= 100 * .6f)
+        val emptyNode = emptyCategory.fetchSemanticsNode()
+        assertTrue("The first category should remain at the beginning of the list", emptyNode.positionInRoot.y < screenshotY)
+        assertTrue("Even empty categories must remain compact", emptyNode.size.height in 1..60)
+        screenshot.performScrollTo().assertIsDisplayed()
+        screenRecording.performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("0개 · 0 B").assertDoesNotExist()
         compose.onNodeWithText("즐겨찾기·보호 파일 제외 시", substring = true).assertDoesNotExist()
         emptyCategory.performScrollTo().performClick()
