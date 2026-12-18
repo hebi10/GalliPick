@@ -2,6 +2,9 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/BrandAssets.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/AppTheme.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/Galli*Test.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/MediaIntegrationTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/NativeScreenCaptureTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/ReferenceNavigationFlowTest.kt'
@@ -34,6 +37,10 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.GalliMascotAssetTest,
+        com.hebi.gallipick.ui.GalliDesignSystemTest#sharedActionsRetainTouchTargetsAndSelectedNavigationAtLargeFont,
+        com.hebi.gallipick.ui.GalliDesignSystemTest#darkNavigationAndUtilityIconsAreActualGlyphsNotFlatBitmaps,
+        com.hebi.gallipick.ui.GalliDesignSystemTest#referenceTypographyBrandMarkAndOutlineTabIconsRender,
         com.hebi.gallipick.ui.SwipeCleanupScreenTest,
         com.hebi.gallipick.ui.DuplicateClarityTest#singlePhotoAtFitLetsSwipeScrollComparison,
         com.hebi.gallipick.ui.DuplicateClarityTest#abPhotosAtFitLetSwipeScrollComparison,

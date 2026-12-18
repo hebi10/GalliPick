@@ -10,6 +10,6 @@
     <string name="storage_widget_retry">앱에서 다시 확인하기</string>
     <string name="storage_widget_open">내부 저장공간 %1$s, %2$s. 갤러리픽 열기</string>
     <color name="storage_widget_surface">#FFFFFF</color>
-    <color name="storage_widget_ink">#1C1E21</color>
+    <color name="storage_widget_ink">#205F42</color>
     <color name="storage_widget_muted">#5D6269</color>
 </resources>

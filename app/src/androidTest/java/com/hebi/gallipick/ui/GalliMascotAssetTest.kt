@@ -37,19 +37,48 @@ class GalliMascotAssetTest {
         }
     }
 
-    @Test fun newArtworkContainsLessSaturatedGreenThanOriginalMascots() {
-        mascotPairs().forEach { (oldId, monoId) ->
-            val old = requireNotNull(BitmapFactory.decodeResource(resources, oldId))
+    @Test fun greenPropsDoNotObscureGreyFurInAnyOfTheSevenScenes() {
+        val hashes = mutableSetOf<Long>()
+        val assets = mascotPairs().map { it.second } +
+            listOf(R.drawable.gp_cat_error_mono, R.drawable.gp_cat_backup_mono)
+        assertEquals(GalliScene.entries.size, assets.size)
+        assets.forEach { monoId ->
             val mono = requireNotNull(BitmapFactory.decodeResource(resources, monoId))
             try {
-                val oldGreen = greenSamples(old)
-                val newGreen = greenSamples(mono)
-                assertTrue("Original scene has no recognizable green accents", oldGreen > 30)
-                assertTrue("Neutral mascot should suppress saturated green accents: original=$oldGreen new=$newGreen",
-                    newGreen < oldGreen)
+                assertEquals(640, mono.width)
+                assertEquals(640, mono.height)
+                assertTrue(hashes.add(colorSampleHash(mono)))
+                val opaque = countOpaque(mono)
+                assertTrue(opaque > 3000)
+                assertTrue(greenSamples(mono) < opaque / 4)
+                var grey = 0
+                for (y in 0 until mono.height step 4) for (x in 0 until mono.width step 4) {
+                    val pixel = mono.getPixel(x, y)
+                    val r = Color.red(pixel)
+                    val g = Color.green(pixel)
+                    val b = Color.blue(pixel)
+                    if (Color.alpha(pixel) > 220 && r in 85..235 && maxOf(r, g, b) - minOf(r, g, b) < 20) grey++
+                }
+                assertTrue("The tabby must be visibly grey", grey > opaque / 3)
             } finally {
-                old.recycle()
                 mono.recycle()
+            }
+        }
+    }
+
+    @Test fun adaptiveLauncherLayersLeaveRoomForMasksAndRetainTransparentCorners() {
+        listOf(R.drawable.gp_cat_avatar_mono, R.drawable.gp_launcher_avatar_monochrome).forEach { id ->
+            val bitmap = requireNotNull(BitmapFactory.decodeResource(resources, id))
+            try {
+                assertEquals(432, bitmap.width)
+                assertEquals(432, bitmap.height)
+                assertTrue(countOpaque(bitmap) > 800)
+                for (edge in listOf(0, 72, 360, 431)) {
+                    assertEquals(0, Color.alpha(bitmap.getPixel(edge, 216)))
+                    assertEquals(0, Color.alpha(bitmap.getPixel(216, edge)))
+                }
+            } finally {
+                bitmap.recycle()
             }
         }
     }
@@ -61,6 +90,8 @@ class GalliMascotAssetTest {
             R.drawable.gp_cat_protect_mono to R.drawable.gp_cat_protect_mono_dark,
             R.drawable.gp_cat_complete_mono to R.drawable.gp_cat_complete_mono_dark,
             R.drawable.gp_cat_empty_mono to R.drawable.gp_cat_empty_mono_dark,
+            R.drawable.gp_cat_error_mono to R.drawable.gp_cat_error_mono_dark,
+            R.drawable.gp_cat_backup_mono to R.drawable.gp_cat_backup_mono_dark,
         )
         darkAssets.forEach { (lightId, darkId) ->
             val light = requireNotNull(BitmapFactory.decodeResource(resources, lightId))
