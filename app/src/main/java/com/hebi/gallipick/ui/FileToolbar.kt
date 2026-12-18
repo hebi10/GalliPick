@@ -247,16 +247,18 @@ internal fun FileToolbar(
                 }
             }
         }
+        val shortLabels = fontScale <= 1.15f
         FlowRow(
             Modifier.fillMaxWidth().semantics { contentDescription = "파일 빠른 필터" },
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (!photoTextSearch) Box {
                 ToolbarChoice(
                     "유형: ${kindLabel(filter.kind)}", "미디어 유형 선택",
                     kindLabel(filter.kind), filter.kind != null,
-                    Modifier.testTag("files-kind-filter"), { menu = "kind" },
+                    Modifier.testTag("files-kind-filter"), onClick = { menu = "kind" },
+                    shortLabel = "유형".takeIf { shortLabels && filter.kind == null },
                 )
                 DropdownMenu(expanded = menu == "kind", onDismissRequest = { menu = null }) {
                     listOf(null, MediaKind.PHOTO, MediaKind.VIDEO).forEach { kind ->
@@ -281,34 +283,38 @@ internal fun FileToolbar(
                     }
                 }
             }
-            FilterChip(
-                selected = filter.largestFirst,
+            TextButton(
                 enabled = !selectionMode,
                 onClick = {
                     if (filter.largestFirst) advanced()
                     else change(MediaFilterActions.sort(filter, SortField.SIZE, SortDirection.DESCENDING))
                 },
+                shape = RoundedCornerShape(GalliUiMetrics.buttonCorner),
+                contentPadding = PaddingValues(horizontal = 5.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = if (filter.largestFirst) SelectedContainer else AppSurface,
+                    contentColor = if (filter.largestFirst) Primary else Ink,
+                ),
                 modifier = Modifier.testTag("files-sort-size-desc").heightIn(min = GalliUiMetrics.touchTarget)
                     .semantics {
+                        selected = filter.largestFirst
                         if (selectionMode) stateDescription = "파일 선택 중에는 정렬을 변경할 수 없습니다"
                         else if (filter.largestFirst) onClick(label = "정렬 옵션 열기", action = null)
                     },
-                label = { Text("용량 큰 순") },
-                leadingIcon = if (filter.largestFirst) {
-                    { GalliIcon(Icons.Outlined.Check, null, Modifier.size(FilterChipDefaults.IconSize),
-                        tint = LocalContentColor.current) }
-                } else null,
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = AppSurface, selectedContainerColor = SelectedContainer,
-                    selectedLeadingIconColor = Primary,
-                ),
-            )
+            ) {
+                if (filter.largestFirst) {
+                    GalliIcon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = LocalContentColor.current)
+                    Spacer(Modifier.width(2.dp))
+                }
+                Text("용량 큰 순", style = MaterialTheme.typography.labelMedium)
+            }
             if (showLocation) {
                 Box {
                     ToolbarChoice(
                         "위치: ${sourceLabel(sourceFilter)}", "저장 위치 선택",
                         sourceLabel(sourceFilter), sourceFilter != GallerySourceFilter.ALL,
-                        Modifier.testTag("files-source-filter"), { menu = "source" },
+                        Modifier.testTag("files-source-filter"), onClick = { menu = "source" },
+                        shortLabel = "위치".takeIf { shortLabels && sourceFilter == GallerySourceFilter.ALL },
                     )
                     DropdownMenu(expanded = menu == "source", onDismissRequest = { menu = null }) {
                         GallerySourceFilter.entries.forEach { option ->
@@ -374,16 +380,28 @@ private fun FileSearchScopeChips(
 }
 
 @Composable
-private fun ToolbarChoice(label: String, description: String, state: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun ToolbarChoice(
+    label: String,
+    description: String,
+    state: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    shortLabel: String? = null,
+    onClick: () -> Unit,
+) {
+    val compact = shortLabel != null
     TextButton(onClick = onClick,
         modifier = modifier.heightIn(min = GalliUiMetrics.touchTarget)
+            .then(if (compact) Modifier.width(GalliUiMetrics.touchTarget) else Modifier)
             .background(if (active) SelectedContainer else MaterialTheme.colorScheme.surface, RoundedCornerShape(GalliUiMetrics.buttonCorner))
             .semantics { contentDescription = description; stateDescription = state },
-        contentPadding = PaddingValues(horizontal = 10.dp),
+        contentPadding = PaddingValues(horizontal = if (compact) 2.dp else 10.dp),
     ) {
-        Text(label, color = Ink, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.width(4.dp))
-        GalliIcon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp), tint = Ink)
+        Text(shortLabel ?: label, color = Ink,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!compact) Spacer(Modifier.width(4.dp))
+        GalliIcon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(if (compact) 14.dp else 18.dp), tint = Ink)
     }
 }
 
@@ -412,7 +430,7 @@ internal fun CleanupCategory.label(): String = when (this) {
 private fun activeFileConditions(filter: MediaFilter, query: String): String = buildList {
     filter.category?.let { add(it.label()) }
     if (filter.volume.isNotEmpty()) add(storageVolumeLabel(filter.volume))
-    if (filter.groupMode != FileGroupMode.AUTO || filter.largestFirst) {
+    if (filter.groupMode != FileGroupMode.AUTO) {
         add("${fileGroupModeLabel(FileSections.mode(filter))} 그룹")
     }
     if (!filter.largestFirst && (filter.sortField != SortField.CAPTURED || filter.sortDirection != SortDirection.DESCENDING)) {
