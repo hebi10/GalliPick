@@ -29,6 +29,7 @@ internal enum class GalleryTool(val label: String) {
     CLASSIFY("스마트 분류"),
     COMPRESS("사진·동영상 압축"),
     RELATED("유사 영상·편집 사진"),
+    REPORT("용량 변화 리포트"),
 }
 
 internal fun retainedCart(previous: List<MediaItem>, current: List<MediaItem>): List<MediaItem> {
@@ -104,6 +105,7 @@ internal fun GalleryToolScreen(
         }
         GalleryTool.CART -> CartScreen(cart, state, back, review, openMedia)
         GalleryTool.RULES -> Unit
+        GalleryTool.REPORT -> StorageReportScreen(state, vm, back)
         GalleryTool.RELATED -> RelatedMediaScreen(state, vm, back, openMedia) { navigate(GalleryTool.CART) }
         GalleryTool.COMPRESS -> CompressionScreen(state, vm, back, openMedia)
         GalleryTool.CLASSIFY -> SmartClassificationScreen(state, vm, back, openMedia) { navigate(GalleryTool.CART) }

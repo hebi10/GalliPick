@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="storage_widget_surface">#1C1F22</color>
+    <color name="storage_widget_ink">#F5F6F7</color>
+    <color name="storage_widget_muted">#B1B6BD</color>
+</resources>

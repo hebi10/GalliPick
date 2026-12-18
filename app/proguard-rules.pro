@@ -15,6 +15,10 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
+-keep,allowoptimization class com.hebi.gallipick.data.StorageAlertWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
 -keep,allowoptimization class com.hebi.gallipick.data.cloud.CloudAutoBackupWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
