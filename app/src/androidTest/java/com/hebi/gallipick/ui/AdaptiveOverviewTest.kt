@@ -215,6 +215,7 @@ class AdaptiveOverviewTest {
         compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기")
             .performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, duplicateOpens) }
+        compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
         compose.onNode(hasText("큰 동영상") and hasClickAction())
             .performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(MediaKind.VIDEO, opened?.kind) }
@@ -223,6 +224,7 @@ class AdaptiveOverviewTest {
     @Test fun cleanupOnlyShowsEmptyCandidatesAfterAReadableCatalogIsReady() {
         val state = mutableStateOf(AppUiState(access = MediaAccess.FULL, loading = true))
         compose.setContent { GalliPickTheme { CleanupScreen(state.value) {} } }
+        compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
         compose.onNodeWithText("현재 확인된 정리 후보가 없습니다.").assertDoesNotExist()
 
         compose.runOnIdle { state.value = state.value.copy(loading = false, catalogError = "조회 실패") }
@@ -250,12 +252,14 @@ class AdaptiveOverviewTest {
             }
         }
         compose.onNodeWithText("정리").assertExists()
-        compose.onNodeWithText("중복 파일").assertExists()
-        compose.onNodeWithText("같은 파일 찾기").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("먼저 시작하기").assertExists()
+        compose.onNodeWithText("중복 찾기").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
         compose.onNodeWithText("종류별 정리").assertExists()
         compose.onNodeWithText("사진 분석").assertDoesNotExist()
         compose.onNodeWithText("비슷한 사진 찾기").assertDoesNotExist()
         compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").performScrollTo().performClick()
+        compose.onNodeWithText("분석").performScrollTo().performClick()
         compose.onNodeWithContentDescription("폴더별 용량 분석 열기").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(1, duplicateOpens)
@@ -276,13 +280,19 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val screenshot = compose.onNodeWithText("오래된 스크린샷 후보").fetchSemanticsNode().boundsInRoot
-        val screenRecording = compose.onNodeWithText("화면 녹화 후보").fetchSemanticsNode().boundsInRoot
-        assertTrue("Reference categories are presented in a consistent vertical list", screenshot.top < screenRecording.top)
+        compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
+        // Clipped bounds collapse to zero below the fold. Compare the full layout before scrolling.
+        val screenshot = compose.onNodeWithText("오래된 스크린샷 후보")
+        val screenRecording = compose.onNodeWithText("화면 녹화 후보")
+        val screenshotY = screenshot.fetchSemanticsNode().positionInRoot.y
+        val recordingY = screenRecording.fetchSemanticsNode().positionInRoot.y
+        assertTrue("Reference categories are presented in a consistent vertical list", screenshotY < recordingY)
         val emptyCategory = compose.onNode(hasText("큰 동영상") and hasClickAction())
-        val emptyBounds = emptyCategory.fetchSemanticsNode().boundsInRoot
-        assertTrue("The first category should remain at the beginning of the list", emptyBounds.top < screenshot.top)
-        assertTrue("Even empty categories must remain compact", emptyBounds.height <= 100 * .6f)
+        val emptyNode = emptyCategory.fetchSemanticsNode()
+        assertTrue("The first category should remain at the beginning of the list", emptyNode.positionInRoot.y < screenshotY)
+        assertTrue("Even empty categories must remain compact", emptyNode.size.height in 1..60)
+        screenshot.performScrollTo().assertIsDisplayed()
+        screenRecording.performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("0개 · 0 B").assertDoesNotExist()
         compose.onNodeWithText("즐겨찾기·보호 파일 제외 시", substring = true).assertDoesNotExist()
         emptyCategory.performScrollTo().performClick()
@@ -304,6 +314,7 @@ class AdaptiveOverviewTest {
             }
         }
         compose.onAllNodesWithText("파일 살펴보기").assertCountEquals(0)
+        compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
         compose.onNode(hasText("화면 녹화 후보") and hasClickAction()).performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(MediaKind.VIDEO, opened?.kind)
@@ -327,6 +338,7 @@ class AdaptiveOverviewTest {
                 }
             }
         }
+        compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
         compose.onNode(hasText("오래된 다운로드 파일") and hasClickAction()).performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(true, opened?.downloadsOnly)

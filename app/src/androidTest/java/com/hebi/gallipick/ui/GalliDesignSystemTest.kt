@@ -87,7 +87,7 @@ class GalliDesignSystemTest {
                 AppDestinationRail(Destination.FILES, {}, Modifier.requiredSize(100.dp, 280.dp))
             }
         }
-        assertEquals(listOf("홈", "파일", "정리", "설정"), visibleDestinations().map { it.title })
+        assertEquals(listOf("홈", "정리", "파일", "설정"), visibleDestinations().map { it.title })
         compose.onNode(hasText("중복") and hasClickAction()).assertDoesNotExist()
         visibleDestinations().forEach { destination ->
             compose.onNode(hasText(destination.title) and hasClickAction())
@@ -220,7 +220,7 @@ class GalliDesignSystemTest {
             assertTrue("${icon.name} must be an Outlined material icon", icon.name.startsWith("Outlined."))
         }
         assertEquals(5, destinations.distinct().size)
-        assertEquals(listOf("홈", "파일", "정리", "클라우드", "설정"), visibleDestinations(cloudEnabled = true).map { it.title })
+        assertEquals(listOf("홈", "정리", "파일", "보관", "설정"), visibleDestinations(cloudEnabled = true).map { it.title })
     }
 
     @Test fun highRiskIconsStayVisibleAndDistinctInDarkMode() {

@@ -2,13 +2,17 @@ package com.hebi.gallipick.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,6 +34,33 @@ internal fun sampleOcrSource(rows: List<PhotoOcrEntry>) = PhotoOcrSource(
 @RunWith(AndroidJUnit4::class)
 class PhotoOcrFilesScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun narrowPanelWrapsOnDeviceHeadingAndKeepsScanControlsReachable() {
+        val phase = mutableStateOf(OcrPhase.IDLE)
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(.7f, fontScale = 2f)) {
+                Surface(Modifier.requiredSize(320.dp, 240.dp).verticalScroll(rememberScrollState())) {
+                    PhotoOcrIndexPanel(
+                        state = AppUiState(access = MediaAccess.FULL, ocrScan = OcrScanState(phase.value, total = 1)),
+                        summary = PhotoOcrSummary(total = 1, indexed = 0, failures = 0),
+                        onStart = { phase.value = OcrPhase.RUNNING },
+                        onPause = { phase.value = OcrPhase.PAUSED },
+                        onResume = { phase.value = OcrPhase.RUNNING },
+                        requestAccess = {},
+                    )
+                }
+            }
+        } }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("이 기기에서 사진 속 글자 읽기").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.single().lineCount > 1)
+        assertFalse(layouts.single().hasVisualOverflow)
+        listOf("사진 글자 분석 시작", "글자 분석 일시정지", "글자 분석 재개").forEach { label ->
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        }
+        compose.runOnIdle { assertEquals(OcrPhase.RUNNING, phase.value) }
+    }
 
     @Test fun bulkSelectionUsesOnlyEligibleOcrResultsAndClearsOnSearchChanges() {
         val photo = item("travel", "trip.jpg")

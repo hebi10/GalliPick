@@ -99,7 +99,7 @@ class CloudScreenNavigationTest {
             compose.waitUntil(5_000) { connection.storageUsage.read.value?.refreshing == false }
             val refresh = compose.onNodeWithContentDescription("저장공간 사용량 새로고침")
             val refreshBounds = refresh.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
-            val title = compose.onNodeWithText("클라우드").fetchSemanticsNode().boundsInRoot
+            val title = compose.onNodeWithText("보관").fetchSemanticsNode().boundsInRoot
             val usageHeading = compose.onNodeWithText("저장공간 사용량")
             val description = compose.onNodeWithText("사진과 동영상을 기기와 별도로 보관하고 관리합니다.")
             assertTrue(refreshBounds.center.x > title.center.x)
@@ -169,7 +169,7 @@ class CloudScreenNavigationTest {
         val description = compose.onNodeWithText("사진과 동영상을 기기와 별도로 보관하고 관리합니다.")
 
         description.assertIsDisplayed()
-        val titleBounds = compose.onNodeWithText("클라우드").fetchSemanticsNode().boundsInRoot
+        val titleBounds = compose.onNodeWithText("보관").fetchSemanticsNode().boundsInRoot
         val descriptionBounds = description.fetchSemanticsNode().boundsInRoot
         val contentBounds = compose.onNodeWithText("screen-OVERVIEW").fetchSemanticsNode().boundsInRoot
         assertEquals(titleBounds.left, descriptionBounds.left, 1f)

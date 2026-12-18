@@ -255,10 +255,10 @@ class NativeScreenCaptureTest {
                 activity.onBackPressedDispatcher.onBackPressed()
             }
             compose.waitUntil(timeoutMillis = 10_000) {
-                compose.onAllNodesWithText("중복 파일").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("중복 찾기").fetchSemanticsNodes().isNotEmpty() &&
                     compose.onAllNodesWithContentDescription("정리로 돌아가기").fetchSemanticsNodes().isEmpty()
             }
-            compose.onNodeWithText("중복 파일").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("중복 찾기").performScrollTo().assertIsDisplayed()
             compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").assertIsDisplayed()
             compose.onNode(hasText("정리") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
                 .assertIsSelected()
@@ -269,19 +269,20 @@ class NativeScreenCaptureTest {
             compose.onNodeWithText("정리 기록이 없습니다").performScrollTo().assertIsDisplayed()
             saveStage9GMainViewport("01-cleanup-history-empty")
             compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
-            compose.onNodeWithText("중복 파일").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("중복 찾기").performScrollTo().assertIsDisplayed()
             recordStage("stage9g-real-photo-analysis")
-            compose.onNodeWithContentDescription("유사 사진 분석 열기").performScrollTo().performClick()
+            compose.onNodeWithText("분석").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("유사 사진 분석 열기").performScrollTo().performClick()
             compose.onNodeWithText("사진 분석 시작").performScrollTo().assertIsDisplayed()
             saveStage9GMainViewport("02-photo-analysis-idle")
             compose.onNodeWithContentDescription("사진 분석 닫기").performScrollTo().performClick()
-            compose.onNodeWithText("중복 파일").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("중복 찾기").performScrollTo().assertIsDisplayed()
             recordStage("stage9a-open-folder-storage")
             compose.onNodeWithContentDescription("폴더별 용량 분석 열기").performScrollTo().performClick()
             compose.onNodeWithText("폴더별 용량 분석").assertIsDisplayed()
             saveStage9AFolderViewport()
             compose.onNodeWithContentDescription("폴더별 용량 분석 닫기").performClick()
-            compose.onNodeWithText("중복 파일").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("중복 찾기").performScrollTo().assertIsDisplayed()
             navigate("설정")
             compose.onNodeWithText("다크 모드").performScrollTo().performClick().assertIsSelected()
             saveViewport("05-settings-dark")
@@ -562,7 +563,7 @@ class NativeScreenCaptureTest {
         saveViewport("04-comparison")
         compose.onNodeWithContentDescription("비교 닫기").performClick()
         compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
-        compose.onNodeWithText("중복 파일").assertIsDisplayed()
+        compose.onNodeWithText("중복 찾기").assertIsDisplayed()
         saveViewport("05-cleanup")
 
         navigate("설정")
@@ -575,7 +576,7 @@ class NativeScreenCaptureTest {
         saveViewport("07-file-detail")
         closeCapturedPhotoDetails()
 
-        navigate("클라우드")
+        navigate("보관")
         compose.onNodeWithText("클라우드에 원본 보관").assertIsDisplayed()
         check(app.cloudAccount?.session?.account?.value == null) { "Cloud screenshots require a signed-out session." }
         saveViewport("08-cloud")
@@ -594,7 +595,7 @@ class NativeScreenCaptureTest {
         compose.onNodeWithContentDescription("휴지통 확인 및 복원 열기").performScrollTo().performClick()
         compose.onNodeWithText("휴지통이 비어 있습니다").assertIsDisplayed()
         saveViewport("10-trash-empty")
-        navigate("클라우드")
+        navigate("보관")
         compose.onNodeWithText("계정·구독 관리").performScrollTo().performClick()
         compose.onNodeWithText("Google Play 구독 취소·관리").assertIsDisplayed()
         saveViewport("11-cloud-account-management")
@@ -629,7 +630,7 @@ class NativeScreenCaptureTest {
                     else compose.onNodeWithText("비밀번호 설정")
                 entry.performScrollTo().assertIsDisplayed()
                 saveViewport("vault-settings")
-                navigate("클라우드")
+                navigate("보관")
                 val description = compose.onNodeWithText("사진과 동영상을 기기와 별도로 보관하고 관리합니다.")
                 if (before) description.assertDoesNotExist() else description.assertIsDisplayed()
                 saveViewport("cloud-overview")
@@ -655,7 +656,7 @@ class NativeScreenCaptureTest {
                 compose.onNodeWithText("파일 보기").assertIsDisplayed()
                 compose.onNodeWithText("6개").performScrollTo().assertIsDisplayed()
                 val labelLayout = mutableListOf<TextLayoutResult>()
-                compose.onNodeWithText("클라우드", useUnmergedTree = true)
+                compose.onNodeWithText("보관", useUnmergedTree = true)
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labelLayout) }
                 assertTrue("Cloud tab label must fit on one line", labelLayout.single().lineCount == 1)
                 saveViewport("settings-dark-200-percent")

@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -57,13 +58,21 @@ internal class GalleryCart {
 }
 
 @Composable
-internal fun GalleryToolMenu(open: (GalleryTool) -> Unit) {
-    Text("용량 관리 도구", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-    GalleryTool.entries.chunked(2).forEach { tools ->
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            tools.forEach { tool -> ActionButton(tool.label, { open(tool) }, Modifier.weight(1f)) }
+internal fun GalleryToolMenuItem(tool: GalleryTool, open: (GalleryTool) -> Unit, cartCount: Int = 0) {
+    val (icon, subtitle) = when (tool) {
+        GalleryTool.CART -> {
+            ActionButton("${tool.label} ${cartCount}개", { open(tool) }, icon = Icons.Outlined.ShoppingCart)
+            return
         }
+        GalleryTool.SWIPE -> Icons.Outlined.Swipe to "사진을 한 장씩 넘기며 장바구니에 담습니다."
+        GalleryTool.RULES -> Icons.Outlined.Shield to "폴더, 기간, 파일명 등으로 보호할 파일을 정합니다."
+        GalleryTool.CLASSIFY -> Icons.Outlined.Category to "메신저 사진, 영수증, 쿠폰 등을 모아 봅니다."
+        GalleryTool.RELATED -> Icons.Outlined.VideoLibrary to "비슷한 영상과 편집 전후 사진을 비교합니다."
+        GalleryTool.REPORT -> Icons.Outlined.ShowChart to "날짜별로 저장공간이 얼마나 달라졌는지 봅니다."
+        GalleryTool.COMPRESS -> Icons.Outlined.Compress to "원본과 용량을 줄인 사본을 비교합니다."
+        GalleryTool.BACKUP -> Icons.Outlined.Backup to "USB, 폴더, NAS 또는 PC에 원본을 복사합니다."
     }
+    CleanupMenuRow(tool.label, subtitle, icon) { open(tool) }
 }
 
 @Composable

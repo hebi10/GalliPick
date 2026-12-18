@@ -241,9 +241,9 @@ class ReferenceNavigationFlowTest {
         brand.assertDoesNotExist()
         globalRefresh.assertDoesNotExist()
         compose.onNodeWithText(managementLabel).assertDoesNotExist()
-        tab("클라우드").performClick()
-        tab("클라우드").assertIsSelected()
-        screenTitle("클라우드").assertIsDisplayed()
+        tab("보관").performClick()
+        tab("보관").assertIsSelected()
+        screenTitle("보관").assertIsDisplayed()
         brand.assertDoesNotExist()
         globalRefresh.assertDoesNotExist()
         compose.onNodeWithText(managementLabel).assertIsDisplayed()
@@ -350,7 +350,7 @@ class ReferenceNavigationFlowTest {
         compose.runOnIdle { assertEquals(0, storageReads.get()) }
 
         repeat(3) { visit ->
-            tab("클라우드").performClick()
+            tab("보관").performClick()
             compose.onNodeWithText("일반 보관함의 검증 항목 2개").performScrollTo().assertIsDisplayed()
             val cloudRefresh = compose.onNodeWithContentDescription("저장공간 사용량 새로고침")
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -383,7 +383,7 @@ class ReferenceNavigationFlowTest {
         val updated = Formatter.formatShortFileSize(compose.activity, updatedBytes)
         compose.onNodeWithText("$updated / $quota (30%)").performScrollTo().assertIsDisplayed()
         checking.assertDoesNotExist()
-        tab("클라우드").performClick()
+        tab("보관").performClick()
         compose.onNodeWithText("일반 보관함의 검증 항목 3개").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(2, storageReads.get()) }
         tab("홈").performClick()
@@ -457,7 +457,7 @@ class ReferenceNavigationFlowTest {
             }
         }
 
-        tab("클라우드").performClick()
+        tab("보관").performClick()
         val account = compose.onNodeWithText(accountName).assertIsDisplayed()
         val accountTop = account.getUnclippedBoundsInRoot().top
         compose.onNodeWithText("클라우드 요금제는 준비 중입니다.").assertIsDisplayed()
@@ -524,7 +524,7 @@ class ReferenceNavigationFlowTest {
         val ordinaryFilter = MediaFilter(kind = MediaKind.PHOTO, query = "ordinary-file")
         try {
             compose.runOnIdle { vm.setFilter(ordinaryFilter) }
-            tab("클라우드").performClick()
+            tab("보관").performClick()
             compose.onNodeWithTag("cloud-route-LIBRARY").performScrollTo().performClick()
             tab("파일").assertIsSelected()
             location.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "클라우드"))
@@ -945,7 +945,7 @@ class ReferenceNavigationFlowTest {
             }
         }
 
-        assertEquals(listOf("홈", "파일", "정리", "설정"), visibleDestinations().map { it.title })
+        assertEquals(listOf("홈", "정리", "파일", "설정"), visibleDestinations().map { it.title })
         compose.onAllNodes(tabMatcher).assertCountEquals(4)
         compose.onNode(tabMatcher and hasText("중복")).assertDoesNotExist()
 
@@ -997,6 +997,7 @@ class ReferenceNavigationFlowTest {
             }
         }
         tab("정리").performClick()
+        compose.onNodeWithText("분석").performScrollTo().performClick()
         compose.onNodeWithContentDescription("유사 사진 분석 열기")
             .performScrollTo().performClick()
         compose.onNodeWithTag("similar-analysis-status").assertExists()

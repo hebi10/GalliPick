@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,9 +62,10 @@ private val AppSubscreenSaver = listSaver<AppSubscreen, String>(
 )
 
 internal enum class Destination(val title: String, val icon: ImageVector) {
-    HOME("홈", Icons.Outlined.Home), FILES("파일", Icons.Outlined.PhotoLibrary),
+    HOME("홈", Icons.Outlined.Home),
     CLEANUP("정리", Icons.Outlined.CleaningServices),
-    CLOUD("클라우드", Icons.Outlined.Cloud),
+    FILES("파일", Icons.Outlined.Folder),
+    CLOUD("보관", Icons.Outlined.Inventory2),
     SETTINGS("설정", Icons.Outlined.Settings),
 }
 
@@ -123,6 +125,7 @@ internal fun GalliPickApp(
     var cloudLibraryVisit by rememberSaveable { mutableIntStateOf(0) }
     var resumeFileDetailVersion by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
     var billingOrigin by rememberSaveable { mutableStateOf<Destination?>(null) }
+    val screenState = rememberSaveableStateHolder()
     val destination = if (selectedDestination in destinations) selectedDestination else Destination.HOME
     var cloudBillingVisible by remember { mutableStateOf(false) }
     var cloudOverviewVisible by remember { mutableStateOf(true) }
@@ -307,7 +310,6 @@ internal fun GalliPickApp(
             val wide = maxWidth >= 650.dp
             val navigationFontScale = LocalDensity.current.fontScale
             val compactBottomNavigation = cloudEnabled && maxWidth < 380.dp * navigationFontScale
-            val needsWideCloudLabel = compactBottomNavigation && navigationFontScale >= 1.5f
             Column(Modifier.fillMaxSize()) {
                 if (destination == Destination.FILES && !secondaryScreenVisible && !showFilesGallery) {
                     GalliFilesHeader(
@@ -532,21 +534,25 @@ internal fun GalliPickApp(
                                              onKeepOnlyCloud = onKeepOnlyCloud,
                                              onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
                                              onGalleryVisibilityChange = { filesGalleryVisible = it })
-                                        Destination.CLEANUP -> CleanupScreen(
-                                            state, onOpenDuplicates = ::openDuplicates,
-                                            onOpenFolderStorage = ::openFolderStorage,
-                                            onOpenPhotoAnalysis = ::openPhotoAnalysis,
-                                            onOpenHistory = { openCleanupHistory(Destination.CLEANUP) },
-                                            onOpenReviewInbox = ::openReviewInbox,
-                                            onOpenTrash = { openTrash(Destination.CLEANUP) },
-                                            onRequestAccess = onRequestPermission,
-                                            onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
-                                            onRetryCatalog = vm::refresh,
-                                            onStorageGoal = { vm.clearSelection(); subscreen = AppSubscreen.StorageGoal },
-                                            onTool = { vm.clearSelection(); subscreen = AppSubscreen.Tool(it) },
-                                            onLargeVideos = { vm.clearSelection(); subscreen = AppSubscreen.LargeVideoReview },
-                                            browse = navigateFiles,
-                                        )
+                                        Destination.CLEANUP -> screenState.SaveableStateProvider(Destination.CLEANUP.name) {
+                                            CleanupScreen(
+                                                state, onOpenDuplicates = ::openDuplicates,
+                                                onOpenFolderStorage = ::openFolderStorage,
+                                                onOpenPhotoAnalysis = ::openPhotoAnalysis,
+                                                onOpenHistory = { openCleanupHistory(Destination.CLEANUP) },
+                                                onOpenReviewInbox = ::openReviewInbox,
+                                                onOpenTrash = { openTrash(Destination.CLEANUP) },
+                                                onRequestAccess = onRequestPermission,
+                                                onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
+                                                onRetryCatalog = vm::refresh,
+                                                onStorageGoal = { vm.clearSelection(); subscreen = AppSubscreen.StorageGoal },
+                                                cartCount = vm.galleryCart.files.size,
+                                                onOpenArchive = if (cloudEnabled) ({ navigate(Destination.CLOUD) }) else null,
+                                                onTool = { vm.clearSelection(); subscreen = AppSubscreen.Tool(it) },
+                                                onLargeVideos = { vm.clearSelection(); subscreen = AppSubscreen.LargeVideoReview },
+                                                browse = navigateFiles,
+                                            )
+                                        }
                                         Destination.CLOUD -> if (cloudContent != null && cloudConnection != null) {
                                             CloudScreen(
                                                 cloudConnection,
@@ -602,8 +608,7 @@ internal fun GalliPickApp(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         destinations.forEach {
-                            val weight = if (needsWideCloudLabel && it == Destination.CLOUD) 2f else 1f
-                            NavItem(it, destination == it, { navigate(it) }, Modifier.weight(weight), compactBottomNavigation)
+                            NavItem(it, destination == it, { navigate(it) }, Modifier.weight(1f), compactBottomNavigation)
                         }
                     }
                 }

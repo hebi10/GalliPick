@@ -14,6 +14,17 @@ class CleanupSuggestionsTest {
             if (video) MediaKind.VIDEO else MediaKind.PHOTO,
             if (video) "video/mp4" else "image/jpeg", path, 1_048_576, 100, 200, 0, 1, 1, 1)
 
+    @Test fun recentFilesIncludePhotosAndVideosByNewestDeviceAdditionRegardlessOfCaptureTime() {
+        val older = file(1, "DCIM/", "new.jpg").copy(dateTakenMs = now, dateAddedMs = now - day)
+        val newer = file(2, "Movies/", "old.mp4", video = true).copy(dateTakenMs = day, dateAddedMs = now)
+        val filter = recentDeviceFilesFilter()
+        assertEquals(true, filter.deviceOnly)
+        assertEquals(DateField.ADDED, filter.dateField)
+        assertEquals(SortField.ADDED, filter.sortField)
+        assertEquals(SortDirection.DESCENDING, filter.sortDirection)
+        assertEquals(listOf(newer, older), MediaQuery.apply(listOf(older, newer), filter))
+    }
+
     @Test fun capturesUseEveryMatchingFolderAndFileNameOnlyOnce() {
         val items = listOf(
             file(1, "DCIM/Screenshots/", "Screenshot_1.jpg"),

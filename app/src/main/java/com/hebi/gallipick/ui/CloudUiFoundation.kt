@@ -41,7 +41,7 @@ import com.hebi.gallipick.data.cloud.CloudAccountOperation
 import com.hebi.gallipick.data.cloud.CloudBillingPlan
 
 internal enum class CloudRoute(val title: String, val description: String) {
-    OVERVIEW("클라우드", ""),
+    OVERVIEW("보관", ""),
     LIBRARY("내 보관함", "클라우드에 보관한 사진과 동영상을 봅니다."),
     BACKUP("원본 백업", "선택한 원본을 클라우드에 보관합니다."),
     SECRET("시크릿 클라우드", "비밀번호로 잠긴 사진과 동영상을 보관합니다."),

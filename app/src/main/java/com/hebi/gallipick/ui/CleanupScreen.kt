@@ -8,23 +8,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
@@ -38,6 +42,11 @@ import com.hebi.gallipick.domain.SortDirection
 import com.hebi.gallipick.domain.SortField
 
 internal data class CleanupSuggestion(val title: String, val description: String, val filter: MediaFilter, val items: List<MediaItem>)
+
+internal fun recentDeviceFilesFilter() = MediaFilter(
+    deviceOnly = true, dateField = DateField.ADDED,
+    sortField = SortField.ADDED, sortDirection = SortDirection.DESCENDING,
+)
 
 internal fun cleanupSuggestions(
     items: List<MediaItem>,
@@ -92,6 +101,8 @@ internal fun CleanupScreen(
     onRetryCatalog: (() -> Unit)? = null,
     onStorageGoal: (() -> Unit)? = null,
     onLargeVideos: (() -> Unit)? = null,
+    cartCount: Int = 0,
+    onOpenArchive: (() -> Unit)? = null,
     onTool: ((GalleryTool) -> Unit)? = null,
     browse: (MediaFilter) -> Unit,
 ) {
@@ -101,150 +112,237 @@ internal fun CleanupScreen(
         state.loading || (!state.catalogReady && state.items.isEmpty()) -> "정리할 수 있는 기기 파일을 확인하고 있습니다."
         else -> null
     }
-    val accessibleItems = if (catalogIssue == null) state.items else emptyList()
     var days by rememberSaveable { mutableIntStateOf(0) }
     var minimumMb by rememberSaveable { mutableIntStateOf(0) }
-    val suggestions = remember(accessibleItems, days, minimumMb) {
-        cleanupSuggestions(accessibleItems, days, minimumMb)
-    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val wide = maxWidth >= 700.dp * fontScale
-        val showIllustration = maxWidth >= 350.dp * fontScale && maxHeight >= 480.dp * fontScale
+        val stackCart = maxWidth < 300.dp * fontScale
+        val pinnedHeader = maxHeight >= 280.dp * fontScale
+        val scroll = rememberScrollState()
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.align(Alignment.TopCenter).fillMaxHeight().widthIn(max = 780.dp).fillMaxWidth()
+                .then(if (pinnedHeader) Modifier else Modifier.verticalScroll(scroll))
+                .padding(horizontal = if (wide) 28.dp else 16.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    SectionTitle("정리", "필요한 파일을 찾아 직접 확인하고 정리하세요.")
-                }
-                if (showIllustration) {
-                    GalliIllustration(GalliScene.ORGANIZE, Modifier.size(88.dp))
-                }
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { SectionTitle("정리") }
+                if (onTool != null && !stackCart) GalleryToolMenuItem(GalleryTool.CART, onTool, cartCount)
             }
-            if (catalogIssue != null) {
-                GalliCard(Modifier.fillMaxWidth()) {
-                    Text(catalogIssue, style = MaterialTheme.typography.bodyMedium)
-                    val action = when {
-                        state.access == MediaAccess.NONE && onOpenPermissionSettings != null -> "앱 권한 설정" to onOpenPermissionSettings
-                        state.access == MediaAccess.NONE && onRequestAccess != null -> "접근 허용" to onRequestAccess
-                        state.catalogError != null && onRetryCatalog != null -> "다시 시도" to onRetryCatalog
-                        else -> null
+            if (onTool != null && stackCart) GalleryToolMenuItem(GalleryTool.CART, onTool, cartCount)
+            Column(
+                Modifier.fillMaxWidth().then(if (pinnedHeader) Modifier.weight(1f).verticalScroll(scroll) else Modifier)
+                    .padding(top = 8.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (catalogIssue != null) {
+                    GalliCard(Modifier.fillMaxWidth()) {
+                        Text(catalogIssue, style = MaterialTheme.typography.bodyMedium)
+                        val action = when {
+                            state.access == MediaAccess.NONE && onOpenPermissionSettings != null -> "앱 권한 설정" to onOpenPermissionSettings
+                            state.access == MediaAccess.NONE && onRequestAccess != null -> "접근 허용" to onRequestAccess
+                            state.catalogError != null && onRetryCatalog != null -> "다시 시도" to onRetryCatalog
+                            else -> null
+                        }
+                        action?.let { (label, open) -> ActionButton(label, open, Modifier.fillMaxWidth(), filled = true) }
                     }
-                    action?.let { (label, open) -> ActionButton(label, open, Modifier.fillMaxWidth(), filled = true) }
-                }
-            } else if (state.access == MediaAccess.PARTIAL) {
-                GalliCard(Modifier.fillMaxWidth()) {
-                    Text("허용한 사진과 동영상에서 정리 후보를 찾습니다.",
-                        style = MaterialTheme.typography.bodyMedium, color = Muted)
-                    (onOpenPermissionSettings ?: onRequestAccess)?.let { changeAccess ->
-                        TextAction(if (onOpenPermissionSettings == null) "접근 변경" else "앱 권한 설정", changeAccess)
+                } else if (state.access == MediaAccess.PARTIAL) {
+                    GalliCard(Modifier.fillMaxWidth()) {
+                        Text("허용한 사진과 동영상에서 정리 후보를 찾습니다.",
+                            style = MaterialTheme.typography.bodyMedium, color = Muted)
+                        (onOpenPermissionSettings ?: onRequestAccess)?.let { changeAccess ->
+                            TextAction(if (onOpenPermissionSettings == null) "접근 변경" else "앱 권한 설정", changeAccess)
+                        }
                     }
                 }
-            }
-            if (catalogIssue == null) {
-                onStorageGoal?.let {
-                    CleanupNavigationRow("목표 용량 정리", "목표만큼 검토할 파일을 모아 봅니다.",
-                        Icons.Outlined.Storage, "목표 용량 정리 열기", it)
-                }
-                onLargeVideos?.let {
-                    CleanupNavigationRow("큰 동영상 검토", "용량이 큰 순서로 최대 10개를 비교합니다.",
-                        Icons.Outlined.PlayArrow, "큰 동영상 검토 열기", it)
-                }
-            }
-            if (onTool != null) GalleryToolMenu(onTool)
-            if (onOpenDuplicates != null) {
-                Text(
-                    "중복 파일", style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.semantics { heading() },
-                )
-                CleanupNavigationRow(
-                    title = "같은 파일 찾기",
-                    subtitle = "내용이 같은 사진과 동영상을 묶습니다.",
-                    icon = Icons.Outlined.CopyAll,
-                    description = "사진·동영상 중복 검사 열기",
-                    open = onOpenDuplicates,
-                )
-            }
-            if (onOpenPhotoAnalysis != null || onOpenReviewInbox != null) {
-                Text(
-                    "사진 분석", style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.semantics { heading() },
-                )
-            }
-            if (onOpenPhotoAnalysis != null) {
-                CleanupNavigationRow(
-                    title = "비슷한 사진 찾기",
-                    subtitle = "장면이 비슷한 사진을 찾습니다.",
-                    icon = Icons.Outlined.Collections,
-                    description = "유사 사진 분석 열기",
-                    open = onOpenPhotoAnalysis,
-                )
-            }
-            if (onOpenReviewInbox != null) {
-                CleanupNavigationRow(
-                    title = "사진 검토함",
-                    subtitle = "검토하던 사진을 이어서 확인해요.",
-                    icon = Icons.Outlined.FactCheck,
-                    description = "스마트 사진 검토함 열기",
-                    open = onOpenReviewInbox,
-                )
-            }
-            if (onOpenHistory != null || onOpenTrash != null) {
-                Text("기록·복원", style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.semantics { heading() })
-            }
-            if (onOpenHistory != null) {
-                CleanupNavigationRow(
-                    title = "정리 기록 보기",
-                    subtitle = "확인된 휴지통 이동·복원 내역 · ${state.cleanupHistory.size}건",
-                    icon = Icons.Outlined.History,
-                    description = "정리 기록 열기",
-                    open = onOpenHistory,
-                )
-            }
-            if (onOpenTrash != null) {
-                CleanupNavigationRow(
-                    title = "휴지통·복원",
-                    subtitle = "Android 휴지통에 보관된 원본을 확인해요.",
-                    icon = Icons.Outlined.RestoreFromTrash,
-                    description = "휴지통 확인 및 복원 열기",
-                    open = onOpenTrash,
-                )
-            }
-            Text("종류별 정리", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() })
-            if (catalogIssue == null) {
-                Text("다운로드·스크린샷·화면 녹화 조건", style = MaterialTheme.typography.titleSmall)
-                val ageOptions = listOf(0 to "기본 기간", 30 to "30일 이전", 90 to "90일 이전", 365 to "365일 이전")
-                val sizeOptions = listOf(0 to "모든 크기", 1 to "1 MB 이상", 10 to "10 MB 이상", 100 to "100 MB 이상")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        FilterDropdown("기간", ageOptions.first { it.first == days }.second, ageOptions) { days = it }
+                if (onOpenDuplicates != null || onLargeVideos != null || onStorageGoal != null) {
+                    CleanupHeading("먼저 시작하기")
+                    Column(Modifier.fillMaxWidth().galliCardSurface()) {
+                        onOpenDuplicates?.let {
+                            CleanupMenuRow("중복 찾기", "내용이 같은 사진과 동영상을 검사합니다.",
+                                Icons.Outlined.CopyAll, "사진·동영상 중복 검사 열기", recommended = true, open = it)
+                        }
+                        onLargeVideos?.let {
+                            CleanupMenuRow("큰 영상", "용량이 큰 순서로 최대 10개를 비교합니다.",
+                                Icons.Outlined.PlayArrow, "큰 동영상 검토 열기", open = it)
+                        }
+                        onStorageGoal?.let {
+                            CleanupMenuRow("목표 용량", "확보할 용량에 맞춰 파일을 모아 봅니다.",
+                                Icons.Outlined.Storage, "목표 용량 정리 열기", open = it)
+                        }
                     }
-                    Box(Modifier.weight(1f)) {
-                        FilterDropdown("최소 크기", sizeOptions.first { it.first == minimumMb }.second, sizeOptions) { minimumMb = it }
+                }
+                CleanupHeading("더 많은 도구")
+                CleanupGroup("직접 고르기", "최근 파일이나 종류별 목록에서 선택합니다.", Icons.Outlined.TouchApp) {
+                    if (onTool != null) GalleryToolMenuItem(GalleryTool.SWIPE, onTool)
+                    if (catalogIssue == null) {
+                        CleanupMenuRow("최근 파일", "기기에 최근 추가한 파일부터 봅니다.",
+                            Icons.Outlined.Schedule) { browse(recentDeviceFilesFilter()) }
+                    }
+                    CleanupCategories(
+                        state, catalogIssue == null, days, minimumMb,
+                        onDaysChange = { days = it }, onMinimumChange = { minimumMb = it }, browse = browse,
+                    )
+                }
+                if (onTool != null || onOpenPhotoAnalysis != null || onOpenReviewInbox != null || onOpenFolderStorage != null) {
+                    CleanupGroup("분석", "사진과 영상을 분류하고 용량을 확인합니다.", Icons.Outlined.Analytics) {
+                        if (onTool != null) GalleryToolMenuItem(GalleryTool.CLASSIFY, onTool)
+                        onOpenPhotoAnalysis?.let {
+                            CleanupMenuRow("사진 분석", "유사 사진·연사·흐린 사진을 찾습니다.",
+                                Icons.Outlined.Collections, "유사 사진 분석 열기", open = it)
+                        }
+                        if (onTool != null) GalleryToolMenuItem(GalleryTool.RELATED, onTool)
+                        onOpenReviewInbox?.let {
+                            CleanupMenuRow("사진 검토함", "검토하던 사진을 이어서 확인합니다.",
+                                Icons.Outlined.FactCheck, "스마트 사진 검토함 열기", open = it)
+                        }
+                        onOpenFolderStorage?.let {
+                            CleanupMenuRow("폴더별 용량 분석", "폴더별로 사진과 영상의 용량을 봅니다.",
+                                Icons.Outlined.Folder, "폴더별 용량 분석 열기", open = it)
+                        }
+                        if (onTool != null) GalleryToolMenuItem(GalleryTool.REPORT, onTool)
+                    }
+                }
+                if (onTool != null || onOpenArchive != null) {
+                    CleanupGroup("보관", "사본을 만들거나 원본을 백업합니다.", Icons.Outlined.Archive) {
+                        if (onTool != null) {
+                            GalleryToolMenuItem(GalleryTool.COMPRESS, onTool)
+                            GalleryToolMenuItem(GalleryTool.BACKUP, onTool)
+                        }
+                        onOpenArchive?.let {
+                            CleanupMenuRow("클라우드 보관함", "클라우드 백업과 보관함을 확인합니다.",
+                                Icons.Outlined.Cloud, open = it)
+                        }
+                    }
+                }
+                if (onTool != null || onOpenHistory != null || onOpenTrash != null) {
+                    CleanupHeading("관리·복원")
+                    Column(Modifier.fillMaxWidth().galliCardSurface()) {
+                        if (onTool != null) GalleryToolMenuItem(GalleryTool.RULES, onTool)
+                        onOpenHistory?.let {
+                            CleanupMenuRow("정리 기록 보기", "확인된 휴지통 이동·복원 내역 · ${state.cleanupHistory.size}건",
+                                Icons.Outlined.History, "정리 기록 열기", open = it)
+                        }
+                        onOpenTrash?.let {
+                            CleanupMenuRow("휴지통·복원", "Android 휴지통에 보관된 원본을 확인합니다.",
+                                Icons.Outlined.RestoreFromTrash, "휴지통 확인 및 복원 열기", open = it)
+                        }
                     }
                 }
             }
-            suggestions.forEach { suggestion ->
-                CleanupSuggestionRow(suggestion, catalogIssue == null) { browse(suggestion.filter) }
-            }
-            if (onOpenFolderStorage != null) {
-                CleanupNavigationRow("폴더별 용량 분석", "접근 가능한 사진·동영상의 폴더별 용량 확인",
-                    Icons.Outlined.Folder, "폴더별 용량 분석 열기", onOpenFolderStorage)
-            }
-            if (catalogIssue == null && suggestions.none { it.items.any { item -> item.canTrash() } }) {
-                Text(if (state.access == MediaAccess.PARTIAL) "허용한 파일 중 정리 후보가 없습니다."
-                    else "현재 확인된 정리 후보가 없습니다.", style = MaterialTheme.typography.bodySmall, color = Muted)
-            }
-            Text(
-                "스크린샷·화면 녹화 후보는 폴더 및 파일명 기준입니다. 실제 내용을 확인해 주세요. 자동 삭제하지 않습니다.",
-                color = Muted, style = MaterialTheme.typography.bodySmall,
-            )
         }
+    }
+}
+
+@Composable
+private fun CleanupHeading(label: String) {
+    Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+}
+
+@Composable
+private fun CleanupGroup(title: String, subtitle: String, icon: ImageVector, content: @Composable () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().galliCardSurface()) {
+        CleanupMenuRow(title, subtitle, icon, expanded = expanded) { expanded = !expanded }
+        if (expanded) {
+            HorizontalDivider(color = Line)
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun CleanupMenuRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    description: String? = null,
+    recommended: Boolean = false,
+    expanded: Boolean? = null,
+    open: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+            .semantics {
+                role = Role.Button
+                if (description != null) contentDescription = description
+                if (expanded != null) stateDescription = if (expanded) "펼쳐짐" else "접힘"
+            }
+            .plainClick(action = open).padding(GalliUiMetrics.cardPadding),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GalliIcon(icon, null, Modifier.size(GalliUiMetrics.navigationIcon), tint = Primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall)
+                if (recommended) Text("추천", style = MaterialTheme.typography.labelMedium, color = Primary)
+            }
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        val arrow = when (expanded) {
+            true -> Icons.Outlined.ExpandLess
+            false -> Icons.Outlined.ExpandMore
+            null -> Icons.Outlined.ChevronRight
+        }
+        GalliIcon(arrow, null, Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun CleanupCategories(
+    state: AppUiState,
+    catalogReady: Boolean,
+    days: Int,
+    minimumMb: Int,
+    onDaysChange: (Int) -> Unit,
+    onMinimumChange: (Int) -> Unit,
+    browse: (MediaFilter) -> Unit,
+) {
+    val accessibleItems = if (catalogReady) state.items else emptyList()
+    val suggestions = remember(accessibleItems, days, minimumMb) {
+        cleanupSuggestions(accessibleItems, days, minimumMb)
+    }
+    Column(Modifier.padding(GalliUiMetrics.cardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("종류별 정리", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        if (catalogReady) {
+            Text("다운로드·스크린샷·화면 녹화 조건", style = MaterialTheme.typography.bodyMedium)
+            val ages = listOf(0 to "기본 기간", 30 to "30일 이전", 90 to "90일 이전", 365 to "365일 이전")
+            val sizes = listOf(0 to "모든 크기", 1 to "1 MB 이상", 10 to "10 MB 이상", 100 to "100 MB 이상")
+            val ageFilter: @Composable () -> Unit = {
+                FilterDropdown("기간", ages.first { it.first == days }.second, ages, onDaysChange)
+            }
+            val sizeFilter: @Composable () -> Unit = {
+                FilterDropdown("최소 크기", sizes.first { it.first == minimumMb }.second, sizes, onMinimumChange)
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth >= 304.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.weight(1f)) { ageFilter() }
+                        Box(Modifier.weight(1f)) { sizeFilter() }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ageFilter()
+                        sizeFilter()
+                    }
+                }
+            }
+        }
+    }
+    suggestions.forEach { suggestion ->
+        CleanupSuggestionRow(suggestion, catalogReady) { browse(suggestion.filter) }
+    }
+    Column(Modifier.padding(GalliUiMetrics.cardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (catalogReady && suggestions.none { it.items.any { item -> item.canTrash() } }) {
+            Text(if (state.access == MediaAccess.PARTIAL) "허용한 파일 중 정리 후보가 없습니다."
+                else "현재 확인된 정리 후보가 없습니다.", style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        Text(
+            "스크린샷·화면 녹화 후보는 폴더 및 파일명 기준입니다. 실제 내용을 확인해 주세요. 자동 삭제하지 않습니다.",
+            color = Muted, style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -252,7 +350,7 @@ internal fun CleanupScreen(
 internal fun CleanupNavigationRow(
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     description: String,
     open: () -> Unit,
 ) {
@@ -283,9 +381,8 @@ private fun CleanupSuggestionRow(suggestion: CleanupSuggestion, catalogReady: Bo
     val deletable = suggestion.items.filter { it.canTrash() }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 76.dp)
-            .galliCardSurface(AppSurface)
             .semantics { role = Role.Button }
-            .plainClick(action = open).padding(14.dp),
+            .plainClick(action = open).padding(GalliUiMetrics.cardPadding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
