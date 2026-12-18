@@ -35,6 +35,7 @@ class TrashReviewDialogTest {
             }
         } }
         compose.onNodeWithText("남길 사진 1장 · 이동할 사진 1장").assertIsDisplayed()
+        compose.onNodeWithText("남김 확인 1개 · 이동 요청 1개 · 제외 0개").assertIsDisplayed()
         compose.onNodeWithText("남길 파일 · 유지").assertIsDisplayed()
         compose.onNodeWithText("keep.jpg").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 대상").assertIsDisplayed()
@@ -49,12 +50,13 @@ class TrashReviewDialogTest {
             TrashReviewContent(
                 listOf(item(1, "move.mp4"), item(3, "move2.mp4")),
                 listOf(item(2, "keep.mp4"), item(4, "keep2.mp4")),
-                false, 0, {}, { proceeded++ }, groupCount = 3,
+                false, 1, {}, { proceeded++ }, groupCount = 3,
             )
         } } }
         compose.onNodeWithText("move.mp4").assertIsDisplayed()
         compose.onNodeWithText("keep.mp4").assertDoesNotExist()
         compose.onNodeWithText("검토한 묶음 3개").assertIsDisplayed()
+        compose.onNodeWithText("남김 확인 2개 · 이동 요청 2개 · 제외 1개").assertIsDisplayed()
         compose.onNodeWithText("이동 2개").assertIsDisplayed()
         compose.onNodeWithText("남김 2개").performClick()
         compose.onNodeWithText("keep.mp4").assertIsDisplayed()

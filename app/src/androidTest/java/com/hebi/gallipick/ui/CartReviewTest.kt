@@ -8,12 +8,15 @@ import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
 class CartReviewTest {
-    @get:Rule val compose = createComposeRule()
+    // Deliver overview results on the Compose test clock, even when I/O finishes on a worker.
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createComposeRule(effectContext = StandardTestDispatcher())
     private val rows = (1L..502L).map {
         MediaItem("content://fixtures/$it", it, "external_primary", "$it.jpg", MediaKind.PHOTO,
             "image/jpeg", "DCIM/", 2048, 48, 48, 0, 1, 2, 3, volumeVersion = "A")

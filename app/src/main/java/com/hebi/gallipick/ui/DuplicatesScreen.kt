@@ -114,7 +114,8 @@ internal fun DuplicatesScreenContent(
         }
     }
     val candidates = remember(ranked) { ranked.flatMap { it.candidates }.distinctBy { it.uri } }
-    val selected = candidates.filter { it.uri in state.selected }
+    val selected = remember(candidates, state.selected) { candidates.filter { it.uri in state.selected } }
+    val replacementNotice = remember(candidates, state.selected) { duplicateReplacementNotice(candidates, state.selected) }
     val reviewHash = compareHash ?: closedPendingHash
     val authoritativeComparison = groups.firstOrNull { it.hash == reviewHash }
     val retainedLive = retainedComparison?.takeIf { it.hash == reviewHash }?.let { group ->
@@ -172,7 +173,7 @@ internal fun DuplicatesScreenContent(
                         item("intro", span = { GridItemSpan(maxLineSpan) }) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (state.access == MediaAccess.PARTIAL) DuplicateScopeNotice(accessAction, openPermissionSettings != null)
-                                CompactDuplicateSummary(state.scan, groups.size, candidates, liveItems.isNotEmpty(), actions, showTitle)
+                                CompactDuplicateSummary(state.scan, groups.size, candidates, replacementNotice, liveItems.isNotEmpty(), actions, showTitle)
                             }
                         }
                     } else {
@@ -195,14 +196,14 @@ internal fun DuplicatesScreenContent(
                             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Column(Modifier.weight(1f).widthIn(min = 130.dp).align(Alignment.CenterVertically)) {
-                                        Text("현재 중복 ${groups.size}묶음 · 후보 ${candidates.size}개", style = MaterialTheme.typography.titleSmall)
+                                        Text("전체 ${groups.size}묶음 · 후보 ${candidates.size}개", style = MaterialTheme.typography.titleSmall)
                                         Text("정리 후보 용량 ${bytesLabel(duplicateBytes(candidates))}", style = MaterialTheme.typography.bodySmall, color = Muted)
                                     }
-                                    ActionButton(duplicateSelectionLabel(candidates.size), actions.selectRecommended,
-                                        Modifier.align(Alignment.CenterVertically).semantics { contentDescription = "중복 정리 후보 선택" }, enabled = candidates.isNotEmpty())
+                                    DuplicateGlobalSelection(candidates.size, replacementNotice, actions.selectRecommended,
+                                        Modifier.align(Alignment.CenterVertically))
                                 }
                                 Text("정리 후보 용량순 · 보호 파일·즐겨찾기 제외", style = MaterialTheme.typography.bodySmall, color = Muted)
-                                if (candidates.size > SelectionPolicy.MAX_SELECTION_SIZE) Text("전체 ${candidates.size}개 중 한 번에 최대 500개를 선택합니다.", style = MaterialTheme.typography.labelMedium, color = Muted)
+                                DuplicateSelectionNotice(candidates.size, replacementNotice)
                             }
                         }
                         groups.forEachIndexed { index, group ->
@@ -291,6 +292,8 @@ private fun DuplicateGroupCard(
             .distinctBy { it.uri }
     }
     val rowState = rememberLazyListState()
+    val additions = duplicateGroupAdditionCount(roles.candidates.size, selectedInGroup, totalSelected)
+    val groupLabel = duplicateGroupSelectionLabel(roles.candidates.size, selectedInGroup, totalSelected)
     LaunchedEffect(roles.keeper.uri) { rowState.scrollToItem(0) }
     Column(
         Modifier.fillMaxWidth()
@@ -312,18 +315,25 @@ private fun DuplicateGroupCard(
                     style = MaterialTheme.typography.bodySmall, color = Muted,
                 )
                 if (selectedInGroup > 0) Text(
-                    "선택 ${selectedInGroup}개", style = MaterialTheme.typography.labelSmall, color = Primary,
+                    "이 묶음 ${selectedInGroup}개 선택", style = MaterialTheme.typography.labelSmall, color = Primary,
                 )
             }
             ActionButton("비교", { onCompare(null) }, Modifier.align(Alignment.CenterVertically)
                 .semantics { contentDescription = "중복 묶음 ${index + 1} 비교" }, filled = true)
             ActionButton(
-                duplicateGroupSelectionLabel(roles.candidates.size, selectedInGroup, totalSelected),
+                groupLabel,
                 onSelectGroup,
-                Modifier.align(Alignment.CenterVertically)
-                    .semantics { contentDescription = "중복 묶음 ${index + 1} 후보 선택" },
-                enabled = selectedInGroup < roles.candidates.size && totalSelected < SelectionPolicy.MAX_SELECTION_SIZE,
+                Modifier.align(Alignment.CenterVertically).semantics {
+                    contentDescription = "중복 묶음 ${index + 1} 후보 선택"
+                    stateDescription = if (additions > 0 && totalSelected > 0) "$groupLabel, 현재 ${totalSelected}개 선택 유지" else groupLabel
+                },
+                enabled = additions > 0,
             )
+        }
+        if (additions > 0 && additions < roles.candidates.size - selectedInGroup) {
+            val prefix = if (totalSelected > 0) "현재 선택한 ${totalSelected}개를 유지하고 " else ""
+            Text("${prefix}남은 후보 ${roles.candidates.size - selectedInGroup}개 중 앞 ${additions}개만 선택합니다.",
+                style = MaterialTheme.typography.bodySmall, color = Muted)
         }
         LazyRow(
             modifier = Modifier.fillMaxWidth().semantics {
@@ -338,6 +348,7 @@ private fun DuplicateGroupCard(
                     item = item,
                     roles = roles,
                     selected = selected,
+                    atLimit = totalSelected >= SelectionPolicy.MAX_SELECTION_SIZE,
                     compact = compact,
                     onCompare = { onCompare(item.uri) },
                     onToggle = { onToggle(item.uri) },
@@ -352,6 +363,7 @@ private fun DuplicateHorizontalMediaCard(
     item: MediaItem,
     roles: DuplicateRoles,
     selected: Set<String>,
+    atLimit: Boolean,
     compact: Boolean,
     onCompare: () -> Unit,
     onToggle: () -> Unit,
@@ -359,6 +371,7 @@ private fun DuplicateHorizontalMediaCard(
     val isKeeper = item.uri == roles.keeper.uri
     val candidate = item.uri in roles.candidateUris
     val checked = candidate && item.uri in selected
+    val path = item.relativePath.ifBlank { "기본 폴더" }
     val shape = RoundedCornerShape(GalliUiMetrics.cardCorner)
     val safe = GalliTone.Safe.colors
     val statusColor = when {
@@ -369,8 +382,14 @@ private fun DuplicateHorizontalMediaCard(
     val borderColor = if (isKeeper || checked) statusColor else Line
     val candidateControl: @Composable () -> Unit = {
         if (candidate) {
-            SelectBox(checked, description = "${item.displayName}, ${item.relativePath} 정리 후보 선택",
-                onClick = onToggle)
+            SelectBox(checked, enabled = checked || !atLimit, description = "${item.displayName}, $path 정리 후보 선택",
+                onClick = onToggle, modifier = Modifier.semantics {
+                    stateDescription = when {
+                        checked -> "선택됨, 이 파일 선택 해제"
+                        atLimit -> "선택 한도 ${SelectionPolicy.MAX_SELECTION_SIZE}개에 도달했습니다."
+                        else -> "선택 안 됨"
+                    }
+                })
         } else {
             Box(Modifier.size(48.dp).semantics { contentDescription = "${item.displayName} 남김" },
                 contentAlignment = Alignment.Center) {
@@ -383,12 +402,12 @@ private fun DuplicateHorizontalMediaCard(
         }
     }
     Column(
-        Modifier.width(if (compact) 112.dp else 132.dp)
+        Modifier.width((if (compact) 112.dp else 132.dp) * LocalDensity.current.fontScale.coerceAtLeast(1f))
             .clip(shape)
             .background(MaterialTheme.colorScheme.surface)
             .border(if (isKeeper || checked) 2.dp else 1.dp, borderColor, shape)
             .padding(6.dp)
-            .semantics { contentDescription = "${item.displayName}, ${item.relativePath}, ${roles.label(item, selected)}" },
+            .semantics { contentDescription = "${item.displayName}, $path, ${roles.label(item, selected)}" },
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
     ) {
         Box(
@@ -398,22 +417,22 @@ private fun DuplicateHorizontalMediaCard(
             MediaThumbnail(item, Modifier.fillMaxSize().plainClick(action = onCompare))
             Box(Modifier.align(Alignment.TopEnd)) { candidateControl() }
         }
-        Text(
-            item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.fillMaxWidth().plainClick(action = onCompare),
-        )
-        if (!compact) Text(
-            bytesLabel(item.sizeBytes) +
-                if (item.kind == MediaKind.VIDEO) " · ${durationLabel(item.durationMs)}" else "",
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall, color = Muted,
-        )
-        Text(
-            roles.label(item, selected), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall,
-            color = statusColor,
-        )
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).plainClick(action = onCompare)) {
+            Text(item.displayName, maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                style = MaterialTheme.typography.labelSmall)
+            Text(path, maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                style = MaterialTheme.typography.labelSmall, color = Muted)
+            if (!compact) Text(
+                bytesLabel(item.sizeBytes) +
+                    if (item.kind == MediaKind.VIDEO) " · ${durationLabel(item.durationMs)}" else "",
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = Muted,
+            )
+            Text(
+                roles.label(item, selected), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall, color = statusColor,
+            )
+        }
     }
 }
 
@@ -437,7 +456,24 @@ private fun DuplicateScopeNotice(accessAction: () -> Unit, useSettings: Boolean)
 }
 
 @Composable
-private fun CompactDuplicateSummary(scan: ScanState, groupCount: Int, candidates: List<MediaItem>, canScan: Boolean, actions: DuplicatesScreenActions, showTitle: Boolean) {
+private fun DuplicateGlobalSelection(count: Int, replacementNotice: String?, select: () -> Unit, modifier: Modifier = Modifier) {
+    val limit = SelectionPolicy.MAX_SELECTION_SIZE
+    val label = if (replacementNotice != null) "앞 ${limit}개로 변경" else duplicateSelectionLabel(count)
+    ActionButton(label, select, modifier.semantics {
+        contentDescription = "중복 정리 후보 선택"
+        stateDescription = replacementNotice ?: if (count > limit) "전체 묶음에서 앞 ${limit}개 선택" else "전체 묶음, $label"
+    }, enabled = count > 0)
+}
+
+@Composable
+private fun DuplicateSelectionNotice(count: Int, replacementNotice: String?, modifier: Modifier = Modifier) {
+    val limit = SelectionPolicy.MAX_SELECTION_SIZE
+    if (count > limit) Text(replacementNotice ?: "전체 ${count}개 중 한 번에 최대 ${limit}개를 선택합니다.",
+        modifier, style = MaterialTheme.typography.labelMedium, color = if (replacementNotice == null) Muted else Ink)
+}
+
+@Composable
+private fun CompactDuplicateSummary(scan: ScanState, groupCount: Int, candidates: List<MediaItem>, replacementNotice: String?, canScan: Boolean, actions: DuplicatesScreenActions, showTitle: Boolean) {
     Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner))) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -447,15 +483,14 @@ private fun CompactDuplicateSummary(scan: ScanState, groupCount: Int, candidates
             }) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (showTitle) Text("중복 정리", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                    Text("현재 ${groupCount}개 묶음 · 정리 후보 ${candidates.size}개", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("전체 ${groupCount}묶음 · 정리 후보 ${candidates.size}개", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 val status = if (scan.phase == ScanPhase.COMPLETE) completedScanLabel(scan)
                     else scanTitle(scan) + if (scan.total > 0) " · ${scan.completed} / ${scan.total}개" else ""
                 Text("정리 후보 용량 ${bytesLabel(duplicateBytes(candidates))} · $status", style = MaterialTheme.typography.bodySmall, color = Muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            ActionButton(duplicateSelectionLabel(candidates.size), actions.selectRecommended,
-                Modifier.semantics { contentDescription = "중복 정리 후보 선택" }, enabled = candidates.isNotEmpty())
+            DuplicateGlobalSelection(candidates.size, replacementNotice, actions.selectRecommended)
             when (scan.phase) {
                 ScanPhase.RUNNING, ScanPhase.QUEUED -> ActionButton("일시정지", actions.pauseScan, icon = Icons.Outlined.Pause)
                 ScanPhase.PAUSED -> ActionButton("계속 검사", actions.resumeScan, filled = true, icon = Icons.Outlined.PlayArrow)
@@ -468,8 +503,7 @@ private fun CompactDuplicateSummary(scan: ScanState, groupCount: Int, candidates
             DuplicateScanProgress(scan)
             if (scan.message.isNotBlank()) Text(scan.message, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
         }
-        if (candidates.size > SelectionPolicy.MAX_SELECTION_SIZE) Text("전체 ${candidates.size}개 중 한 번에 최대 500개를 선택합니다.",
-            Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium, color = Muted)
+        DuplicateSelectionNotice(candidates.size, replacementNotice, Modifier.padding(horizontal = 8.dp))
     }
 }
 
@@ -542,13 +576,13 @@ private fun DuplicateSelectionBar(selected: List<MediaItem>, clear: () -> Unit, 
         shape = RoundedCornerShape(GalliUiMetrics.cardCorner), color = Panel) {
         BoxWithConstraints(if (compact) Modifier.padding(horizontal = 8.dp) else Modifier.padding(10.dp)) {
             if (maxWidth >= 620.dp) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${selected.size}개 선택 · 파일 용량 ${bytesLabel(duplicateBytes(selected))}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
-                TextAction("선택 해제", clear)
+                Text("총 ${selected.size}개 선택 · 파일 용량 ${bytesLabel(duplicateBytes(selected))}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                TextAction("선택 해제", clear, Modifier.semantics { contentDescription = "전체 ${selected.size}개 선택 해제" })
                 ActionButton("선택한 ${selected.size}개 휴지통으로 이동", trash, filled = true, icon = Icons.Outlined.DeleteOutline)
             } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${selected.size}개 선택 · ${bytesLabel(duplicateBytes(selected))}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
-                    TextAction("선택 해제", clear)
+                    Text("총 ${selected.size}개 선택 · ${bytesLabel(duplicateBytes(selected))}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                    TextAction("선택 해제", clear, Modifier.semantics { contentDescription = "전체 ${selected.size}개 선택 해제" })
                 }
                 ActionButton("선택한 ${selected.size}개 휴지통으로 이동", trash, Modifier.fillMaxWidth(), filled = true, icon = Icons.Outlined.DeleteOutline)
             }

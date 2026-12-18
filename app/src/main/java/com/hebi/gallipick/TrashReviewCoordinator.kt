@@ -6,6 +6,8 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import androidx.lifecycle.SavedStateHandle
+import com.hebi.gallipick.data.MediaCachePolicy
+import com.hebi.gallipick.domain.DuplicatePolicy
 import com.hebi.gallipick.domain.CleanupRecovery
 import com.hebi.gallipick.domain.CloudSpacePolicy
 import com.hebi.gallipick.domain.DuplicateGroup
@@ -49,10 +51,13 @@ internal data class TrashReview(
     val excluded: Int,
     val safetyGroups: List<DuplicateGroup>,
     val similarSafetyGroups: List<SimilarPhotoGroup>,
-    val kept: List<MediaItem>,
+    val survivors: List<MediaItem>,
+    val keeperChoices: Map<String, String?>,
     val selectionSnapshot: Set<String>,
     val cloudCopy: CloudDeviceCopyCheck?,
-)
+) {
+    val kept = survivors.distinctBy { it.uri }
+}
 
 internal class TrashReviewCoordinator(
     private val vm: AppViewModel,
@@ -121,6 +126,7 @@ internal class TrashReviewCoordinator(
         val similarSafetyGroups = if (restore) emptyList() else vm.selectionSafetySimilarGroups(requested)
         val generation = reviewGeneration
         val selectionSnapshot = vm.ui.value.selected.toSet()
+        val choices = safetyGroups.associate { it.hash to vm.ui.value.duplicateKeepers[it.hash] }
         checking = true
         scope.launch {
             try {
@@ -133,7 +139,11 @@ internal class TrashReviewCoordinator(
                 }
                 val selectedUris = verified.mapTo(hashSetOf()) { it.uri }
                 val kept = safetyGroups.map { group ->
-                    repository.confirmedSurvivingCopy(group, selectedUris, vm.ui.value.duplicateKeepers[group.hash])
+                    val unselected = group.items.filterNot { it.uri in selectedUris }
+                    val keeper = choices[group.hash] ?: if (unselected.isNotEmpty()) {
+                        DuplicatePolicy.recommendedKeep(group.copy(items = unselected)).uri
+                    } else return@map null
+                    repository.confirmedSurvivingCopy(group, selectedUris, keeper)
                 } + similarSafetyGroups.map { group ->
                     repository.confirmedSimilarSurvivor(group, selectedUris)
                 }
@@ -144,13 +154,13 @@ internal class TrashReviewCoordinator(
                         vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
                     requiresSelection && vm.ui.value.selected != selectionSnapshot ->
                         vm.showMessage("선택이 변경되었습니다. 이동할 파일을 다시 확인해 주세요.")
-                    kept.any { it == null } -> {
+                    kept.any { it == null } || choices.any { (hash, uri) -> vm.ui.value.duplicateKeepers[hash] != uri } -> {
                         vm.showMessage("중복 묶음에는 변경되지 않은 사본이 한 개 이상 남아 있어야 합니다. 다시 검사하고 선택해 주세요.")
                         vm.refresh()
                     }
                     else -> _pending.value = TrashReview(
                         verified, restore, items.size - verified.size, safetyGroups, similarSafetyGroups,
-                        kept.filterNotNull().distinctBy { it.uri }, selectionSnapshot, cloudCopy,
+                        kept.filterNotNull(), choices, selectionSnapshot, cloudCopy,
                     )
                 }
             } catch (e: CancellationException) {
@@ -184,8 +194,14 @@ internal class TrashReviewCoordinator(
                 } else null
                 val current = revalidate(request.items, request.restore)
                 val selectedUris = current.mapTo(hashSetOf()) { it.uri }
-                val survivorsValid = request.safetyGroups.all { repository.hasSurvivingCopy(it, selectedUris) } &&
-                    request.similarSafetyGroups.all { repository.confirmedSimilarSurvivor(it, selectedUris) != null }
+                val survivorsValid = request.safetyGroups.withIndex().all { (index, group) ->
+                    val expected = request.survivors[index]
+                    val retained = repository.confirmedSurvivingCopy(group, selectedUris, expected.uri)
+                    retained != null && MediaCachePolicy.sameVersion(expected, retained)
+                } && request.similarSafetyGroups.withIndex().all { (index, group) ->
+                    val retained = repository.confirmedSimilarSurvivor(group, selectedUris)
+                    retained != null && MediaCachePolicy.sameVersion(request.survivors[request.safetyGroups.size + index], retained)
+                } && request.keeperChoices.all { (hash, uri) -> vm.ui.value.duplicateKeepers[hash] == uri }
                 when {
                     !reviewIsCurrent(generation, isResumed) ->
                         vm.showMessage("파일 접근 상태가 변경되었습니다. 새로고침 후 다시 선택해 주세요.")

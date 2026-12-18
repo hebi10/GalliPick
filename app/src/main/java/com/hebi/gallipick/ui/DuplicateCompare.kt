@@ -1,5 +1,6 @@
 package com.hebi.gallipick.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -41,6 +43,7 @@ import com.hebi.gallipick.domain.DateField
 import com.hebi.gallipick.domain.DuplicateGroup
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.SelectionPolicy
 import java.util.Locale
 
 @Composable
@@ -79,7 +82,12 @@ internal fun DuplicateCompareContent(
     actionsEnabled: Boolean = true,
 ) {
     if (group.items.size < 2) return
-    val roles = duplicateRoles(group, preferredKeeperUri, protectedFolders)
+    val roles = remember(group, preferredKeeperUri, protectedFolders) {
+        duplicateRoles(group, preferredKeeperUri, protectedFolders)
+    }
+    // The results screen shares its selection across groups. Only live candidates in this one can move.
+    val selectedInGroup = roles.candidates.filter { it.uri in selectedUris }
+    val selectionAtLimit = selectedUris.size >= SelectionPolicy.MAX_SELECTION_SIZE
     val ordered = remember(group.items, roles) {
         (listOf(roles.keeper) + roles.kept.filterNot { it.uri == roles.keeper.uri } + roles.candidates)
             .distinctBy { it.uri }
@@ -111,15 +119,15 @@ internal fun DuplicateCompareContent(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val compact = maxHeight < 420.dp || maxWidth < 350.dp
+        val compactTitle = maxWidth < 380.dp * fontScale
         val pinDecision = maxHeight >= 500.dp * fontScale
         val pagePadding = 12.dp
         val stripPadding = 2.dp
         val cardSpacing = 8.dp
-        val maxCardWidth = if (compact) 108.dp else if (maxWidth >= 900.dp) 164.dp else 136.dp
-        val cardWidth = if (ordered.size >= 3 && fontScale <= 1.3f) {
-            val threeCardWidth = (maxWidth - (pagePadding + stripPadding + cardSpacing) * 2) / 3
-            threeCardWidth.coerceIn(100.dp, maxCardWidth)
-        } else maxCardWidth
+        val visibleCount = minOf(ordered.size, 3)
+        val available = maxWidth - (pagePadding + stripPadding) * 2 - cardSpacing * (visibleCount - 1)
+        val maxCardWidth = if (maxWidth >= 900.dp) 184.dp else 164.dp
+        val cardWidth = (available / visibleCount).coerceIn(104.dp * fontScale, maxCardWidth * fontScale)
         val thumbnailHeight = if (compact) 72.dp else if (maxWidth >= 900.dp) 124.dp else minOf(106.dp, cardWidth * .8f)
         val previewHeight = when {
             maxHeight < 420.dp -> 180.dp
@@ -130,9 +138,12 @@ internal fun DuplicateCompareContent(
         val chooser: @Composable () -> Unit = {
             DuplicateKeeperActions(
                 keeper = roles.keeper,
+                remainingCount = ordered.size - selectedInGroup.size,
+                selectedItems = selectedInGroup,
                 item = focused.takeUnless { showingAB },
-                selected = focused.uri in selectedUris,
+                selected = focused.uri in roles.candidateUris && focused.uri in selectedUris,
                 canSelect = focused.uri in roles.candidateUris,
+                selectionAtLimit = selectionAtLimit,
                 actionsEnabled = actionsEnabled,
                 onChooseKeeper = { onChooseKeeper(group, focused.uri) },
                 onToggleSelection = { onToggleSelection(focused.uri) },
@@ -140,7 +151,9 @@ internal fun DuplicateCompareContent(
         }
         Column(Modifier.fillMaxSize().padding(horizontal = pagePadding)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("중복 파일 비교", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text("중복 파일 비교", Modifier.weight(1f).semantics { heading() },
+                    style = if (compactTitle) MaterialTheme.typography.titleMedium
+                        else MaterialTheme.typography.titleLarge)
                 if (photos.size >= 2) TextButton(onClick = {
                     if (!showingAB) {
                         firstUri = defaultFirst?.uri
@@ -175,11 +188,11 @@ internal fun DuplicateCompareContent(
                             val active = focused.uri == item.uri
                             val path = item.relativePath.ifBlank { "기본 폴더" }
                             val status = roles.comparisonLabel(item, selectedUris)
-                            val statusColor = roles.comparisonStatusColor(item, selectedUris)
+                            val shape = RoundedCornerShape(GalliUiMetrics.buttonCorner)
                             Column(
                                 Modifier.width(cardWidth)
-                                    .border(if (active) 2.dp else 1.dp, if (active) Primary else Line,
-                                        RoundedCornerShape(GalliUiMetrics.buttonCorner))
+                                    .clip(shape)
+                                    .then(if (active) Modifier.border(2.dp, Primary, shape) else Modifier)
                                     .plainClick(action = {
                                         coordinator.pauseActive()
                                         focusedUri = item.uri
@@ -192,14 +205,19 @@ internal fun DuplicateCompareContent(
                                     },
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                MediaThumbnail(item, Modifier.fillMaxWidth().height(thumbnailHeight))
-                                Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                Box(Modifier.fillMaxWidth().height(thumbnailHeight)) {
+                                    MediaThumbnail(item, Modifier.fillMaxSize(), contentDescription = null)
+                                    if (active) Text("미리보기", style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.align(Alignment.BottomStart).background(Primary)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp), color = OnPrimary)
+                                }
+                                Text(item.displayName, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
                                     style = MaterialTheme.typography.labelMedium)
-                                Text(path.trimEnd('/'), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                Text(path.trimEnd('/'), maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis,
                                     style = MaterialTheme.typography.bodySmall, color = Muted)
-                                Text(status, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                Text(roles.thumbnailStatus(item, selectedUris),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = statusColor)
+                                    color = roles.comparisonStatusColor(item, selectedUris))
                             }
                         }
                     }
@@ -213,7 +231,7 @@ internal fun DuplicateCompareContent(
                     }
                     ABPhotoComparison(
                         a = firstPhoto, b = secondPhoto,
-                        selectedUris = selectedUris.intersect(roles.candidateUris),
+                        selectedUris = selectedInGroup.mapTo(hashSetOf()) { it.uri },
                         canSelect = { item -> item.uri in roles.candidateUris },
                         onToggleCandidate = { item -> onToggleSelection(item.uri) },
                         onOpenMedia = { item -> coordinator.pauseActive(); onOpen(item) },
@@ -225,6 +243,7 @@ internal fun DuplicateCompareContent(
                         canProtect = { item -> !item.hasFolderProtection(roles.protectedFolders) },
                         statusLabel = { item -> roles.comparisonLabel(item, selectedUris) },
                         duplicateControls = true,
+                        selectionAtLimit = selectionAtLimit,
                     )
                 } else key(focused.uri, focused.fingerprint, focused.volumeVersion) {
                     DuplicateComparePanel(
@@ -322,10 +341,20 @@ private fun DuplicatePhotoPicker(
 
 private fun DuplicateRoles.comparisonLabel(item: MediaItem, selected: Set<String>): String = when {
     item.uri == keeper.uri -> label(item, selected)
-    item.hasFolderProtection(protectedFolders) -> "폴더 보호로 제외됨"
+    item.hasFolderProtection(protectedFolders) -> "폴더 보호 · 남김"
     item.isProtected -> "정리에서 제외됨"
     item.uri in candidateUris && item.uri in selected -> "휴지통 대상 · 선택됨"
     else -> label(item, selected)
+}
+
+// Keep the distinguishing state visible even when the full label would wrap below the thumbnail.
+private fun DuplicateRoles.thumbnailStatus(item: MediaItem, selected: Set<String>): String = when {
+    item.uri in candidateUris -> if (item.uri in selected) "선택됨" else "정리 후보"
+    item.hasFolderProtection(protectedFolders) -> "폴더 보호"
+    item.isProtected -> "보호됨"
+    item.isFavorite -> "즐겨찾기"
+    item.uri == preferredUri -> "직접 남김"
+    else -> "남김 추천"
 }
 
 @Composable
@@ -339,28 +368,46 @@ private fun DuplicateRoles.comparisonStatusColor(item: MediaItem, selected: Set<
 @OptIn(ExperimentalLayoutApi::class)
 private fun DuplicateKeeperActions(
     keeper: MediaItem,
+    remainingCount: Int,
+    selectedItems: List<MediaItem>,
     item: MediaItem?,
     selected: Boolean,
     canSelect: Boolean,
+    selectionAtLimit: Boolean,
     actionsEnabled: Boolean,
     onChooseKeeper: () -> Unit,
     onToggleSelection: () -> Unit,
 ) {
+    val limitMessage = "전체 선택 한도 ${SelectionPolicy.MAX_SELECTION_SIZE}개"
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(GalliUiMetrics.cardCorner), color = Panel) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FlowRow(
-                Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("남길 파일", style = MaterialTheme.typography.titleSmall, color = GalliTone.Safe.colors.accent)
-                Text(keeper.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis)
+                Text("이 묶음에 남는 파일 ${remainingCount}개", style = MaterialTheme.typography.labelLarge,
+                    color = GalliTone.Safe.colors.accent)
+                Text("선택 ${selectedItems.size}개 (${bytesLabel(duplicateBytes(selectedItems))})",
+                    style = MaterialTheme.typography.labelLarge, color = Ink)
+                if (item == null && selectionAtLimit) {
+                    Text(limitMessage, style = MaterialTheme.typography.labelMedium, color = Muted)
+                }
             }
-            if (keeper.relativePath.isNotBlank()) {
-                Text(keeper.relativePath, style = MaterialTheme.typography.bodySmall, color = Muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("남길 파일", style = MaterialTheme.typography.labelMedium, color = Muted)
+                Text(keeper.displayName, Modifier.weight(1.5f, fill = false),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis)
+                if (keeper.relativePath.isNotBlank()) {
+                    Text(keeper.relativePath.trimEnd('/'), Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.bodySmall, color = Muted,
+                        maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                }
             }
             if (item != null && item.uri != keeper.uri) {
+                val limitReached = selectionAtLimit && !selected
+                val toggleEnabled = actionsEnabled && !limitReached
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -374,17 +421,23 @@ private fun DuplicateKeeperActions(
                     )
                     if (canSelect) Row(
                         Modifier.heightIn(min = GalliUiMetrics.touchTarget)
-                            .toggleable(value = selected, enabled = actionsEnabled, role = Role.Checkbox,
+                            .toggleable(value = selected, enabled = toggleEnabled, role = Role.Checkbox,
                                 onValueChange = { onToggleSelection() })
-                            .semantics { contentDescription = "선택 파일 정리 후보 선택" }
+                            .semantics {
+                                contentDescription = "선택 파일 정리 후보 선택"
+                                if (limitReached) stateDescription = limitMessage
+                            }
                             .padding(end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.size(GalliUiMetrics.touchTarget), contentAlignment = Alignment.Center) {
-                            SelectionIndicator(selected, actionsEnabled)
+                            SelectionIndicator(selected, toggleEnabled)
                         }
-                        Text(if (selected) "선택 해제" else "휴지통 대상에 추가",
-                            style = MaterialTheme.typography.labelMedium)
+                        Text(when {
+                            selected -> "선택 해제"
+                            limitReached -> limitMessage
+                            else -> "휴지통 대상에 추가"
+                        }, style = MaterialTheme.typography.labelMedium, color = if (toggleEnabled) Ink else Muted)
                     }
                 }
             }
@@ -409,14 +462,14 @@ private fun DuplicateComparePanel(
     val candidate = item.uri in roles.candidateUris
     val selected = candidate && item.uri in selectedUris
     val folderProtected = item.hasFolderProtection(roles.protectedFolders)
-    val shape = RoundedCornerShape(GalliUiMetrics.cardCorner)
-    Surface(modifier.border(1.dp, Line, shape).semantics { contentDescription = "$slot 파일 비교 패널" },
-        shape = shape, color = MaterialTheme.colorScheme.surface) {
+    Surface(modifier.semantics { contentDescription = "$slot 파일 비교 패널" },
+        color = MaterialTheme.colorScheme.surface) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val metadataBeside = maxWidth >= 560.dp * fontScale.coerceAtMost(1.4f)
             val header: @Composable () -> Unit = {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = if (metadataBeside) 12.dp else 4.dp,
+                    vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(roles.comparisonLabel(item, selectedUris), style = MaterialTheme.typography.labelLarge,
                         color = roles.comparisonStatusColor(item, selectedUris))
                     Text(item.displayName, style = MaterialTheme.typography.titleSmall)
@@ -424,7 +477,8 @@ private fun DuplicateComparePanel(
                 }
             }
             val details: @Composable (Modifier) -> Unit = { detailModifier ->
-                Column(detailModifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(detailModifier.padding(horizontal = if (metadataBeside) 12.dp else 4.dp,
+                    vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("파일 정보", style = MaterialTheme.typography.titleSmall, color = Muted)
                     Text("${bytesLabel(item.sizeBytes)} · ${String.format(Locale.KOREA, "%,d", item.sizeBytes)} B", style = MaterialTheme.typography.bodySmall)
                     Text("${item.width} × ${item.height}" + if (item.kind == MediaKind.VIDEO) " · ${durationLabel(item.durationMs)}" else "", style = MaterialTheme.typography.bodySmall)
@@ -433,7 +487,6 @@ private fun DuplicateComparePanel(
                     if (!candidate) Text(roles.reason(item), style = MaterialTheme.typography.bodySmall, color = Muted)
                     else if (selected) Text("휴지통 이동은 결과 화면에서 한 번 더 확인합니다.",
                         style = MaterialTheme.typography.bodySmall, color = Muted)
-                    HorizontalDivider(color = Line)
                     DuplicateFileActions(item, folderProtected, actionsEnabled, onProtect, onOpen, actionContext = slot)
                 }
             }
@@ -454,8 +507,8 @@ private fun DuplicateComparePanel(
                         }
                     }
                 } else {
-                    header()
                     preview(Modifier.fillMaxWidth().height(previewHeight))
+                    header()
                     if (decision != null) Box(Modifier.padding(8.dp)) { decision() }
                     details(Modifier.fillMaxWidth())
                 }

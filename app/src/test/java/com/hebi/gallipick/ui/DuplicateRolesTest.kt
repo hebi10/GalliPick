@@ -1,8 +1,10 @@
 package com.hebi.gallipick.ui
 
 import com.hebi.gallipick.domain.DuplicateGroup
+import com.hebi.gallipick.domain.DuplicateReviewPolicy
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.SelectionPolicy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,6 +107,32 @@ class DuplicateRolesTest {
         assertEquals("이 묶음의 후보 1개 추가 선택", duplicateGroupSelectionLabel(2, 1, 1))
         assertEquals("이 묶음의 후보 2개 선택됨", duplicateGroupSelectionLabel(2, 2, 2))
         assertEquals("선택 한도 500개", duplicateGroupSelectionLabel(2, 0, 500))
+    }
+
+    @Test fun globalReplacementWarnsOnlyAboutCurrentlyEligibleFilesOutsideTheFirstFiveHundred() {
+        val ranked = (1L..502L).map { item(it) }
+        val first = SelectionPolicy.candidates(ranked).map { it.uri }.toSet()
+        assertNull(duplicateReplacementNotice(ranked, first))
+        assertNull(duplicateReplacementNotice(ranked, setOf("ineligible")))
+        val selected = first.drop(2).toSet() + ranked.takeLast(2).map { it.uri }
+        assertEquals("앞 500개로 바꾸면 현재 선택한 파일 중 2개가 해제됩니다.",
+            duplicateReplacementNotice(ranked, selected))
+        assertNull(duplicateReplacementNotice(ranked.reversed(), selected))
+    }
+
+    @Test fun groupCountMatchesThePolicyAfterAddingOneOfTwoAndClearingItAgain() {
+        val eligible = (1L..501L).map { item(it) }
+        val group = DuplicateGroup("last", listOf(item(502)) + eligible.takeLast(2))
+        val others = eligible.take(499)
+        val selected = DuplicateReviewPolicy.selectGroup(others, eligible, group)
+        assertEquals(others + eligible[499], selected)
+        assertEquals(selected.size - others.size, duplicateGroupAdditionCount(2, 0, others.size))
+        assertEquals(0, duplicateGroupAdditionCount(2, 1, selected.size))
+        val cleared = selected - eligible[499]
+        assertEquals(others, cleared)
+        assertEquals(1, duplicateGroupAdditionCount(2, 0, cleared.size))
+        assertEquals(0, duplicateGroupAdditionCount(2, 2, 2))
+        assertEquals(0, duplicateGroupAdditionCount(0, 0, 0))
     }
 
     private fun item(id: Long, path: String = "Download/") = MediaItem(

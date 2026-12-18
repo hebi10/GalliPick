@@ -116,9 +116,13 @@ class MediaIntegrationTest {
         repository.startScan()
         withTimeout(45_000) { repository.duplicates.first { groups -> groups.any { it.hash == group.hash } } }
         assertTrue(repository.hasSurvivingCopy(group, setOf(selected.uri)))
+        assertEquals(keeper.uri, repository.confirmedSurvivingCopy(group, setOf(selected.uri), keeper.uri)?.uri)
         val keeperUri = Uri.parse(keeper.uri)
         assertEquals(1, app.contentResolver.delete(keeperUri, null, null))
         created.remove(keeperUri)
+        // Another survivor cannot stand in for the exact file the user reviewed.
+        assertTrue(repository.hasSurvivingCopy(group, emptySet()))
+        assertTrue(repository.confirmedSurvivingCopy(group, emptySet(), keeper.uri) == null)
         assertFalse(repository.hasSurvivingCopy(group, group.items.filterNot { it.uri == keeper.uri }.map { it.uri }.toSet()))
     }
 

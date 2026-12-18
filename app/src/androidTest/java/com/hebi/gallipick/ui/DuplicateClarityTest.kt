@@ -117,6 +117,78 @@ class DuplicateClarityTest {
         compose.onNode(hasText("copy.mp4") and hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))).assertExists()
     }
 
+    @Test fun comparisonCountsOnlyEligibleSelectionsInThisGroupAndKeepsUnselectedFiles() {
+        val prefix = "여름휴가_친구들과_해변에서_촬영한_단체사진"
+        val keeper = photo(1, "${prefix}_001.jpg").copy(sizeBytes = 3L shl 20, relativePath = "DCIM/Camera/")
+        val first = photo(2, "${prefix}_001(1).jpg").copy(sizeBytes = 3L shl 20)
+        val other = photo(3, "${prefix}_001_copy.jpg").copy(sizeBytes = 3L shl 20, relativePath = "Pictures/Trip/")
+        val protected = photo(4, "protected.jpg").copy(sizeBytes = 3L shl 20, relativePath = "Pictures/Private/Trip/")
+        val group = DuplicateGroup("comparison-scope", listOf(keeper, first, other, protected))
+        val staleAndOutside = setOf(keeper.uri, protected.uri, "file:///another-group.jpg")
+        val selected = mutableStateOf(staleAndOutside + first.uri)
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.requiredSize(360.dp, 720.dp)) {
+                    DuplicateCompareContent(group, keeper.uri, selected.value, setOf("Pictures/Private/"),
+                        {}, {}, { _, _ -> error("Unexpected keeper change") }, { uri ->
+                            selected.value = if (uri in selected.value) selected.value - uri else selected.value + uri
+                        }, { _, _ -> error("Unexpected protection change") }, initialItemUri = other.uri)
+                }
+            }
+        } }
+        val panel = hasAnyAncestor(hasContentDescription("선택 파일 파일 비교 패널"))
+        compose.onNode(hasText(other.displayName) and panel).assertExists()
+        compose.onNode(hasText(other.relativePath) and panel).assertExists()
+        compose.onNodeWithText("이 묶음에 남는 파일 3개").assertIsDisplayed()
+        compose.onNodeWithText("선택 1개 (3.0 MB)").assertIsDisplayed()
+        val toggle = compose.onNodeWithContentDescription("선택 파일 정리 후보 선택")
+        toggle.assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithText("이 묶음에 남는 파일 2개").assertIsDisplayed()
+        compose.onNodeWithText("선택 2개 (6.0 MB)").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(staleAndOutside + first.uri + other.uri, selected.value) }
+        val strip = compose.onNodeWithContentDescription("중복 파일 가로 비교 목록")
+        strip.performScrollToNode(hasContentDescription("${protected.displayName} 비교 대상"))
+        compose.onNodeWithContentDescription("${protected.displayName} 비교 대상").performClick()
+        compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
+        compose.onNode(hasText("폴더 보호 · 남김") and panel).assertExists()
+        compose.onNodeWithContentDescription("선택 파일 폴더 보호로 제외됨").assertIsNotEnabled()
+        compose.onNodeWithText("선택 2개 (6.0 MB)").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(staleAndOutside + first.uri + other.uri, selected.value) }
+    }
+
+    @Test fun comparisonAtLimitKeepsDeselectionAvailableForSingleAndPairedPhotos() {
+        val keeper = photo(1, "original.jpg")
+        val candidate = photo(2, "copy.jpg")
+        val group = DuplicateGroup("comparison-limit", listOf(keeper, candidate))
+        val outside = (1..SelectionPolicy.MAX_SELECTION_SIZE).mapTo(linkedSetOf()) { "file:///outside-$it.jpg" }
+        val selected = mutableStateOf<Set<String>>(outside)
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.requiredSize(360.dp, 720.dp)) {
+                    DuplicateCompareContent(group, keeper.uri, selected.value, emptySet(),
+                        {}, {}, { _, _ -> }, { uri ->
+                            selected.value = if (uri in selected.value) selected.value - uri else selected.value + uri
+                        }, { _, _ -> }, initialItemUri = candidate.uri)
+                }
+            }
+        } }
+        val toggle = compose.onNodeWithContentDescription("선택 파일 정리 후보 선택")
+        toggle.assertIsOff().assertIsNotEnabled()
+        compose.onNodeWithText("전체 선택 한도 500개").assertIsDisplayed()
+        compose.onNodeWithText("두 장 비교").performClick()
+        compose.onNodeWithText("전체 선택 한도 500개").assertIsDisplayed()
+        val add = compose.onNodeWithContentDescription("B 휴지통 대상에 추가")
+        add.performScrollTo().assertIsNotEnabled()
+        val others = outside - outside.first()
+        compose.runOnIdle { selected.value = others }
+        add.performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(others + candidate.uri, selected.value) }
+        compose.onNodeWithContentDescription("B 선택 해제").assertIsEnabled()
+        compose.onNodeWithText("한 장 보기").performClick()
+        toggle.assertIsOn().assertIsEnabled().performClick().assertIsOff()
+        compose.runOnIdle { assertEquals(others, selected.value) }
+    }
+
     @Test fun scanSummaryNamesTheHashCountAndCandidateBytesSeparately() {
         val group = DuplicateGroup("summary-units", listOf(media(1, "keep.mp4"), media(2, "copy.mp4")))
         compose.setContent { GalliPickTheme {

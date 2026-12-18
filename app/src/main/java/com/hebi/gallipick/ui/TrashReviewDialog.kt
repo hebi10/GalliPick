@@ -103,6 +103,10 @@ internal fun TrashReviewContent(
                         } else if (showTabs) {
                             Text("검토한 묶음 ${groupCount}개", style = MaterialTheme.typography.titleSmall)
                         }
+                        if (!restore && kept.isNotEmpty()) {
+                            Text("남김 확인 ${kept.size}개 · 이동 요청 ${moving.size}개 · 제외 ${excluded}개",
+                                style = MaterialTheme.typography.bodyMedium, color = Ink)
+                        }
                         if (showKept && showTabs) {
                             Text("각 묶음에서 확인한 남길 사본입니다. 선택하지 않은 다른 파일도 그대로 남습니다.",
                                 style = MaterialTheme.typography.bodyMedium)
@@ -134,13 +138,13 @@ internal fun TrashReviewContent(
                                 },
                             )
                             Text(file.displayName, style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                             Text(
                                 "${if (file.kind == MediaKind.VIDEO) "동영상" else "사진"} · ${bytesLabel(file.sizeBytes)}",
                                 style = MaterialTheme.typography.bodySmall, color = Muted,
                             )
                             Text(file.relativePath.ifBlank { "기본 폴더" },
-                                style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
                         }
                     }
                 }

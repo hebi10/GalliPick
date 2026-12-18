@@ -2,6 +2,8 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/DuplicatesScreen.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/TrashReviewDialog.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/LargeVideoReviewScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/CatalogRecovery.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/StorageGoalScreen.kt'
@@ -48,6 +50,13 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.DuplicateClarityTest#comparisonAtLimitKeepsDeselectionAvailableForSingleAndPairedPhotos,
+        com.hebi.gallipick.ui.DuplicateClarityTest#comparisonCountsOnlyEligibleSelectionsInThisGroupAndKeepsUnselectedFiles,
+        com.hebi.gallipick.ui.DuplicateDesignTest,
+        com.hebi.gallipick.ui.ShortDuplicateResultsTest,
+        com.hebi.gallipick.MediaIntegrationTest#exactScanAndLastCopyValidation,
+        com.hebi.gallipick.TrashReviewFlowTest#changingSelectionClosesTheReviewBeforeAnySystemRequest,
+        com.hebi.gallipick.TrashReviewFlowTest#changedFileIsRejectedAgainAfterTheReviewBeforeTheSystemRequest,
         com.hebi.gallipick.ui.ToolRecoveryTest,
         com.hebi.gallipick.ui.LargeVideoReviewScreenTest,
         com.hebi.gallipick.ui.ClassificationRetryTest,
