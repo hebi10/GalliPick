@@ -117,7 +117,8 @@ internal fun createCloudAccountConnection(context: Context): CloudAccountConnect
         transport = transport,
     ) else null
     return CloudAccountConnection(session, backup, billing = billing, productionBackupAccess = backupAccess,
-        secretVault = vault, accountExit = accountExit) { activity ->
+        secretVault = vault, accountExit = accountExit,
+        support = appCheck?.let { FirebaseSupportSender(runtime, appCheckToken) }) { activity ->
         googleIdToken(credentials, activity, webClientId)
     }
 }

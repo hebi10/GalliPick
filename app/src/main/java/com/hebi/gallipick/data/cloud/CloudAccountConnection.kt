@@ -12,6 +12,7 @@ internal class CloudAccountConnection(
     private val productionBackupAccess: CloudBackupAccessState? = null,
     val secretVault: CloudSecretVault? = null,
     val accountExit: CloudAccountExit? = null,
+    val support: SupportSender? = null,
     private val getGoogleIdToken: suspend (Activity) -> String,
 ) {
     val backupAvailability = productionBackupAccess?.observations

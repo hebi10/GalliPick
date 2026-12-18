@@ -450,6 +450,10 @@ private fun CloudAccountExitGuidance(connection: CloudAccountConnection, context
         actionUnavailable = !startExternalActivity(context,
             Intent(Intent.ACTION_VIEW, Uri.parse(PLAY_SUBSCRIPTIONS_URL)))
     }, Modifier.fillMaxWidth())
+    HorizontalDivider(color = Line)
+    AccountSupportActions(connection.support)
+    HorizontalDivider(color = Line)
+    Text(if (account == null) "데이터 삭제" else "데이터 삭제 및 회원 탈퇴", color = Ink, style = MaterialTheme.typography.titleSmall)
     if (account?.uid != null) {
         CloudOnlyDeletionButton(connection)
     } else {
@@ -460,6 +464,7 @@ private fun CloudAccountExitGuidance(connection: CloudAccountConnection, context
     TextAction(if (detailsExpanded) "삭제·취소 안내 접기" else "삭제·취소 안내 보기", { detailsExpanded = !detailsExpanded })
     if (detailsExpanded) {
         val appName = context.getString(R.string.app_name)
+        var askAboutDeletion by rememberSaveable { mutableStateOf(false) }
         CloudStatusMessage("로그아웃·앱 삭제·회원 탈퇴만으로 Google Play 자동 결제가 취소되지 않습니다.")
         CloudStatusMessage("클라우드 데이터만 삭제하거나 $appName 계정 전체를 탈퇴할 수 있습니다. 기기에 저장된 원본은 삭제하지 않습니다.")
         CloudStatusMessage(
@@ -467,6 +472,10 @@ private fun CloudAccountExitGuidance(connection: CloudAccountConnection, context
                 "메일 앱에서 요청 내용을 보내야 접수됩니다. 접수 후 본인 확인을 거쳐 삭제를 진행합니다."
             else "삭제 요청 시 Google 재인증과 확인이 필요합니다. 서버 접수와 실제 삭제 완료는 구분됩니다.",
         )
+        TextAction("삭제 관련 문의", { askAboutDeletion = true })
+        if (askAboutDeletion) SupportInquiryDialog(connection.support, start = SupportStart.DELETION) {
+            askAboutDeletion = false
+        }
     }
     if (actionUnavailable) {
         CloudStatusMessage("외부 앱을 열 수 없습니다. ${GALLIPICK_SUPPORT_EMAIL}으로 요청하거나 개인정보처리방침을 확인해 주세요.")

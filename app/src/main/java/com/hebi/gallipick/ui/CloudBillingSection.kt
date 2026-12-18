@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -54,6 +55,7 @@ import androidx.lifecycle.lifecycleScope
 import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountStatus
+import com.hebi.gallipick.data.cloud.SupportSender
 import com.hebi.gallipick.data.cloud.CloudBackupException
 import com.hebi.gallipick.data.cloud.CloudBackupResult
 import com.hebi.gallipick.data.cloud.CloudBillingException
@@ -91,7 +93,7 @@ internal fun CloudBillingSection(
     val chooseAccount: () -> Unit = { accountScope.launch { changeAccount(activity) } }
     val currentAccount = account
     if (currentAccount == null) {
-        CloudBillingSignIn(accountStatus, adRemovalSalesEnabled, chooseAccount)
+        CloudBillingSignIn(accountStatus, adRemovalSalesEnabled, chooseAccount, connection.support)
         return
     }
     val uid = currentAccount.uid
@@ -107,7 +109,7 @@ internal fun CloudBillingSection(
             CloudBillingControls(
                 billingSession, activity, goHomeForAccount, selectedProduct, pendingReplacementTarget,
                 accountStatus, currentAccount.transferAccountLabel, chooseAccount, connection.usesProductionBackupPlan,
-                adRemovalSalesEnabled,
+                adRemovalSalesEnabled, connection.support,
             ) { plan ->
                 if (connection.session.account.value?.uid == uid) onPlanUpdated(uid, plan)
             }
@@ -120,6 +122,7 @@ private fun CloudBillingSignIn(
     status: CloudAccountStatus,
     adRemovalSalesEnabled: Boolean,
     onChooseAccount: () -> Unit,
+    support: SupportSender?,
 ) {
     val signingIn = status.operation != null
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
@@ -134,7 +137,7 @@ private fun CloudBillingSignIn(
                 emptyList(), selectedProductId = null, unavailableLabel = "로그인 필요",
                 showAdRemovalPlans = adRemovalSalesEnabled, onSelect = {},
             )
-            BillingSupportAction()
+            BillingSupportAction(support)
         }
         BillingCheckoutFooter(
             label = if (signingIn) "Google 계정 확인 중" else "Google로 로그인",
@@ -156,6 +159,7 @@ private fun CloudBillingControls(
     onChooseAccount: () -> Unit,
     requiresCloudCheckoutPermission: Boolean,
     adRemovalSalesEnabled: Boolean,
+    support: SupportSender?,
     onPlanUpdated: (CloudBillingPlan) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -276,13 +280,17 @@ private fun CloudBillingControls(
     }
     if (busy && snapshot == null && !checkingPayment && pendingReplacement == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(
-                modifier = Modifier.semantics {
+            Column(
+                modifier = Modifier.clearAndSetSemantics {
                     contentDescription = "구독 정보 확인 중"
                     liveRegion = LiveRegionMode.Polite
                 },
-                color = Primary,
-            )
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(color = Primary)
+                Text("로딩 중", style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
         }
         return
     }
@@ -500,7 +508,7 @@ private fun CloudBillingControls(
                 }
                 if (managementFailed) CloudStatusMessage("Google Play 구독 관리 화면을 열지 못했습니다.")
             }
-            BillingSupportAction()
+            BillingSupportAction(support)
         }
         when {
             showPlanPicker -> BillingCheckoutFooter(
@@ -554,12 +562,12 @@ private fun CloudBillingControls(
 }
 
 @Composable
-private fun BillingSupportAction() {
+private fun BillingSupportAction(support: SupportSender?) {
     var showSupport by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().galliCardSurface(AppSurface).padding(horizontal = 12.dp)) {
         BillingActionRow("결제·환불 문의", Icons.Outlined.Email) { showSupport = true }
     }
-    if (showSupport) SupportInquiryDialog(billingOnly = true, onDismiss = { showSupport = false })
+    if (showSupport) SupportInquiryDialog(support, billingOnly = true, onDismiss = { showSupport = false })
 }
 
 @Composable

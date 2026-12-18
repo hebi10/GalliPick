@@ -7,28 +7,34 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.hebi.gallipick.R
+import com.hebi.gallipick.data.cloud.SupportSender
 import kotlinx.coroutines.launch
 
 internal const val GALLIPICK_SUPPORT_EMAIL = "asdlkj0104@gmail.com"
@@ -36,7 +42,7 @@ internal const val PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/accou
 private const val PLAY_REFUND_URL = "https://support.google.com/googleplay/workflow/9813244?hl=ko"
 private const val ACCOUNT_DELETION_GUIDE = "https://hebi10.github.io/GalliPick/privacy.html#account-deletion"
 
-private enum class SupportTopic(
+internal enum class SupportTopic(
     val label: String,
     val fields: String,
     val subject: String = label,
@@ -53,13 +59,49 @@ private enum class SupportTopic(
     CLOUD_ACCOUNT("클라우드·계정 문의", "문제가 발생한 기능:\n발생 시점 (선택):\n문의 내용:"),
 }
 
+internal enum class SupportStart { TOPICS, ACCOUNT_APP, ACCOUNT_MAIL, DELETION }
+
 @Composable
-internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () -> Unit) {
+internal fun AccountSupportActions(sender: SupportSender?) {
+    var start by rememberSaveable { mutableStateOf<SupportStart?>(null) }
+    Text("고객 지원", style = MaterialTheme.typography.titleSmall, color = Ink)
+    CloudStatusMessage("로그인 없이 문의할 수 있어요. 문의만으로 구독이 취소되거나 데이터가 삭제되지는 않아요.")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val buttons: @Composable (Modifier, Modifier) -> Unit = { app, mail ->
+            ActionButton("앱에서 문의하기", { start = SupportStart.ACCOUNT_APP }, app, filled = true)
+            ActionButton("메일 앱으로 보내기", { start = SupportStart.ACCOUNT_MAIL }, mail)
+        }
+        if (maxWidth < 320.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                buttons(Modifier.fillMaxWidth(), Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                buttons(Modifier.weight(1f), Modifier.weight(1f))
+            }
+        }
+    }
+    start?.let { SupportInquiryDialog(sender, start = it, onDismiss = { start = null }) }
+}
+
+@Composable
+internal fun SupportInquiryDialog(
+    sender: SupportSender?,
+    billingOnly: Boolean = false,
+    start: SupportStart = SupportStart.TOPICS,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val appName = stringResource(R.string.app_name)
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    var selected by rememberSaveable { mutableStateOf<SupportTopic?>(null) }
+    val draft = rememberSaveableStateHolder()
+    val accountApp = start == SupportStart.ACCOUNT_APP
+    val accountMail = start == SupportStart.ACCOUNT_MAIL
+    var selected by rememberSaveable {
+        mutableStateOf(SupportTopic.CLOUD_ACCOUNT.takeIf { accountApp || start == SupportStart.DELETION })
+    }
+    var composing by rememberSaveable { mutableStateOf(accountApp) }
     var mailUnavailable by rememberSaveable { mutableStateOf<SupportTopic?>(null) }
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -82,7 +124,7 @@ internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () ->
         notice = if (startExternalActivity(context, Intent(Intent.ACTION_VIEW, url.toUri()))) {
             null
         } else {
-            "링크를 열 수 없습니다. 메일로 문의해 주세요."
+            "링크를 열 수 없습니다. 앱이나 메일로 문의해 주세요."
         }
     }
 
@@ -92,8 +134,24 @@ internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () ->
     }
 
     val unavailableTopic = mailUnavailable
-    val title = (unavailableTopic ?: selected)?.label
-        ?: if (billingOnly) "결제 및 환불" else "문의 유형 선택"
+    val topic = selected
+    if (composing && sender != null && topic != null && unavailableTopic == null) {
+        draft.SaveableStateProvider("inquiry") {
+            InAppInquiryDialog(
+                initialTopic = topic,
+                allowBillingTopic = accountApp,
+                sender = sender,
+                onMail = { chosen -> selected = chosen; openMail(chosen) },
+                onDismiss = onDismiss,
+            )
+        }
+        return
+    }
+    val title = (unavailableTopic ?: topic)?.label ?: when {
+        accountMail -> "메일 문의 유형 선택"
+        billingOnly -> "결제 및 환불"
+        else -> "문의 유형 선택"
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AppSurface,
@@ -109,6 +167,13 @@ internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () ->
                 ) {
                     if (unavailableTopic != null) {
                         Text("메일 앱을 열 수 없습니다. 주소와 양식을 복사해 이용해 주세요.")
+                        if (sender != null) {
+                            ActionButton("앱에서 문의하기", {
+                                selected = unavailableTopic
+                                mailUnavailable = null
+                                composing = true
+                            }, fullWidth, filled = true)
+                        }
                         Text(GALLIPICK_SUPPORT_EMAIL)
                         ActionButton("이메일 주소 복사", {
                             scope.launch {
@@ -123,38 +188,37 @@ internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () ->
                                 notice = "문의 양식을 복사했습니다."
                             }
                         }, fullWidth)
+                    } else if (topic == null) {
+                        val topics = when {
+                            billingOnly -> listOf(SupportTopic.BILLING, SupportTopic.REFUND)
+                            accountMail -> listOf(SupportTopic.CLOUD_ACCOUNT, SupportTopic.BILLING)
+                            else -> SupportTopic.entries
+                        }
+                        if (accountMail) CloudStatusMessage("메일 앱에서 직접 보내면 발신 주소가 개발자에게 표시돼요.")
+                        topics.forEach { choice ->
+                            ActionButton(choice.label, {
+                                if (accountMail) openMail(choice) else selected = choice
+                            }, fullWidth)
+                        }
                     } else {
-                        when (selected) {
+                        when (topic) {
                             SupportTopic.BILLING -> {
-                                Text("구독을 변경하거나 취소하려면 Google Play에서 관리해 주세요.")
+                                Text("구독 변경과 취소는 Google Play에서 진행해 주세요.")
                                 ActionButton("Google Play 구독 관리", { openLink(PLAY_SUBSCRIPTIONS_URL) }, fullWidth)
-                                ActionButton("결제 문의 메일 작성", { openMail(SupportTopic.BILLING) }, fullWidth)
                             }
                             SupportTopic.REFUND -> {
-                                Text("개발자에게 문의할 때는 주문번호를 알고 있다면 함께 적어 주세요.")
+                                Text("문의만으로 환불이 처리되지는 않아요.")
                                 ActionButton("Google Play 환불 요청", { openLink(PLAY_REFUND_URL) }, fullWidth)
-                                ActionButton("개발자에게 메일 문의", { openMail(SupportTopic.REFUND) }, fullWidth)
                             }
-                            SupportTopic.CLOUD_ACCOUNT -> {
-                                ActionButton("클라우드·계정 문의 메일 작성", { openMail(SupportTopic.CLOUD_ACCOUNT) }, fullWidth)
+                            SupportTopic.CLOUD_ACCOUNT ->
                                 ActionButton("계정·데이터 삭제 안내", { openLink(ACCOUNT_DELETION_GUIDE) }, fullWidth)
-                            }
-                            else -> {
-                                val topics = if (billingOnly) {
-                                    listOf(SupportTopic.BILLING, SupportTopic.REFUND)
-                                } else {
-                                    SupportTopic.entries
-                                }
-                                topics.forEach { topic ->
-                                    ActionButton(topic.label, {
-                                        when (topic) {
-                                            SupportTopic.BILLING, SupportTopic.REFUND, SupportTopic.CLOUD_ACCOUNT -> selected = topic
-                                            else -> openMail(topic)
-                                        }
-                                    }, fullWidth)
-                                }
-                            }
+                            else -> Unit
                         }
+                        ActionButton("앱에서 문의하기", { composing = true }, fullWidth,
+                            filled = true, enabled = sender != null)
+                        if (sender == null) CloudStatusMessage("이 버전에서는 앱 내 접수를 이용할 수 없어요. 메일 앱으로 문의해 주세요.")
+                        ActionButton("메일 앱으로 보내기", { openMail(topic) }, fullWidth)
+                        CloudStatusMessage("메일 앱에서 직접 보내면 발신 주소가 개발자에게 표시돼요.")
                     }
                     notice?.let { CloudStatusMessage(it) }
                 }
@@ -162,7 +226,7 @@ internal fun SupportInquiryDialog(billingOnly: Boolean = false, onDismiss: () ->
         },
         confirmButton = { TextAction("닫기", onDismiss) },
         dismissButton = {
-            if (selected != null || unavailableTopic != null) TextAction("이전", ::goBack)
+            if ((selected != null && start == SupportStart.TOPICS) || unavailableTopic != null) TextAction("이전", ::goBack)
         },
     )
 }

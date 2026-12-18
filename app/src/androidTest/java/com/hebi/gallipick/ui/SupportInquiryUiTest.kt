@@ -33,15 +33,26 @@ import org.junit.runner.RunWith
 class SupportInquiryUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun generalTopicOffersBothChannelsBeforeOpeningAnyExternalApp() {
+        val launches = mutableListOf<Intent>()
+        openSettings { launches.add(it) }
+        compose.onNodeWithText("일반 문의").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(launches.isEmpty()) }
+        compose.onNodeWithText("앱에서 문의하기").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("메일 앱으로 보내기").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun settingsOpensTopicSpecificMailAndExistingAccountDeletionGuide() {
         val launches = mutableListOf<Intent>()
         openSettings { launches.add(it) }
 
-        compose.onNodeWithText("일반 문의").performScrollTo().performClick()
-        compose.onNodeWithText("오류 신고").performScrollTo().performClick()
-        compose.onNodeWithText("기능 제안").performScrollTo().performClick()
+        for (label in listOf("일반 문의", "오류 신고", "기능 제안")) {
+            compose.onNodeWithText(label).performScrollTo().performClick()
+            compose.onNodeWithText("메일 앱으로 보내기").performScrollTo().performClick()
+            compose.onNodeWithText("이전").performClick()
+        }
         compose.onNodeWithText("클라우드·계정 문의").performScrollTo().performClick()
-        compose.onNodeWithText("클라우드·계정 문의 메일 작성").performScrollTo().performClick()
+        compose.onNodeWithText("메일 앱으로 보내기").performScrollTo().performClick()
         compose.onNodeWithText("계정·데이터 삭제 안내").performScrollTo().performClick()
 
         compose.runOnIdle {
@@ -88,11 +99,13 @@ class SupportInquiryUiTest {
         compose.onNodeWithText("일반 문의").assertDoesNotExist()
         compose.onNodeWithText("환불 요청").performScrollTo().performClick()
         compose.onNodeWithText("Google Play 환불 요청").performScrollTo().performClick()
-        compose.onNodeWithText("개발자에게 메일 문의").performScrollTo().performClick()
+        compose.onNodeWithText("앱에서 문의하기").assertExists()
+        compose.onNodeWithText("메일 앱으로 보내기").performScrollTo().performClick()
         compose.onNodeWithText("이전").performClick()
         compose.onNodeWithText("결제·구독 문의").performScrollTo().performClick()
         compose.onNodeWithText("Google Play 구독 관리").performScrollTo().performClick()
-        compose.onNodeWithText("결제 문의 메일 작성").performScrollTo().performClick()
+        compose.onNodeWithText("앱에서 문의하기").assertExists()
+        compose.onNodeWithText("메일 앱으로 보내기").performScrollTo().performClick()
 
         compose.runOnIdle {
             assertEquals(4, launches.size)
@@ -108,6 +121,7 @@ class SupportInquiryUiTest {
     @Test fun missingMailAppLetsUsersCopyRecipientAndTemplate() {
         openSettings { throw ActivityNotFoundException("No email handler in this test") }
         compose.onNodeWithText("일반 문의").performScrollTo().performClick()
+        compose.onNodeWithText("메일 앱으로 보내기").performScrollTo().performClick()
         compose.onNodeWithText("메일 앱을 열 수 없습니다.", substring = true).assertIsDisplayed()
         compose.onNodeWithText("이메일 주소 복사").performScrollTo().performClick()
         compose.onNodeWithText("이메일 주소를 복사했습니다.").assertIsDisplayed()
