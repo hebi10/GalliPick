@@ -115,6 +115,9 @@ internal fun GalliPickApp(
     onChangeAdvertisingAge: (() -> Unit)? = null,
 ) {
     val state by vm.ui.collectAsState()
+    val recovery = CatalogRecovery(onRequestPermission, onOpenSettings.takeIf { mediaPermissionSettingsRequired }) {
+        if (!vm.ui.value.loading) vm.refresh()
+    }
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val cloudEnabled = cloudContent != null
@@ -337,7 +340,9 @@ internal fun GalliPickApp(
                         val screenOwnsCatalogState = subscreen is AppSubscreen.Trash || subscreen == AppSubscreen.Duplicates ||
                             destination == Destination.FILES ||
                             ((destination == Destination.CLEANUP || destination == Destination.HOME) && !secondaryScreenVisible)
-                        val showCatalogNotice = !screenOwnsCatalogState && destination != Destination.CLOUD
+                        val toolOwnsStatus = subscreen is AppSubscreen.Tool || subscreen == AppSubscreen.StorageGoal ||
+                            subscreen == AppSubscreen.LargeVideoReview
+                        val showCatalogNotice = !screenOwnsCatalogState && destination != Destination.CLOUD && !toolOwnsStatus
                         if (showCatalogNotice && state.loading) LinearProgressIndicator(
                             Modifier.fillMaxWidth().height(3.dp),
                             color = Primary, trackColor = Panel,
@@ -359,7 +364,9 @@ internal fun GalliPickApp(
                                 icon = Icons.Outlined.Info,
                             )
                         }
-                        if (showCatalogNotice && state.access == MediaAccess.PARTIAL) {
+                        val needsAccessHint = toolOwnsStatus && (subscreen as? AppSubscreen.Tool)?.tool !in
+                            listOf(GalleryTool.RULES, GalleryTool.REPORT) && state.catalogAvailability == MediaCatalogAvailability.READY
+                        if ((showCatalogNotice || needsAccessHint) && state.access == MediaAccess.PARTIAL) {
                             GalliInlineNotice(
                                 message = "허용된 사진·동영상만 표시 중",
                                 actionLabel = "접근 변경",
@@ -482,13 +489,16 @@ internal fun GalliPickApp(
                                         route.tool, state, vm, ::closeSubscreen, ::reviewStorageFiles,
                                         onOpenMedia, { subscreen = AppSubscreen.Tool(it) },
                                         backLabel = "${destination.title}로 돌아가기",
+                                        recovery = recovery,
                                     )
                                     AppSubscreen.StorageGoal -> StorageGoalScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
                                         onDuplicates = ::openDuplicates, onFolders = ::openFolderStorage,
+                                        recovery = recovery,
                                     )
                                     AppSubscreen.LargeVideoReview -> LargeVideoReviewScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
+                                        recovery = recovery,
                                     )
                                     AppSubscreen.CleanupHistory -> CleanupHistoryScreen(
                                         state = state, onRestore = onRestore, onRequestPermission = onRequestPermission,

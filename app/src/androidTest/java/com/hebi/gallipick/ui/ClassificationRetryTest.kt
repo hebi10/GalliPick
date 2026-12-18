@@ -1,0 +1,142 @@
+package com.hebi.gallipick.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hebi.gallipick.AppUiState
+import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.domain.*
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ClassificationRetryTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val photo = MediaItem(
+        uri = "content://test/photo/1", id = 1, volume = "external_primary", displayName = "KakaoTalk_1.jpg",
+        kind = MediaKind.PHOTO, mimeType = "image/jpeg", relativePath = "Pictures/", sizeBytes = 1024,
+        width = 100, height = 100, durationMs = 0, dateTakenMs = 1, dateAddedMs = 1, dateModifiedMs = 1,
+        volumeVersion = "v1",
+    )
+    private val initial = AppUiState(
+        access = MediaAccess.FULL, catalogReady = true, items = listOf(photo), ocrEntryCount = 1,
+    )
+
+    @Test fun classificationWaitsForRetryAndDropsSelectionAndPreviewOnReplacement() {
+        val loads = AtomicInteger()
+        val resume = CompletableDeferred<Unit>()
+        val source = PhotoOcrSource(flowOf(emptyList())) {
+            if (loads.incrementAndGet() == 1) error("read failed")
+            resume.await()
+            emptyList()
+        }
+        val state = mutableStateOf(initial)
+        var latest = initial
+        val cart = GalleryCart()
+        compose.setContent { GalliPickTheme {
+            SmartClassificationResults(state.value, storageOverview(state.value), source, cart,
+                latest = { latest }, openMedia = {}, showMessage = {}, ocrPanel = {})
+        } }
+        waitFor("분류 다시 계산")
+        compose.onNodeWithText("새로 담을 파일이 없습니다.").assertDoesNotExist()
+        assertEquals(1, loads.get())
+        compose.onNodeWithText("분류 다시 계산").performClick()
+        compose.onNodeWithText("분류 확인 중").assertExists()
+        compose.onNodeWithText("분류 다시 계산").assertDoesNotExist()
+        resume.complete(Unit)
+        waitFor(photo.displayName)
+        assertEquals(2, loads.get())
+        // The catalog can change after composition, just before the tap is delivered.
+        compose.runOnIdle { latest = initial.copy(items = listOf(photo.copy(volumeVersion = "v2"))) }
+        compose.onNodeWithContentDescription("${photo.displayName} 선택").performClick()
+        compose.onNodeWithText("담기", substring = true).assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(0, cart.files.size)
+            latest = initial
+        }
+        compose.onNodeWithContentDescription("${photo.displayName} 선택").performClick()
+        compose.onNodeWithText(photo.displayName).performClick()
+        compose.onNodeWithContentDescription("미리보기 닫기").assertExists()
+        compose.runOnIdle {
+            latest = initial.copy(items = listOf(photo.copy(volumeVersion = "v2", displayName = "new.jpg")))
+            state.value = latest
+        }
+        waitFor("새로 담을 파일이 없습니다.")
+        compose.onNodeWithContentDescription("미리보기 닫기").assertDoesNotExist()
+        compose.onNodeWithText(photo.displayName).assertDoesNotExist()
+        compose.onNodeWithText("담기", substring = true).assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(0, cart.files.size) }
+    }
+
+    @Test fun videoRetryStaysInRangeAndSuccessfulEmptyResultHasNoRetry() {
+        val runs = AtomicInteger()
+        val clips = (1L..2L).map {
+            photo.copy(id = it, uri = "content://test/video/$it", kind = MediaKind.VIDEO, durationMs = 3000)
+        }
+        val state = initial.copy(items = clips)
+        val cart = GalleryCart()
+        compose.setContent { GalliPickTheme {
+            RelatedMediaContent(state, storageOverview(state), cart, latest = { state }, back = {}, openMedia = {},
+                cart = {}, start = { error("unexpected analysis") }, pause = {}, resume = {},
+                comparePhotos = { error("unexpected photo comparison") },
+                compareVideos = { batch, _ ->
+                    assertEquals(clips, batch)
+                    if (runs.incrementAndGet() == 1) error("comparison failed")
+                    emptyList()
+                })
+        } }
+        compose.onNodeWithText("영상 분석 시작").performClick()
+        waitFor("영상 비교 다시 시도")
+        compose.onNodeWithText("중지").assertDoesNotExist()
+        compose.onNodeWithText("비교 후보 0쌍").assertDoesNotExist()
+        assertEquals(1, runs.get())
+        compose.onNodeWithText("영상 비교 다시 시도").performClick()
+        waitFor("비교 후보 0쌍")
+        compose.onNodeWithText("영상 비교 다시 시도").assertDoesNotExist()
+        assertEquals(2, runs.get())
+    }
+
+    @Test fun photoComparisonRetryDoesNotRestartAnalysisOrExposeRevokedFiles() {
+        val runs = AtomicInteger()
+        val second = photo.copy(id = 2, uri = "content://test/photo/2", displayName = "edited.jpg")
+        val state = mutableStateOf(initial.copy(items = listOf(photo, second),
+            photoAnalysis = PhotoAnalysisState(PhotoAnalysisPhase.FAILED)))
+        val cart = GalleryCart()
+        compose.setContent { GalliPickTheme {
+            RelatedMediaContent(state.value, storageOverview(state.value), cart, latest = { state.value },
+                back = {}, openMedia = {}, cart = {}, start = { error("unexpected analysis") },
+                pause = {}, resume = {}, compareVideos = { _, _ -> error("unexpected video comparison") },
+                comparePhotos = {
+                    if (runs.incrementAndGet() == 1) error("hash lookup failed")
+                    listOf(photo to second)
+                })
+        } }
+        compose.onNodeWithText("편집 전후 사진").performClick()
+        compose.onNodeWithText("사진 분석 다시 시도").assertExists()
+        assertEquals(0, runs.get())
+        compose.runOnIdle {
+            state.value = state.value.copy(photoAnalysis = PhotoAnalysisState(PhotoAnalysisPhase.COMPLETE))
+        }
+        waitFor("사진 비교 다시 시도")
+        compose.onNodeWithText("사진 비교 다시 시도").performClick()
+        waitFor("비교 후보 1쌍")
+        assertEquals(2, runs.get())
+        compose.runOnIdle { state.value = state.value.copy(access = MediaAccess.NONE) }
+        compose.onNodeWithText("비교 후보 1쌍").assertDoesNotExist()
+        compose.onNodeWithText("담기").assertDoesNotExist()
+        compose.onNodeWithText(photo.displayName).assertDoesNotExist()
+        assertEquals(2, runs.get())
+    }
+
+    private fun waitFor(text: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+}

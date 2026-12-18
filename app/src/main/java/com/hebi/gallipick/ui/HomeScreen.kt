@@ -76,9 +76,12 @@ internal fun HomeScreen(
         val wide = maxWidth >= 720.dp * fontScale
         val twoColumns = maxWidth >= 330.dp * fontScale
         val recent = remember(state.cleanupHistory) { state.cleanupHistory.maxByOrNull { it.occurredAtMs } }
-        val storage = rememberStorageOverview(state)
+        val storageLoad = rememberOverviewLoad(state)
+        val storage = storageLoad.value
         val compact = maxHeight < 520.dp * fontScale || maxWidth < 340.dp * fontScale
-        val nextAction = homeAction(state, storage, requestAccess, openPermissionSettings, onRefresh,
+        val nextAction = if (storageLoad.failed) {
+            HomeAction("정리 후보를 확인하지 못했어요", "다시 시도", storageLoad.retry, scene = GalliScene.ERROR)
+        } else homeAction(state, storage, requestAccess, openPermissionSettings, onRefresh,
             duplicates, onLargeVideos, browse)
         val mainCards: @Composable () -> Unit = {
             HomeStorageSummary(state, storage, requestAccess)
