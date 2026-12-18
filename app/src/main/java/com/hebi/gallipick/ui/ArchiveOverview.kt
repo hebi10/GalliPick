@@ -58,21 +58,30 @@ internal fun ArchiveSteps(canRead: Boolean, canReview: Boolean, mayUpload: Boole
             }
         }
         HorizontalDivider(color = Line)
-        ArchiveHeading("2단계 · 기기 사본 검토")
-        if (canReview) {
-            Text("클라우드 원본과 일치하는 기기 사본만 검토합니다. 이동 전 Android 승인이 필요합니다.",
-                style = MaterialTheme.typography.bodySmall, color = Muted)
-            ArchiveAction(CloudRoute.SPACE, onNavigate, Modifier.fillMaxWidth())
-        } else {
-            Text("보관함 읽기 권한을 확인한 뒤 기기 사본을 검토할 수 있습니다.",
-                style = MaterialTheme.typography.bodySmall, color = Muted)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val inline = canReview && maxWidth >= 320.dp * LocalDensity.current.fontScale
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ArchiveHeading("2단계 · 기기 사본 검토", Modifier.weight(1f))
+                    if (inline) ArchiveAction(CloudRoute.SPACE, onNavigate, Modifier)
+                }
+                if (canReview) {
+                    Text("클라우드 원본과 일치하는 기기 사본만 검토합니다. 이동 전 Android 승인이 필요합니다.",
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
+                    if (!inline) ArchiveAction(CloudRoute.SPACE, onNavigate, Modifier.fillMaxWidth())
+                } else {
+                    Text("보관함 읽기 권한을 확인한 뒤 기기 사본을 검토할 수 있습니다.",
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ArchiveHeading(text: String) {
-    Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = Ink)
+private fun ArchiveHeading(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = Ink)
 }
 
 @Composable

@@ -263,11 +263,13 @@ internal fun CloudScreen(
                     key(accountUid) { content(CloudRoute.OVERVIEW) }
                     if (access == CloudAccessState.SIGNED_IN && accountUid != null) {
                         val openLibrary = onOpenLibrary ?: { onNavigate(CloudRoute.LIBRARY) }
-                        CloudOverviewStorageCard(
-                            storageState,
-                            showLibraryStatus = configuredBackup != null && !canReadBackupCatalog,
-                            onRestore = openLibrary.takeIf { canReadBackupCatalog },
-                        )
+                        key(accountUid, namespace) {
+                            CloudOverviewStorageCard(
+                                storageState,
+                                showLibraryStatus = configuredBackup != null && !canReadBackupCatalog,
+                                onRestore = openLibrary.takeIf { canReadBackupCatalog },
+                            )
+                        }
                         if (backup != null) {
                             val grant = backup.accessFor(accountUid)
                             ArchiveSteps(

@@ -351,11 +351,13 @@ class ReferenceNavigationFlowTest {
 
         repeat(3) { visit ->
             tab("보관").performClick()
+            compose.onNodeWithContentDescription("저장공간 상세 내역").performScrollTo().performClick()
             compose.onNodeWithText("일반 보관함의 검증 항목 2개").performScrollTo().assertIsDisplayed()
             val cloudRefresh = compose.onNodeWithContentDescription("저장공간 사용량 새로고침")
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertEquals(filesRefresh, cloudRefresh)
             if (visit == 0) saveRefreshHeaderScreenshot("cloud-refresh-header", "저장공간 사용량 새로고침")
+            compose.onNodeWithContentDescription("저장공간 상세 내역").performScrollTo().performClick()
             tab("홈").performClick()
             compose.onNodeWithText("$used / $quota (20%)").performScrollTo().assertIsDisplayed()
         }
@@ -384,6 +386,7 @@ class ReferenceNavigationFlowTest {
         compose.onNodeWithText("$updated / $quota (30%)").performScrollTo().assertIsDisplayed()
         checking.assertDoesNotExist()
         tab("보관").performClick()
+        compose.onNodeWithContentDescription("저장공간 상세 내역").performScrollTo().performClick()
         compose.onNodeWithText("일반 보관함의 검증 항목 3개").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(2, storageReads.get()) }
         tab("홈").performClick()

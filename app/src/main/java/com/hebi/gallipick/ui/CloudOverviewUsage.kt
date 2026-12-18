@@ -5,19 +5,28 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -140,6 +149,8 @@ internal fun CloudOverviewStorageCard(
     }
     val (usage, checking, error, accessDenied, checkoutPreparing) = state
     val context = LocalContext.current
+    val hasUsage = !accessDenied && usage != null
+    var expanded by remember(hasUsage) { mutableStateOf(false) }
 
     CloudAccountCard {
         Row(
@@ -157,6 +168,18 @@ internal fun CloudOverviewStorageCard(
                     }
                 }
             }
+            if (hasUsage) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.heightIn(min = GalliUiMetrics.touchTarget).semantics {
+                        contentDescription = "저장공간 상세 내역"
+                        stateDescription = if (expanded) "펼쳐짐" else "접힘"
+                    },
+                ) {
+                    Text(if (expanded) "접기" else "상세", color = Primary)
+                    GalliIcon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = Primary)
+                }
+            }
         }
         when {
             accessDenied -> CloudStatusMessage(
@@ -168,7 +191,7 @@ internal fun CloudOverviewStorageCard(
                 if (confirmed && state.retention != null) {
                     CloudRetentionNotice(state.retention, onRestore)
                 }
-                CloudOverviewStorageDetails(usage, confirmed, state.lastCheckedAtMillis)
+                CloudOverviewStorageDetails(usage, confirmed, state.lastCheckedAtMillis, expanded)
                 when {
                     checking -> CloudStatusMessage("저장공간 사용량을 확인하는 중입니다.")
                     error != null -> CloudStatusMessage("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
@@ -241,7 +264,12 @@ internal fun RefreshPendingCloudStorage(connection: CloudAccountConnection?) {
 }
 
 @Composable
-private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Boolean, lastCheckedAtMillis: Long?) {
+private fun CloudOverviewStorageDetails(
+    usage: CloudOverviewUsage,
+    confirmed: Boolean,
+    lastCheckedAtMillis: Long?,
+    expanded: Boolean,
+) {
     val context = LocalContext.current
     val used = Formatter.formatShortFileSize(context, usage.usedBytes)
     val fraction = usage.usedFraction
@@ -258,11 +286,14 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Bo
         } else {
             Text("이용 중인 저장공간 요금제가 없습니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
+        usage.remainingBytes?.let { remaining ->
+            CloudUsageRow(
+                "남은 용량", Formatter.formatShortFileSize(context, remaining),
+                caution = confirmed && remaining == 0L,
+            )
+        }
         val breakdown = usage.breakdown
-        if (breakdown != null) {
-            CloudUsageRow("저장 완료", Formatter.formatShortFileSize(context, breakdown.verifiedBytes))
-            CloudUsageRow("업로드 예약", Formatter.formatShortFileSize(context, breakdown.reservedBytes))
-        } else {
+        if (breakdown == null) {
             if (usage.reportBreakdownStatus) {
                 Text("저장 완료 용량과 예약 용량을 아직 확인하지 못했습니다.", color = Muted,
                     style = MaterialTheme.typography.bodySmall)
@@ -271,11 +302,10 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Bo
                     style = MaterialTheme.typography.bodySmall)
             }
         }
-        usage.remainingBytes?.let { remaining ->
-            CloudUsageRow(
-                "남은 용량", Formatter.formatShortFileSize(context, remaining),
-                caution = confirmed && remaining == 0L,
-            )
+        if (!expanded) return@Column
+        if (breakdown != null) {
+            CloudUsageRow("저장 완료", Formatter.formatShortFileSize(context, breakdown.verifiedBytes))
+            CloudUsageRow("업로드 예약", Formatter.formatShortFileSize(context, breakdown.reservedBytes))
         }
         usage.verifiedMediaCount?.let { count ->
             val libraryStatus = if (confirmed && count == 0) {
