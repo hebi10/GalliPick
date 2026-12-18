@@ -820,8 +820,7 @@ private fun NavItem(destination: Destination, selected: Boolean, onClick: () -> 
     ) {
         Box(
             Modifier.size(width = 54.dp, height = if (compact) 24.dp else 34.dp)
-                .background(if (selected) SelectedContainer else Color.Transparent, RoundedCornerShape(GalliUiMetrics.navigationCorner))
-                .then(if (selected) Modifier.border(1.dp, Primary, RoundedCornerShape(GalliUiMetrics.navigationCorner)) else Modifier),
+                .background(if (selected) SelectedContainer else Color.Transparent, RoundedCornerShape(50)),
             contentAlignment = Alignment.Center,
         ) {
             GalliNavigationIcon(destination.icon, modifier = Modifier.size(

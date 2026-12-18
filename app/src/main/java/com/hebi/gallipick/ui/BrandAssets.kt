@@ -12,7 +12,7 @@ import com.hebi.gallipick.R
 
 // Keep the isolated mascot PNGs for expressive, content-specific states.
 internal enum class GalliScene {
-    ORGANIZE, SEARCH, PROTECT, COMPLETE, EMPTY,
+    ORGANIZE, SEARCH, PROTECT, COMPLETE, EMPTY, ERROR, BACKUP,
 }
 
 @Composable
@@ -24,6 +24,8 @@ internal fun GalliIllustration(scene: GalliScene, modifier: Modifier = Modifier)
         GalliScene.PROTECT -> if (dark) R.drawable.gp_cat_protect_mono_dark else R.drawable.gp_cat_protect_mono
         GalliScene.COMPLETE -> if (dark) R.drawable.gp_cat_complete_mono_dark else R.drawable.gp_cat_complete_mono
         GalliScene.EMPTY -> if (dark) R.drawable.gp_cat_empty_mono_dark else R.drawable.gp_cat_empty_mono
+        GalliScene.ERROR -> if (dark) R.drawable.gp_cat_error_mono_dark else R.drawable.gp_cat_error_mono
+        GalliScene.BACKUP -> if (dark) R.drawable.gp_cat_backup_mono_dark else R.drawable.gp_cat_backup_mono
     }
     Image(
         painter = painterResource(drawable),

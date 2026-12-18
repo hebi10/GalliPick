@@ -31,7 +31,7 @@ class GenerateStoreIcon {
         final BufferedImage icon = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB);
         final Graphics2D canvas = icon.createGraphics();
         try {
-            canvas.setColor(new Color(0xECEEF1));
+            canvas.setColor(new Color(0xE1F1E7));
             canvas.fillRect(0, 0, SIZE, SIZE);
             canvas.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             canvas.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);

@@ -16,7 +16,16 @@ class AppThemeContrastTest {
             assertContrast(palette.muted, palette.selectedContainer)
             assertContrast(palette.ink, palette.iconContainer)
             assertContrast(palette.muted, palette.iconContainer)
+        }
+    }
+
+    @Test fun primaryButtonsAndSelectionLabelsRemainReadableInBothThemes() {
+        for (palette in listOf(LightPalette, DarkPalette)) {
             assertContrast(palette.onPrimary, palette.primary)
+            assertContrast(palette.primary, palette.selectedContainer)
+            assertContrast(palette.primary, palette.background)
+            assertContrast(palette.primary, palette.surface)
+            assertContrast(palette.primary, palette.panel)
         }
     }
 

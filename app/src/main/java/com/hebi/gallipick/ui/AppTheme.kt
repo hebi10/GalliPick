@@ -32,12 +32,12 @@ internal data class GalliToneColors(
     val onContainer: Color,
 )
 
-// Stage 10-A: neutral colors; role names describe UI behavior, not former hues.
+// Green highlights actions and selections. Status messages use their own tones.
 internal val LightPalette = GalliPalette(
     ink = Color(0xFF1C1E21), muted = Color(0xFF5D6269), line = Color(0xFFDDE1E5),
     panel = Color(0xFFECEEF1), background = Color(0xFFF7F8FA), surface = Color.White,
-    selectedContainer = Color(0xFFECEEF1), iconContainer = Color(0xFFE8EAED),
-    primary = Color(0xFF23262B), onPrimary = Color.White,
+    selectedContainer = Color(0xFFE1F1E7), iconContainer = Color(0xFFE8EAED),
+    primary = Color(0xFF205F42), onPrimary = Color.White,
     safe = GalliToneColors(Color(0xFF41634B), Color.White, Color(0xFFE6EFE7), Color(0xFF36553F)),
     destructive = GalliToneColors(Color(0xFF944837), Color.White, Color(0xFFF8E8E1), Color(0xFF753B2D)),
     caution = GalliToneColors(Color(0xFF76510D), Color.White, Color(0xFFF9EDD2), Color(0xFF68470D)),
@@ -46,8 +46,8 @@ internal val LightPalette = GalliPalette(
 internal val DarkPalette = GalliPalette(
     ink = Color(0xFFF5F6F7), muted = Color(0xFFB1B6BD), line = Color(0xFF3B4046),
     panel = Color(0xFF292D31), background = Color(0xFF111315), surface = Color(0xFF1C1F22),
-    selectedContainer = Color(0xFF292D31), iconContainer = Color(0xFF34383D),
-    primary = Color(0xFFE7E9EC), onPrimary = Color(0xFF17191C),
+    selectedContainer = Color(0xFF1F382C), iconContainer = Color(0xFF34383D),
+    primary = Color(0xFF43C681), onPrimary = Color(0xFF10261B),
     safe = GalliToneColors(Color(0xFFAFC9B2), Color(0xFF1E3828), Color(0xFF223A2D), Color(0xFFC2DCC3)),
     destructive = GalliToneColors(Color(0xFFFFB6A5), Color(0xFF552013), Color(0xFF472A24), Color(0xFFFFDDD3)),
     caution = GalliToneColors(Color(0xFFE4BF75), Color(0xFF3C2C0B), Color(0xFF3F3115), Color(0xFFF4D697)),

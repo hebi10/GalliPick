@@ -120,7 +120,7 @@ class GalliDesignSystemTest {
                 }
             }
         }
-        val activeGlyph = 0x00E7E9EC
+        val activeGlyph = 0x0043C681
         val inactiveGlyph = 0x00B1B6BD
         for (destination in Destination.entries) {
             val node = compose.onNodeWithTag("dark-nav-${destination.title}").assertIsDisplayed()
@@ -168,11 +168,12 @@ class GalliDesignSystemTest {
                         val green = android.graphics.Color.green(pixel)
                         val blue = android.graphics.Color.blue(pixel)
                         if (red < 90 && green < 90 && blue < 90) darkStrokes++
-                        if (red > 240 && green > 235 && blue > 220) lightFace++
+                        if (red in 155..235 && green in 155..235 && blue in 155..235 &&
+                            maxOf(red, green, blue) - minOf(red, green, blue) < 20) lightFace++
                     }
                 }
                 assertTrue("$tag cat face must retain dark outline and details", darkStrokes > 24)
-                assertTrue("$tag cat face must retain a readable pale center", lightFace > 24)
+                assertTrue("$tag cat face must retain silver grey fur", lightFace > 24)
             } finally {
                 bitmap.recycle()
             }
@@ -295,7 +296,7 @@ class GalliDesignSystemTest {
             val bitmap = compose.onNodeWithTag("reference-tab-${destination.title}")
                 .assertIsDisplayed().captureToImage().asAndroidBitmap()
             try {
-                val expected = if (destination == Destination.HOME) 0x0023262B else 0x005D6269
+                val expected = if (destination == Destination.HOME) 0x00205F42 else 0x005D6269
                 val painted = countExactPixels(bitmap, expected)
                 assertTrue("${destination.title} light icon not visible", painted > 12)
                 assertTrue("${destination.title} light icon is a flat tile", painted < bitmap.width * bitmap.height * .72)
