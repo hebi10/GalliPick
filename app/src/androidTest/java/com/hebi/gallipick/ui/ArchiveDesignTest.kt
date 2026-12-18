@@ -56,13 +56,27 @@ class ArchiveDesignTest {
         compose.onNodeWithText("보관 테스트 계정").assertIsDisplayed()
         compose.onNodeWithText("저장공간 사용량").assertIsDisplayed()
         compose.onNodeWithContentDescription("저장공간 사용량 새로고침").assertIsEnabled()
-        compose.onNodeWithText("최근 확인 ", substring = true).assertExists()
-        compose.onNodeWithText("최근 확인 시각을 알 수 없습니다.").assertDoesNotExist()
+        compose.onNodeWithText("사용 합계").assertIsDisplayed()
+        compose.onNodeWithText("남은 용량").assertIsDisplayed()
+        compose.onNodeWithText("저장 완료").assertDoesNotExist()
+        compose.onNodeWithText("업로드 예약").assertDoesNotExist()
         compose.captureDesignEvidence("07-archive", dark)
 
         val copy = compose.onNodeWithText("1단계 · 원본 복사")
         val review = compose.onNodeWithText("2단계 · 기기 사본 검토")
         assertTrue(copy.getUnclippedBoundsInRoot().top < review.getUnclippedBoundsInRoot().top)
+        val details = compose.onNodeWithContentDescription("저장공간 상세 내역")
+        details.assertIsDisplayed().performClick()
+        compose.onNodeWithText("저장 완료").assertIsDisplayed()
+        compose.onNodeWithText("업로드 예약").assertIsDisplayed()
+        compose.onNodeWithText(Formatter.formatShortFileSize(compose.activity, 2_100_000_000L)).assertExists()
+        compose.onNodeWithText("일반 보관함의 검증 항목 312개").assertExists()
+        compose.onNodeWithText("최근 확인 ", substring = true).assertExists()
+        compose.onNodeWithText("최근 확인 시각을 알 수 없습니다.").assertDoesNotExist()
+        compose.captureDesignEvidence("07-archive-details", dark)
+        details.performClick()
+        compose.onNodeWithText("최근 확인 ", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("남은 용량").assertIsDisplayed()
         compose.onNodeWithText("원본 복사만으로는 기기 공간이 늘어나지 않습니다.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("cloud-route-BACKUP").performScrollTo().performClick()
         compose.onNodeWithText("원본 백업").assertIsDisplayed()
@@ -78,6 +92,8 @@ class ArchiveDesignTest {
         try {
             showArchive(nextPlan = nextPlan)
             compose.onNodeWithTag("cloud-route-SPACE").assertExists()
+            compose.onNodeWithContentDescription("저장공간 상세 내역").performScrollTo().performClick()
+            compose.onNodeWithText("업로드 예약").assertExists()
             compose.onNodeWithText("Google 계정 변경").performScrollTo().performClick()
             compose.onNodeWithText("다음 테스트 계정").assertIsDisplayed()
             assertPreviousAccountHidden()
@@ -88,6 +104,7 @@ class ArchiveDesignTest {
             val newUsage = Formatter.formatShortFileSize(compose.activity, 120_000_000L)
             compose.waitUntil(5_000) { compose.onAllNodesWithText(newUsage).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(newUsage).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("업로드 예약").assertDoesNotExist()
             compose.onNodeWithText(previousUsage()).assertDoesNotExist()
             compose.onNodeWithTag("cloud-route-SPACE").performScrollTo().assertIsEnabled()
         } finally {
@@ -210,6 +227,6 @@ class ArchiveDesignTest {
         compose.waitUntil(5_000) { connection.storageUsage.read.value?.refreshing == false }
         compose.onNodeWithText("archive@example.invalid").assertExists()
         compose.onNodeWithText(previousUsage()).assertExists()
-        compose.onNodeWithText(Formatter.formatShortFileSize(activity, 2_100_000_000L)).assertExists()
+        compose.onNodeWithText(Formatter.formatShortFileSize(activity, 2_100_000_000L)).assertDoesNotExist()
     }
 }
