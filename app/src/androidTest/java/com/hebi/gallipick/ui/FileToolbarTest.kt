@@ -25,6 +25,29 @@ import org.junit.runner.RunWith
 class FileToolbarTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun defaultFiltersAndActionsFitOnePhoneRowWithAutomaticSizeGrouping() {
+        val filter = mutableStateOf(MediaFilter(sortField = SortField.SIZE))
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.requiredSize(336.dp, 260.dp)) {
+                    FileToolbar(filter.value, emptyList(), { filter.value = it }, {}, {}, {},
+                        showSourceFilter = true, showSearch = false)
+                }
+            }
+        } }
+        val row = compose.onNodeWithContentDescription("파일 빠른 필터").getUnclippedBoundsInRoot()
+        assertTrue("Quick controls must fit in one row", row.bottom - row.top <= 52.dp)
+        listOf("files-kind-filter", "files-source-filter", "files-sort-size-desc").forEach { tag ->
+            compose.onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+        compose.onNodeWithTag("files-sort-size-desc").assertIsSelected()
+        compose.onNodeWithText("크기별 그룹").assertDoesNotExist()
+        compose.runOnIdle { filter.value = filter.value.copy(groupMode = FileGroupMode.FOLDER) }
+        compose.onNodeWithText("폴더별 그룹").assertIsDisplayed()
+        compose.onNodeWithText("조건 지우기").performClick()
+        compose.runOnIdle { assertEquals(MediaFilter(), filter.value) }
+    }
+
     @Test fun compactToolbarExposesSearchAndFilterRowWithoutHidingFiles() {
         val all = (0..40).map { media(it.toLong()) }
         val searchVisible = mutableStateOf(false)
