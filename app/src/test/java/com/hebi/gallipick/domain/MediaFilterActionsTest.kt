@@ -6,9 +6,16 @@ import org.junit.Test
 
 class MediaFilterActionsTest {
     @Test fun sizeSortingPreservesTheActiveSearchConditions() {
-        val filter = MediaFilter(kind = MediaKind.PHOTO, query = "trip", folder = "DCIM/Camera/", mimeType = "image/jpeg", minSizeBytes = 4096, favoritesOnly = true)
-        assertEquals(filter.copy(sortField = SortField.SIZE, sortDirection = SortDirection.ASCENDING),
-            MediaFilterActions.sort(filter, SortField.SIZE, SortDirection.ASCENDING))
+        val filter = MediaFilter(
+            kind = MediaKind.PHOTO, query = "trip", folder = "DCIM/Camera/", mimeType = "image/jpeg",
+            minSizeBytes = 4096, maxSizeBytes = 10_000_000, favoritesOnly = true,
+            dateField = DateField.ADDED, fromDateMs = 100, toDateMs = 500,
+            volume = "external_primary", deviceOnly = true, groupMode = FileGroupMode.FOLDER,
+        )
+        for (direction in SortDirection.entries) {
+            assertEquals(filter.copy(sortField = SortField.SIZE, sortDirection = direction),
+                MediaFilterActions.sort(filter, SortField.SIZE, direction))
+        }
     }
 
     @Test fun videoLengthSortingSwitchesTypeAndRemovesIncompatiblePhotoMime() {

@@ -3,6 +3,7 @@ package com.hebi.gallipick.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -20,9 +21,15 @@ import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppSettings
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.data.cloud.CloudOriginal
+import com.hebi.gallipick.data.cloud.GalleryEntry
+import com.hebi.gallipick.data.cloud.GalleryEntryKey
+import com.hebi.gallipick.data.cloud.GallerySourceFilter
+import com.hebi.gallipick.domain.FileGroupMode
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.SortField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -107,8 +114,52 @@ class ReferenceFilesFilterTest {
         compose.onNodeWithText("격자 보기").performClick()
         compose.onNodeWithText("sample-1.jpg").assertDoesNotExist()
         compose.onNodeWithContentDescription("sample-1.jpg").assertIsDisplayed()
+        val badge = compose.onNodeWithText("2 KB", useUnmergedTree = true)
+        badge.assertDoesNotExist()
+        compose.onNodeWithTag("files-sort-size-desc").performClick()
+        badge.assertIsDisplayed()
+        compose.onNodeWithContentDescription("sample-1.jpg").assertIsDisplayed()
         compose.runOnIdle { filter.value = MediaFilter(query = "sample-1") }
+        badge.assertDoesNotExist()
         compose.onNodeWithText("sample-1.jpg").assertIsDisplayed()
+    }
+
+    @Test fun unifiedGridShowsDeviceAndCloudSizesOnlyForSizeSorting() {
+        val local = media(1)
+        val cloud = CloudOriginal("video", "cloud.mp4", "video/mp4", 3L shl 20,
+            "c".repeat(64), 1L, durationMs = 93_000L)
+        val entries = listOf(
+            GalleryEntry(GalleryEntryKey.Cloud("user", cloud.uploadId), cloud = cloud),
+            GalleryEntry(GalleryEntryKey.Device(local.uri), device = local),
+        )
+        val filter = mutableStateOf(MediaFilter(sortField = SortField.SIZE))
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                Box(Modifier.requiredSize(320.dp, 320.dp)) {
+                    UnifiedFilesList(
+                        entries, filter.value, GallerySourceFilter.ALL, gridView = true, wide = false,
+                        availableWidth = 320.dp, gridState = rememberLazyGridState(), selected = emptySet(),
+                        selectionMode = false, toggleDevice = {}, openEntry = {}, autoLoadThumbnails = false,
+                        dragSelectionSession = null, addSelected = {},
+                    )
+                }
+            }
+        } }
+        val deviceSize = compose.onNodeWithText("2 KB", useUnmergedTree = true)
+        val cloudSize = compose.onNodeWithText("3.0 MB", useUnmergedTree = true)
+        val duration = compose.onNodeWithText(durationLabel(93_000L), useUnmergedTree = true)
+        deviceSize.assertIsDisplayed()
+        cloudSize.assertIsDisplayed()
+        duration.assertIsDisplayed()
+        compose.runOnIdle { filter.value = filter.value.copy(groupMode = FileGroupMode.NONE) }
+        deviceSize.assertIsDisplayed()
+        cloudSize.assertIsDisplayed()
+        compose.runOnIdle { filter.value = filter.value.copy(sortField = SortField.NAME) }
+        deviceSize.assertDoesNotExist()
+        cloudSize.assertDoesNotExist()
+        duration.assertIsDisplayed()
+        compose.onNodeWithContentDescription(cloud.displayName).assertHasClickAction()
+        compose.onNodeWithContentDescription(local.displayName).assertHasClickAction()
     }
 
     @Test fun fileSearchStartsClosedAndUsesTheHeaderButton() {

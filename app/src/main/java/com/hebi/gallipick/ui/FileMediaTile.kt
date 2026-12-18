@@ -19,6 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -157,23 +159,26 @@ internal fun MediaTile(
                 }
                 if (showSelection) SelectionIndicator(selected, selectable,
                     Modifier.align(Alignment.TopStart).padding(4.dp).testTag("grid-selection-indicator"))
-                if (hasCloudOriginal) CloudFileBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
-                if (item.kind == MediaKind.VIDEO) {
-                    Text(durationLabel(item.durationMs), color = MaterialTheme.colorScheme.onPrimary,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                            .background(Ink, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp))
+                if (item.isFavorite || item.isProtected || hasCloudOriginal) {
+                    Row(
+                        Modifier.align(Alignment.TopEnd).padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (item.isFavorite || item.isProtected) {
+                            GalliIcon(
+                                if (item.isProtected) Icons.Outlined.Shield else Icons.Outlined.Star,
+                                if (item.isProtected) "보호됨" else "즐겨찾기",
+                                tint = Color.White,
+                                modifier = Modifier.thumbnailBadge().padding(4.dp).size(16.dp),
+                            )
+                        }
+                        if (hasCloudOriginal) CloudFileBadge()
+                    }
                 }
-                if (item.isFavorite || item.isProtected) {
-                    GalliIcon(
-                        if (item.isFavorite) Icons.Outlined.Star else Icons.Outlined.Shield,
-                        if (item.isFavorite) "즐겨찾기" else "보호됨",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
-                            .background(Ink, RoundedCornerShape(8.dp)).padding(4.dp).size(16.dp),
-                    )
-                }
+                FileGridMetadata(
+                    sizeBytes = item.sizeBytes.takeIf { sortField == SortField.SIZE },
+                    durationMs = item.durationMs.takeIf { item.kind == MediaKind.VIDEO },
+                )
             }
             if (showGridName) {
                 Text(item.displayName, style = if (tabletGrid) MaterialTheme.typography.bodySmall
@@ -186,6 +191,38 @@ internal fun MediaTile(
                     style = MaterialTheme.typography.labelSmall, color = Muted,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+        }
+    }
+}
+
+private fun Modifier.thumbnailBadge(): Modifier =
+    background(Color.Black.copy(alpha = .76f), RoundedCornerShape(GalliUiMetrics.buttonCorner))
+
+@Composable
+internal fun BoxScope.FileGridMetadata(sizeBytes: Long?, durationMs: Long?) {
+    if (sizeBytes == null && durationMs == null) return
+    val badge = Modifier.thumbnailBadge().padding(horizontal = 4.dp, vertical = 2.dp)
+    Layout(
+        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(4.dp),
+        content = {
+            if (sizeBytes != null) Text(bytesLabel(sizeBytes), modifier = badge, color = Color.White,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            if (durationMs != null) Text(durationLabel(durationMs), modifier = badge, color = Color.White,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        },
+    ) { labels, constraints ->
+        val loose = constraints.copy(minWidth = 0)
+        val size = if (sizeBytes != null) labels.first().measure(loose) else null
+        val duration = if (durationMs != null) labels.last().measure(loose) else null
+        val width = constraints.maxWidth
+        val gap = 4.dp.roundToPx()
+        // Keep size at the bottom start, moving the duration up only when both labels cannot fit.
+        val height = if (size != null && duration != null && size.width + gap + duration.width > width) {
+            size.height + gap + duration.height
+        } else maxOf(size?.height ?: 0, duration?.height ?: 0)
+        layout(width, height) {
+            size?.placeRelative(0, height - size.height)
+            duration?.placeRelative(width - duration.width, 0)
         }
     }
 }

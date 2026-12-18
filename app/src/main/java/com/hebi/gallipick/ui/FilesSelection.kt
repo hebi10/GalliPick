@@ -1,18 +1,73 @@
 package com.hebi.gallipick.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.SelectionPolicy
+import com.hebi.gallipick.AppThemeMode
+import com.hebi.gallipick.AppUiState
+
+internal data class CartReceipt(val added: Int, val requested: Int, val remaining: Set<String>)
+
+@Composable
+internal fun CartNotice(
+    receipt: CartReceipt,
+    cart: GalleryCart,
+    state: AppUiState,
+    onClose: () -> Unit,
+    open: () -> Unit,
+) {
+    val overview = rememberStorageOverview(state)
+    val available = remember(overview, cart.files) { overview?.let { retainedCart(cart.files, it.eligible).size } }
+    val total = cart.files.size
+    val status = when {
+        receipt.added == receipt.requested -> "${receipt.added}개 담음"
+        receipt.added > 0 -> "${receipt.requested}개 중 ${receipt.added}개 담음"
+        total == SelectionPolicy.MAX_SELECTION_SIZE -> "장바구니가 가득 찼어요"
+        else -> "이미 담은 파일이에요"
+    }
+    GalliPickTheme(AppThemeMode.DARK) {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp).galliCardSurface(AppSurface)
+                .heightIn(max = 172.dp).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 4.dp),
+        ) {
+            val stacked = maxWidth < 340.dp * LocalDensity.current.fontScale
+            Column(Modifier.padding(vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
+                        Text(status, color = Ink, style = MaterialTheme.typography.titleSmall)
+                        val checked = available?.let { "이동 검토 가능 ${it}개" } ?: "이동 대상 확인 중"
+                        Text("총 ${total}개 · $checked", color = Ink, style = MaterialTheme.typography.bodySmall)
+                        if (receipt.added < receipt.requested && total == SelectionPolicy.MAX_SELECTION_SIZE) {
+                            Text("최대 ${SelectionPolicy.MAX_SELECTION_SIZE}개까지 담을 수 있어요.", color = Muted,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("이번 실행 동안만 보관합니다", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!stacked) ActionButton("장바구니 보기", open, filled = true)
+                    IconAction("장바구니 안내 닫기", Icons.Outlined.Close, onClick = onClose)
+                }
+                if (stacked) ActionButton("장바구니 보기", open, Modifier.fillMaxWidth().padding(end = 8.dp), filled = true)
+            }
+        }
+    }
+}
 
 @Composable
 internal fun FilesFooterSummary(

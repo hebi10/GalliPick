@@ -2,6 +2,10 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/FilesScreen.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/FileToolbar.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/FileMediaTile.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/GalleryTools.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/HomeScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/CleanupScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/AppUi.kt'
@@ -40,6 +44,10 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.ReferenceFilesFilterTest#unifiedGridShowsDeviceAndCloudSizesOnlyForSizeSorting,
+        com.hebi.gallipick.ui.FilesDesignTest,
+        com.hebi.gallipick.ui.AdaptiveFilterTest#largestFirstFitsLargeTextAndPreservesSearchAndCloudLocation,
+        com.hebi.gallipick.ui.CartReviewTest,
         com.hebi.gallipick.MediaIntegrationTest#protectionSurvivesRefreshAndCacheClear,
         com.hebi.gallipick.ui.AdPlacementPreviewTest,
         com.hebi.gallipick.ui.ReferenceHomeScreenTest#homeFourReferenceTilesUseExistingFeaturesAndHonestFilters,

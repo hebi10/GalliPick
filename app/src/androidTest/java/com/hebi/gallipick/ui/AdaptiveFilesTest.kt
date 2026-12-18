@@ -15,6 +15,7 @@ import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.SortField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,6 +25,43 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AdaptiveFilesTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun protectedVideoKeepsSizeDurationAndStatusBadgesSeparateAtLargeText() {
+        val video = media(1).copy(
+            displayName = "보호 중인 영상.mp4", kind = MediaKind.VIDEO, mimeType = "video/mp4",
+            sizeBytes = 987L shl 20, durationMs = 4_321_000, isProtected = true,
+        )
+        val width = mutableStateOf(144.dp)
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1.6f)) {
+                Box(Modifier.requiredSize(width.value, width.value)) {
+                    MediaTile(video, false, {}, {}, SortField.SIZE, selectionMode = true, hasCloudOriginal = true)
+                }
+            }
+        } }
+        val tile = compose.onNodeWithContentDescription(video.displayName)
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("${video.displayName} 선택").assertDoesNotExist()
+        val lock = compose.onNodeWithTag("grid-selection-indicator", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val shield = compose.onNodeWithContentDescription("보호됨", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val cloud = compose.onNodeWithContentDescription("클라우드에 보관됨", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val size = compose.onNodeWithText("987.0 MB", useUnmergedTree = true)
+        val duration = compose.onNodeWithText(durationLabel(video.durationMs), useUnmergedTree = true)
+        val narrowSize = size.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val narrowDuration = duration.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(lock.right < shield.left && shield.right < cloud.left)
+        assertTrue(maxOf(lock.bottom, shield.bottom, cloud.bottom) < narrowDuration.top)
+        assertTrue(narrowDuration.bottom < narrowSize.top)
+        assertTrue(narrowSize.left < tile.center.x && narrowSize.bottom <= tile.bottom)
+        compose.runOnIdle { width.value = 300.dp }
+        val wideSize = size.fetchSemanticsNode().boundsInRoot
+        val wideDuration = duration.fetchSemanticsNode().boundsInRoot
+        assertTrue(wideSize.right < wideDuration.left)
+        assertEquals(wideSize.bottom, wideDuration.bottom, 1f)
+    }
 
     @Test fun wideFilesOpenFullscreenGalleryAndReturnToTheFullList() {
         val items = (1L..8L).map(::media)

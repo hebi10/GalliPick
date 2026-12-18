@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
@@ -34,6 +35,9 @@ import java.util.Calendar
 internal enum class FileSearchMode(val label: String) {
     FILES("파일명·폴더"), OCR("사진 속 글자"),
 }
+
+private val MediaFilter.largestFirst: Boolean
+    get() = sortField == SortField.SIZE && sortDirection == SortDirection.DESCENDING
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,6 +60,7 @@ internal fun FileToolbar(
     showSearch: Boolean = true,
     onStartSelection: (() -> Unit)? = null,
     onClearConditions: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
 ) {
     var menu by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
@@ -276,6 +281,28 @@ internal fun FileToolbar(
                     }
                 }
             }
+            FilterChip(
+                selected = filter.largestFirst,
+                enabled = !selectionMode,
+                onClick = {
+                    if (filter.largestFirst) advanced()
+                    else change(MediaFilterActions.sort(filter, SortField.SIZE, SortDirection.DESCENDING))
+                },
+                modifier = Modifier.testTag("files-sort-size-desc").heightIn(min = GalliUiMetrics.touchTarget)
+                    .semantics {
+                        if (selectionMode) stateDescription = "파일 선택 중에는 정렬을 변경할 수 없습니다"
+                        else if (filter.largestFirst) onClick(label = "정렬 옵션 열기", action = null)
+                    },
+                label = { Text("용량 큰 순") },
+                leadingIcon = if (filter.largestFirst) {
+                    { GalliIcon(Icons.Outlined.Check, null, Modifier.size(FilterChipDefaults.IconSize),
+                        tint = LocalContentColor.current) }
+                } else null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = AppSurface, selectedContainerColor = SelectedContainer,
+                    selectedLeadingIconColor = Primary,
+                ),
+            )
             if (showLocation) {
                 Box {
                     ToolbarChoice(
@@ -385,8 +412,10 @@ internal fun CleanupCategory.label(): String = when (this) {
 private fun activeFileConditions(filter: MediaFilter, query: String): String = buildList {
     filter.category?.let { add(it.label()) }
     if (filter.volume.isNotEmpty()) add(storageVolumeLabel(filter.volume))
-    if (filter.groupMode != FileGroupMode.AUTO) add("${fileGroupModeLabel(filter.groupMode)} 그룹")
-    if (filter.sortField != SortField.CAPTURED || filter.sortDirection != SortDirection.DESCENDING) {
+    if (filter.groupMode != FileGroupMode.AUTO || filter.largestFirst) {
+        add("${fileGroupModeLabel(FileSections.mode(filter))} 그룹")
+    }
+    if (!filter.largestFirst && (filter.sortField != SortField.CAPTURED || filter.sortDirection != SortDirection.DESCENDING)) {
         add(sortChoiceLabel(filter))
     }
     if (query.isNotBlank()) add("검색어 ‘${query.trim()}’")
