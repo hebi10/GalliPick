@@ -92,13 +92,14 @@ internal fun GalleryToolScreen(
     review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, navigate: (GalleryTool) -> Unit,
     backLabel: String = "정리로 돌아가기",
     recovery: CatalogRecovery = CatalogRecovery(),
+    exit: ToolExitGuard,
 ) {
     val cart = vm.galleryCart
     if (tool == GalleryTool.RULES) {
         CleanupExclusionScreen(state, back) { vm.clearSelection(); vm.refresh() }
         return
     }
-    if (tool != GalleryTool.BACKUP && tool != GalleryTool.REPORT &&
+    if (tool != GalleryTool.BACKUP && tool != GalleryTool.COMPRESS && tool != GalleryTool.REPORT &&
         state.catalogAvailability != MediaCatalogAvailability.READY) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             ToolHeader(tool.label, back, backLabel)
@@ -109,9 +110,9 @@ internal fun GalleryToolScreen(
     when (tool) {
         GalleryTool.CART -> CartScreen(cart, state, back, review, openMedia, backLabel)
         GalleryTool.RULES -> Unit
-        GalleryTool.BACKUP -> OriginalBackupScreen(state, vm, back, openMedia, recovery, backLabel)
+        GalleryTool.BACKUP -> OriginalBackupScreen(state, vm, back, openMedia, recovery, backLabel, exit)
         GalleryTool.REPORT -> StorageReportScreen(state, vm, back)
-        GalleryTool.COMPRESS -> CompressionScreen(state, vm, back, openMedia)
+        GalleryTool.COMPRESS -> CompressionScreen(state, vm, back, openMedia, exit, recovery)
         GalleryTool.RELATED, GalleryTool.CLASSIFY, GalleryTool.SWIPE -> {
             val load = rememberOverviewLoad(state)
             val snapshot = load.value
