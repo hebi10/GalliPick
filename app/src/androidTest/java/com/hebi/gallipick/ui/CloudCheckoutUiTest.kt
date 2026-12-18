@@ -205,11 +205,26 @@ class CloudCheckoutUiTest {
 
     @Test
     fun activePlanUpgradeUsesTheReplacementAction() {
-        val billing = FakeBillingSession(hasCurrentCloudPlan = true)
-        showJourney(billing, signedIn = true)
-        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        compose.onNode(tab and hasText("보관")).performClick()
-        compose.onNodeWithText("요금제·결제").performScrollTo().performClick()
+        val loading = CompletableDeferred<Unit>()
+        val billing = FakeBillingSession(hasCurrentCloudPlan = true, loadGate = loading)
+        showJourney(billing, signedIn = true, adRemovalSalesEnabled = false)
+        openCloudBilling()
+        val spinner = compose.onNodeWithContentDescription("구독 정보 확인 중")
+        try {
+            spinner.assertIsDisplayed()
+            compose.onNodeWithText("조회 중", substring = true).assertDoesNotExist()
+            planChoice("10 GB").assertDoesNotExist()
+            planChoice("50 GB").assertDoesNotExist()
+            billingCta().assertDoesNotExist()
+            compose.onNodeWithText("구매 복구").assertDoesNotExist()
+            compose.captureDesignEvidence("billing-loading", dark = false)
+        } finally {
+            loading.complete(Unit)
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("cloud-billing-cta").fetchSemanticsNodes().isNotEmpty() }
+        spinner.assertDoesNotExist()
+        compose.onNodeWithText("내 구독").assertIsDisplayed()
+        compose.captureDesignEvidence("billing-upgrade", dark = false)
         compose.onNodeWithText("월간 결제").performScrollTo().assertIsDisplayed()
         planChoice("연간").assertDoesNotExist()
         val option = planChoice("50 GB")
@@ -225,6 +240,23 @@ class CloudCheckoutUiTest {
             assertEquals(0, billing.checkoutCount)
         }
         option.performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun activeSubscriberWithoutAChangeOfferGetsGuidanceAndNoNewCheckout() {
+        val billing = FakeBillingSession(hasCurrentCloudPlan = true, hasOffers = false)
+        showJourney(billing, signedIn = true, adRemovalSalesEnabled = false)
+        openCloudBilling()
+        compose.onNodeWithText("내 구독").assertIsDisplayed()
+        compose.onNodeWithText("지금은 변경 가능한 요금제가 없어요.", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        billingCta().assertDoesNotExist()
+        planChoice("50 GB").assertDoesNotExist()
+        compose.onNodeWithText("구독 정보 새로고침").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, billing.checkoutCount)
+            assertEquals(0, billing.replacementCount)
+        }
     }
 
     @Test
@@ -666,6 +698,7 @@ class CloudCheckoutUiTest {
         private val includeExtraPlans: Boolean = false,
         cloudCheckoutAllowed: Boolean = true,
         private val loadFailure: CloudBackupException? = null,
+        private val loadGate: CompletableDeferred<Unit>? = null,
     ) : CloudBillingSession {
         private val product = CloudBillingProduct("gallipick_cloud_10gb", "monthly", 10_000_000_000L)
         private val annual = product.copy(basePlanId = "annual")
@@ -724,6 +757,7 @@ class CloudCheckoutUiTest {
         override suspend fun loadPlan(): CloudBillingPlan = serverPlan
 
         override suspend fun load(): CloudBillingSnapshot {
+            loadGate?.await()
             loadFailure?.let { throw it }
             return CloudBillingSnapshot(
                 serverPlan,
@@ -733,7 +767,7 @@ class CloudCheckoutUiTest {
                 ) + extraOffers,
                 notice = loadNotice ?: CloudBillingNotice.PENDING.takeIf { pendingPurchase },
                 replacementOffers = listOf(replacementOffer).filter {
-                    (hasCurrentCloudPlan || restoredCloudPurchase) &&
+                    hasOffers && (hasCurrentCloudPlan || restoredCloudPurchase) &&
                         serverPlan.activeProductId == product.productId && serverPlan.activeBasePlanId == "monthly"
                 },
             )

@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -271,6 +274,18 @@ private fun CloudBillingControls(
             }
         }
     }
+    if (busy && snapshot == null && !checkingPayment && pendingReplacement == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                modifier = Modifier.semantics {
+                    contentDescription = "구독 정보 확인 중"
+                    liveRegion = LiveRegionMode.Polite
+                },
+                color = Primary,
+            )
+        }
+        return
+    }
     val plan = snapshot?.plan
     val nowMillis = System.currentTimeMillis()
     val verifiedCloudProductId = plan?.activeCloudProductId(nowMillis)
@@ -461,6 +476,10 @@ private fun CloudBillingControls(
                             }
                         }
                     }
+                } else if (verifiedCloudProductId != null && plan?.scheduledReplacement == null && !priceCheckFailed) {
+                    CloudStatusMessage(
+                        "지금은 변경 가능한 요금제가 없어요. 결제한 Google Play 계정과 자동 갱신 상태를 확인한 뒤 구독 정보를 새로고침해 주세요.",
+                    )
                 }
             }
 
