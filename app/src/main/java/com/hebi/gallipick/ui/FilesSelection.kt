@@ -25,6 +25,12 @@ import com.hebi.gallipick.AppUiState
 
 internal data class CartReceipt(val added: Int, val requested: Int, val remaining: Set<String>)
 
+internal class FileSectionSelection(
+    val selected: Set<String>,
+    val remove: (Set<String>) -> Unit,
+    val add: (List<MediaItem>) -> Unit,
+)
+
 @Composable
 internal fun CartNotice(
     receipt: CartReceipt,
@@ -139,6 +145,11 @@ internal fun SelectionBar(
                 ActionButton("클라우드", uploadToCloud, Modifier.weight(1f).fillMaxHeight(), enabled = cloudUploadEnabled)
             }
             ActionButton("휴지통", trash, Modifier.weight(1f).fillMaxHeight(), filled = true)
+        }
+        if (selected.size == SelectionPolicy.MAX_SELECTION_SIZE) {
+            Text("한 번에 최대 ${SelectionPolicy.MAX_SELECTION_SIZE}개까지 선택할 수 있습니다.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = Ink, style = MaterialTheme.typography.bodySmall)
         }
         Text("즐겨찾기·보호 파일 제외 · 휴지통 이동 전 Android 확인", color = Muted, style = MaterialTheme.typography.labelSmall)
         if (clearOnSearchChange) Text("검색 조건이나 저장 위치를 바꾸면 해제됩니다.",

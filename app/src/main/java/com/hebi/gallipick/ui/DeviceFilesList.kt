@@ -38,6 +38,7 @@ internal fun DeviceFilesList(
     actions: FilesScreenActions,
     selectedUris: Set<String>,
     selectionMode: Boolean,
+    sectionSelection: FileSectionSelection?,
     dragSelectionSession: Any,
     backedUpDeviceUris: Set<String>,
     showOcrText: Boolean,
@@ -70,8 +71,7 @@ internal fun DeviceFilesList(
             if (fileSections.isNotEmpty()) {
                 fileSections.forEach { group ->
                     item(key = "section:${group.title}", span = { GridItemSpan(maxLineSpan) }) {
-                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
-                            group.isDate && group.items.any { it.dateTakenMs <= 0 && it.dateAddedMs > 0 })
+                        FileSectionHeader(group, dateField, sectionSelection) { it }
                     }
                     items(group.items, key = { it.uri }) { item ->
                         MediaTile(item, item.uri in selectedUris,
@@ -111,8 +111,7 @@ internal fun DeviceFilesList(
             if (fileSections.isNotEmpty()) {
                 fileSections.forEach { group ->
                     item(key = "section:${group.title}") {
-                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
-                            group.isDate && group.items.any { it.dateTakenMs <= 0 && it.dateAddedMs > 0 })
+                        FileSectionHeader(group, dateField, sectionSelection) { it }
                     }
                     listItems(group.items, key = { it.uri }) { item ->
                         MediaTile(item, item.uri in selectedUris,
