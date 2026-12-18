@@ -121,6 +121,7 @@ internal fun CloudScreen(
     onOverviewVisible: (Boolean) -> Unit = {},
     showCloudPlans: Boolean = false,
     onOpenLibrary: (() -> Unit)? = null,
+    onExternalBackup: (() -> Unit)? = null,
     content: @Composable (CloudRoute) -> Unit,
 ) {
     val account by connection.session.account.collectAsStateWithLifecycle()
@@ -131,6 +132,7 @@ internal fun CloudScreen(
     val observation = configuredBackup?.collectAsStateWithLifecycle()?.value?.takeIf { it.uid == account?.uid }
     val backup = connection.backup.takeIf { configuredBackup == null || observation != null }
     val canReadBackupCatalog = backup != null && observation?.mayReadCatalog != false
+    val canReview = canReadBackupCatalog && account?.uid?.let { connection.canReviewCloudSpace(it) } == true
     val namespace = observation?.access?.namespace
     var requestedRoute by rememberSaveable(account?.uid) { mutableStateOf(CloudRoute.OVERVIEW) }
     var checkoutUid by rememberSaveable { mutableStateOf<String?>(null) }
@@ -158,12 +160,16 @@ internal fun CloudScreen(
         else -> cloudVisibleRoute(requestedRoute, access)
     }
     val route = when (requested) {
-        CloudRoute.LIBRARY, CloudRoute.SPACE ->
+        CloudRoute.SPACE -> if (canReview) requested else CloudRoute.OVERVIEW
+        CloudRoute.LIBRARY ->
             if (canReadBackupCatalog) requested else CloudRoute.OVERVIEW
         CloudRoute.BACKUP, CloudRoute.AUTO_BACKUP ->
             if (backup != null) requested else CloudRoute.OVERVIEW
         CloudRoute.SECRET -> if (showSecretCloud) requested else CloudRoute.OVERVIEW
         else -> requested
+    }
+    LaunchedEffect(requested, route) {
+        if (requested == CloudRoute.SPACE && route == CloudRoute.OVERVIEW) requestedRoute = CloudRoute.OVERVIEW
     }
     val onBack = onBackFromCheckout ?: {
         checkoutUid = null
@@ -205,7 +211,7 @@ internal fun CloudScreen(
     val overview = route == CloudRoute.OVERVIEW
     val storageUid = accountUid?.takeIf { overview && access == CloudAccessState.SIGNED_IN }
     val storageState = storageUid?.let { observeCloudOverviewStorage(connection, it) }
-    val routeScroll = key(route) { rememberScrollState() }
+    val routeScroll = key(accountUid, route) { rememberScrollState() }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (overview) {
             GalliTabHeader(route.title) {
@@ -228,11 +234,17 @@ internal fun CloudScreen(
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                ArchiveNotice()
             } else {
                 CloudHeader(route, onBack)
             }
             if ((route == CloudRoute.OVERVIEW || route == CloudRoute.LIBRARY) && access == CloudAccessState.SIGNED_IN) {
                 CloudManualUploadNotice(manualUpload)
+            }
+            val onNavigate: (CloudRoute) -> Unit = {
+                checkoutUid = if (it == CloudRoute.BILLING) accountUid else null
+                checkoutSignInPending = it == CloudRoute.BILLING && access == CloudAccessState.SIGNED_OUT
+                requestedRoute = if (it == CloudRoute.BILLING) CloudRoute.OVERVIEW else it
             }
             when {
                 access == CloudAccessState.CHOOSING_ACCOUNT || access == CloudAccessState.SIGNING_OUT ->
@@ -246,47 +258,38 @@ internal fun CloudScreen(
                         if (access == CloudAccessState.SIGNED_IN) CloudAccountDeletionButton(connection)
                     }
                 }
-                route != CloudRoute.OVERVIEW -> key(namespace) { content(route) }
+                route != CloudRoute.OVERVIEW -> key(accountUid, namespace) { content(route) }
                 else -> {
-                    val onNavigate: (CloudRoute) -> Unit = {
-                        checkoutUid = if (it == CloudRoute.BILLING) accountUid else null
-                        checkoutSignInPending = it == CloudRoute.BILLING && access == CloudAccessState.SIGNED_OUT
-                        requestedRoute = if (it == CloudRoute.BILLING) CloudRoute.OVERVIEW else it
-                    }
-                    val billingAvailable = connection.billing != null
-                    if (access == CloudAccessState.SIGNED_IN) {
-                        content(CloudRoute.OVERVIEW)
+                    key(accountUid) { content(CloudRoute.OVERVIEW) }
+                    if (access == CloudAccessState.SIGNED_IN && accountUid != null) {
                         val openLibrary = onOpenLibrary ?: { onNavigate(CloudRoute.LIBRARY) }
                         CloudOverviewStorageCard(
                             storageState,
                             showLibraryStatus = configuredBackup != null && !canReadBackupCatalog,
                             onRestore = openLibrary.takeIf { canReadBackupCatalog },
                         )
-                        if (canReadBackupCatalog) {
-                            CloudActionGroup(CloudRoute.LIBRARY) { openLibrary() }
-                        }
-                        if (billingAvailable) {
-                            CloudActionGroup(CloudRoute.BILLING, onNavigate = onNavigate)
-                        } else {
-                            CloudBillingOverviewNotice("이 빌드에서는 결제 기능을 사용할 수 없습니다.")
-                        }
                         if (backup != null) {
-                            if (canReadBackupCatalog) {
-                                CloudActionGroup(CloudRoute.BACKUP, CloudRoute.AUTO_BACKUP, CloudRoute.SPACE, onNavigate = onNavigate)
-                            } else {
-                                CloudActionGroup(CloudRoute.BACKUP, CloudRoute.AUTO_BACKUP, onNavigate = onNavigate)
-                            }
+                            val grant = backup.accessFor(accountUid)
+                            ArchiveSteps(
+                                canRead = canReadBackupCatalog,
+                                canReview = canReview,
+                                mayUpload = when {
+                                    observation?.checkFailure != null || grant == null -> null
+                                    else -> grant.allowsManualUpload(System.currentTimeMillis())
+                                },
+                                onNavigate = onNavigate,
+                            )
                         }
+                        if (canReadBackupCatalog) CloudActionGroup(CloudRoute.LIBRARY) { openLibrary() }
                         if (showSecretCloud) CloudActionGroup(CloudRoute.SECRET, onNavigate = onNavigate)
-                    } else if (access == CloudAccessState.SIGNED_OUT) {
-                        content(CloudRoute.OVERVIEW)
-                        if (billingAvailable) CloudActionGroup(CloudRoute.BILLING, onNavigate = onNavigate)
-                        else CloudBillingOverviewNotice("이 빌드에서는 결제 기능을 사용할 수 없습니다.")
-                    }
-                    if (access == CloudAccessState.SIGNED_IN || access == CloudAccessState.SIGNED_OUT) {
-                        CloudActionGroup(CloudRoute.ACCOUNT_MANAGEMENT, onNavigate = onNavigate)
                     }
                 }
+            }
+            if (overview && onExternalBackup != null) ExternalBackupCard(onExternalBackup)
+            if (overview && (access == CloudAccessState.SIGNED_IN || access == CloudAccessState.SIGNED_OUT)) {
+                if (connection.billing != null) CloudActionGroup(CloudRoute.BILLING, onNavigate = onNavigate)
+                else CloudBillingOverviewNotice("이 빌드에서는 결제 기능을 사용할 수 없습니다.")
+                CloudActionGroup(CloudRoute.ACCOUNT_MANAGEMENT, onNavigate = onNavigate)
             }
         }
     }

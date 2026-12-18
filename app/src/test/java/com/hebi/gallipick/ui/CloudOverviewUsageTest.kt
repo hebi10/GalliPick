@@ -80,6 +80,16 @@ class CloudOverviewUsageTest {
     }
 
     @Test
+    fun includesBothVerifiedAndReservedBytesInTheReportedTotal() {
+        val plan = paid.copy(usedBytes = 3_000_000_000L, verifiedBytes = 2_000_000_000L, reservedBytes = 1_000_000_000L)
+        val usage = checkNotNull(cloudOverviewUsage(plan, production = true, nowMillis = now))
+
+        assertEquals(3_000_000_000L, usage.usedBytes)
+        assertEquals(CloudUsageBreakdown(2_000_000_000L, 1_000_000_000L), usage.breakdown)
+        assertEquals(7_000_000_000L, usage.remainingBytes)
+    }
+
+    @Test
     fun hidesInvalidOrIncompleteBreakdownsAndClampsRemainingCapacity() {
         val badBreakdowns = listOf(
             paid, paid.copy(verifiedBytes = 4L), paid.copy(verifiedBytes = -1L, reservedBytes = 12_000_000_001L),

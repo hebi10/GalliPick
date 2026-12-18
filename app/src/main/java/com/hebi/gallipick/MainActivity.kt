@@ -37,6 +37,7 @@ import com.hebi.gallipick.ui.CloudBillingSection
 import com.hebi.gallipick.ui.CloudFileRestoreViewModel
 import com.hebi.gallipick.ui.CloudLibrarySection
 import com.hebi.gallipick.ui.CloudSpaceSection
+import com.hebi.gallipick.ui.canReviewCloudSpace
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudRestoreStore
 import com.hebi.gallipick.data.cloud.CloudSpaceAnalysis
@@ -146,7 +147,8 @@ class MainActivity : ComponentActivity() {
                         isCurrent = {
                             val access = vm.ui.value.access
                             val status = session.status.value
-                            access != MediaAccess.NONE && (!requireFullAccess || access == MediaAccess.FULL) &&
+                            access != MediaAccess.NONE &&
+                                (!requireFullAccess || (access == MediaAccess.FULL && cloudAccount.canReviewCloudSpace(uid))) &&
                                 status.operation == null && status.generation == generation &&
                                 session.account.value?.uid == uid && cloudAccount.backup === backup &&
                                 backup.accessFor(uid)?.namespace == namespace && backup.catalogRevision.value == revision
