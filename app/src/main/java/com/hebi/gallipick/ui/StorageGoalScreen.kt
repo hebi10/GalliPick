@@ -25,29 +25,40 @@ import com.hebi.gallipick.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class OverviewLoad(
-    val value: StorageOverview? = null,
+internal data class OverviewResult<T>(
+    val value: T? = null,
     val failed: Boolean = false,
     val retry: () -> Unit = {},
 )
 
+internal typealias OverviewLoad = OverviewResult<StorageOverview>
+
 @Composable
-internal fun rememberOverviewLoad(state: AppUiState): OverviewLoad {
+internal fun rememberOverviewLoad(state: AppUiState): OverviewLoad =
+    rememberOverviewResult(state, active = true) { it }
+
+@Composable
+internal fun <T> rememberOverviewResult(
+    state: AppUiState,
+    active: Boolean,
+    project: (StorageOverview) -> T,
+): OverviewResult<T> {
     val context = LocalContext.current.applicationContext
-    if (state.catalogAvailability != MediaCatalogAvailability.READY) return OverviewLoad()
+    if (state.catalogAvailability != MediaCatalogAvailability.READY) return OverviewResult()
     var attempt by remember { mutableIntStateOf(0) }
     val storage = remember(state.items, state.duplicates, state.duplicateKeepers, state.protectedFolders,
         state.reviewEntries, state.similarGroups, state.burstGroups, state.scan.phase, state.access, attempt) {
-        mutableStateOf(OverviewLoad())
+        mutableStateOf(OverviewResult<T>())
     }
-    LaunchedEffect(storage) {
+    // A changed catalog gets a new state object. A late response cannot publish into it.
+    if (active && storage.value.value == null && !storage.value.failed) LaunchedEffect(storage) {
         storage.value = try {
             val notes = withContext(Dispatchers.IO) { loadVideoReviewNotes(context) }
-            OverviewLoad(withContext(Dispatchers.Default) { storageOverview(state, notes) })
+            OverviewResult(withContext(Dispatchers.Default) { project(storageOverview(state, notes)) })
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            OverviewLoad(failed = true, retry = { attempt++ })
+            OverviewResult(failed = true, retry = { attempt++ })
         }
     }
     return storage.value
