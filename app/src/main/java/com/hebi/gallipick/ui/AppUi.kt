@@ -628,7 +628,6 @@ internal fun GalliPickApp(
                 if (mainTabVisible) {
                     if (showAdPreviews) GalliBottomAdPreview()
                     else if (destination == Destination.HOME) homeBanner?.invoke()
-                    PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = true)
                 }
                 if (!wide && !dedicatedBilling && !showFilesGallery) {
                     AppBottomNavigation(destination, ::navigate, destinations, compactBottomNavigation)
@@ -637,7 +636,7 @@ internal fun GalliPickApp(
         }
     }
     ToolExitConfirmation(toolExit)
-    PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = false)
+    PlayUpdateNotice(canPresentUpdate, canInterruptUpdate)
     if (showHomeAdFlow) {
         if (openingAdPending) {
             GalliOpeningAdPreview(onDismiss = { openingAdPending = false })
