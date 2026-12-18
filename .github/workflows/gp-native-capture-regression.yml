@@ -18,6 +18,8 @@ on:
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CloudScreenNavigationTest.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/CleanupHistoryScreenTest.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/CleanupHistoryScreen.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/SwipeCleanupScreen.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/SwipeCleanupScreenTest.kt'
       - '.github/workflows/gp-native-capture-regression.yml'
   workflow_dispatch:
 permissions:
@@ -32,6 +34,7 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.SwipeCleanupScreenTest,
         com.hebi.gallipick.ui.DuplicateClarityTest#singlePhotoAtFitLetsSwipeScrollComparison,
         com.hebi.gallipick.ui.DuplicateClarityTest#abPhotosAtFitLetSwipeScrollComparison,
         com.hebi.gallipick.ui.DuplicateClarityTest#twoPhotoComparisonKeepsDefaultPairAndOmitsPicker,
