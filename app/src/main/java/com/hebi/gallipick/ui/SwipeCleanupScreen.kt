@@ -46,31 +46,23 @@ internal fun previousSwipeFile(files: List<MediaItem>, next: Int, version: Strin
 // Keep potentially large queues out of saved instance state. Store URI and version
 // only in memory for this visit, even when the activity is recreated.
 internal class SwipeDeferredState : ViewModel() {
-    private var visit: String? = null
-    private var round: Map<String, String>? = null
-    private val later = linkedMapOf<String, String>()
-    var count by mutableIntStateOf(0)
+    private var active: SwipeReviewSession? = null
+    fun session(id: String): SwipeReviewSession =
+        active?.takeIf { it.id == id } ?: SwipeReviewSession(id).also { active = it }
+}
+
+internal class SwipeReviewSession(val id: String) {
+    var round by mutableStateOf<Map<String, String>?>(null)
         private set
+    private val later = mutableStateMapOf<String, String>()
+    val count: Int get() = later.size
 
-    fun roundFor(id: String): Map<String, String>? {
-        if (visit != id) {
-            visit = id
-            round = null
-            later.clear()
-            count = 0
-        }
-        return round
-    }
-
-    fun defer(file: MediaItem, add: Boolean) {
-        if (add) later[file.uri] = videoReviewKey(file) else later.remove(file.uri)
-        count = later.size
-    }
+    fun defer(file: MediaItem) { later[file.uri] = videoReviewKey(file) }
+    fun undoDefer(file: MediaItem) { later.remove(file.uri) }
 
     fun repeatDeferred() {
         round = later.toMap()
         later.clear()
-        count = 0
     }
 }
 
@@ -89,11 +81,11 @@ internal fun SwipeCleanupScreen(
     var previousVersion by rememberSaveable { mutableStateOf<String?>(null) }
     var lastChoice by rememberSaveable { mutableStateOf<SwipeChoice?>(null) }
     var preview by rememberSaveable { mutableStateOf<String?>(null) }
-    val deferred = viewModel<SwipeDeferredState>()
+    val holder = viewModel<SwipeDeferredState>()
     val visit = rememberSaveable { UUID.randomUUID().toString() }
-    var round by rememberSaveable { mutableIntStateOf(0) }
-    val deck = remember(files, visit, round) {
-        val versions = deferred.roundFor(visit)
+    val deferred = remember(holder, visit) { holder.session(visit) }
+    val versions = deferred.round
+    val deck = remember(files, versions) {
         if (versions == null) files else files.filter { it.uri in versions && versions[it.uri] == videoReviewKey(it) }
     }
     val previous = previousSwipeFile(deck, next, previousVersion)
@@ -107,17 +99,17 @@ internal fun SwipeCleanupScreen(
         // Two taps before the next composition must not enqueue the same card twice.
         val key = videoReviewKey(current)
         if (previousVersion == key && next == position + 1) return
+        if (choice == SwipeChoice.DEFER) deferred.defer(current)
         previousVersion = key
         lastChoice = choice
         next = position + 1
-        if (choice == SwipeChoice.DEFER) deferred.defer(current, true)
         if (choice == SwipeChoice.CART) onAdd(current)
     }
 
     fun undo() {
         if (previous == null || lastChoice == null) return
         val undoCart = lastChoice == SwipeChoice.CART
-        if (lastChoice == SwipeChoice.DEFER) deferred.defer(previous, false)
+        if (lastChoice == SwipeChoice.DEFER) deferred.undoDefer(previous)
         lastChoice = null
         next = position - 1
         previousVersion = deck.getOrNull(next - 1)?.let(::videoReviewKey)
@@ -164,7 +156,6 @@ internal fun SwipeCleanupScreen(
                             next = 0
                             previousVersion = null
                             lastChoice = null
-                            round++
                         }, Modifier.fillMaxWidth())
                     }
                     ActionButton("직전 취소", ::undo, Modifier.fillMaxWidth(), enabled = canUndo)
@@ -206,16 +197,20 @@ private fun SwipePreview(
     Box(modifier.galliCardSurface(Panel).testTag("swipe-cleanup-preview")
         .semantics { contentDescription = "${file.displayName} 미리보기" }
         .pointerInput(file, canAdd, threshold) {
+            // A finished card must never contribute horizontal motion to the next swipe.
+            var drag = Offset.Zero
             detectDragGestures(
+                onDragStart = { drag = Offset.Zero },
                 onDragCancel = { offset = Offset.Zero },
                 onDragEnd = {
-                    val action = swipeChoice(offset.x, offset.y, threshold)
+                    val action = swipeChoice(drag.x, drag.y, threshold)
                     offset = Offset.Zero
                     if (action != null) latestDecision(action)
                 },
             ) { change, amount ->
                 change.consume()
-                offset += amount
+                drag += amount
+                offset = drag
             }
         }.plainClick(action = open), contentAlignment = Alignment.Center) {
         MediaThumbnail(file, Modifier.fillMaxSize().graphicsLayer {

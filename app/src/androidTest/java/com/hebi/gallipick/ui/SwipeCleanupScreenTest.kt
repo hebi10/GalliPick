@@ -36,14 +36,42 @@ class SwipeCleanupScreenTest {
         compose.onNodeWithText("직전 취소").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(files.first()), undone) }
         card.performTouchInput { swipeRight() }
+        compose.onNodeWithText("2.jpg").assertExists()
+        compose.onNodeWithText("검토 1 / 3개 · 보류 0개").assertExists()
         card.performTouchInput { swipeUp() }
         compose.onNodeWithText("3.jpg").assertExists()
+        compose.onNodeWithText("검토 2 / 3개 · 보류 1개").assertExists()
         compose.onNodeWithText("남김").performScrollTo().performClick()
         compose.onNodeWithText("검토를 마쳤습니다").assertExists()
+        compose.onNodeWithText("검토 3 / 3개 · 보류 1개").assertExists()
         compose.onNodeWithText("보류한 파일 다시 보기").performScrollTo().performClick()
         compose.onNodeWithText("2.jpg").assertExists()
         compose.onNodeWithText("검토 0 / 1개", substring = true).assertExists()
         compose.runOnIdle { assertEquals(listOf(files.first()), added) }
+    }
+
+    @Test fun deferredButtonUndoAndRepeatKeepOnlyCurrentVersionsAfterRecreation() {
+        val current = mutableStateOf(files)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { GalliPickTheme {
+            SwipeCleanupScreen(current.value, {}, { fail("unexpected cart add") }, { fail("unexpected cart undo") }, {}, {})
+        } }
+        fun tap(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+        tap("보류")
+        tap("직전 취소")
+        compose.onNodeWithText("검토 0 / 3개 · 보류 0개").assertExists()
+        tap("보류")
+        tap("보류")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("검토 2 / 3개 · 보류 2개").assertExists()
+        tap("남김")
+        compose.runOnIdle { current.value = listOf(files.first().copy(generationModified = 12)) + files.drop(1) }
+        tap("보류한 파일 다시 보기")
+        compose.onNodeWithText("2.jpg").assertExists()
+        compose.onNodeWithText("검토 0 / 1개 · 보류 0개").assertExists()
+        tap("남김")
+        compose.onNodeWithText("검토를 마쳤습니다").assertExists()
+        compose.onNodeWithText("보류한 파일 다시 보기").assertDoesNotExist()
     }
 
     @Test fun aReplacedFileCannotUndoAFormerVersionAndFullCartBlocksLeftSwipe() {
