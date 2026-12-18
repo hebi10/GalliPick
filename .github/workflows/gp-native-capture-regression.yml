@@ -2,6 +2,10 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/ArchiveOverview.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/CloudAccountSettings.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/CloudOverviewUsage.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/CloudSpaceSection.kt'
       - 'app/src/main/java/com/hebi/gallipick/data/CompressedCopy.kt'
       - 'app/src/main/java/com/hebi/gallipick/TrashReviewCoordinator.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/*DesignTest.kt'
@@ -63,6 +67,17 @@ jobs:
     timeout-minutes: 30
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.ArchiveDesignTest,
+        com.hebi.gallipick.ui.SecretCloudPasswordSettingsTest,
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#withdrawingCatalogAccessClosesCloudReadRoutesForTheSameAccount,
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#cloudDescriptionIsBelowTheTitleForBothAccountStatesAndOnlyOnOverview,
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#secretRouteRequiresBothTheSettingAndASignedInAccount,
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#changingOrRemovingAccountClearsPreviousCloudRoute,
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#cloudShowsGoogleSignInProgressAndReturnsToOverviewWhenReady,
+        com.hebi.gallipick.ui.CloudScreenNavigationTest#signedOutCanOpenBillingAndReturnToCloudOverview,
+        com.hebi.gallipick.ui.CloudCheckoutUiTest#newSignedInCloudAccountOpensCheckoutOnlyAfterChoosingTheBillingRoute,
+        com.hebi.gallipick.TrashReviewFlowTest#cloudBatchRequiresEveryProofBeforeOneAndroidPrompt,
+        com.hebi.gallipick.TrashReviewFlowTest#cloudCopyMustStillBeAvailableBeforeLaunchingAndroidApproval,
         com.hebi.gallipick.ui.ToolExitConfirmationTest,
         com.hebi.gallipick.ui.CompressionReviewTest,
         com.hebi.gallipick.data.PhotoCompressionDeviceTest,

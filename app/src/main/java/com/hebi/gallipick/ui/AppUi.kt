@@ -489,7 +489,8 @@ internal fun GalliPickApp(
                                     is AppSubscreen.Tool -> GalleryToolScreen(
                                         route.tool, state, vm, ::closeSubscreen, ::reviewStorageFiles,
                                         onOpenMedia, { subscreen = AppSubscreen.Tool(it) },
-                                        backLabel = "${destination.title}로 돌아가기",
+                                        backLabel = if (destination == Destination.CLOUD) "보관으로 돌아가기"
+                                        else "${destination.title}로 돌아가기",
                                         recovery = recovery, exit = toolExit,
                                     )
                                     AppSubscreen.StorageGoal -> StorageGoalScreen(
@@ -586,6 +587,10 @@ internal fun GalliPickApp(
                                                     { navigate(origin) }
                                                 },
                                                 showCloudPlans = billingOrigin == Destination.FILES,
+                                                onExternalBackup = {
+                                                    vm.clearSelection()
+                                                    subscreen = AppSubscreen.Tool(GalleryTool.BACKUP)
+                                                },
                                                 onBillingScreenVisible = { visible ->
                                                     cloudBillingVisible = visible
                                                     onBillingScreenVisible(visible)

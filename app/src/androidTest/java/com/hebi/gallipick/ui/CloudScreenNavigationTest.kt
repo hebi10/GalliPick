@@ -343,6 +343,9 @@ class CloudScreenNavigationTest {
             }
         }
 
+        // A legacy response without a confirmed read grant may show the library but cannot start device review.
+        compose.onNodeWithTag("cloud-route-SPACE").assertDoesNotExist()
+        compose.runOnIdle { access.observe(uid, readOnlyPlan.copy(cloudReadAllowed = true)) }
         compose.onNodeWithTag("cloud-route-LIBRARY").performScrollTo().performClick()
         compose.onNodeWithText("screen-LIBRARY").assertIsDisplayed()
         compose.onNodeWithContentDescription("뒤로").performClick()

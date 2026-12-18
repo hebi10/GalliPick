@@ -13,11 +13,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** Device time of the successful overview read, tied to the returned snapshot. */
+internal class CloudStorageCheck(val plan: CloudBillingPlan, val atMillis: Long)
+
 internal data class CloudStorageRead(
     val uid: String,
     val refreshing: Boolean,
     val failure: Exception? = null,
-)
+    private val lastCheck: CloudStorageCheck? = null,
+) {
+    fun lastCheckFor(observation: CloudBackupAccessObservation?): CloudStorageCheck? =
+        lastCheck?.takeIf {
+            observation != null && observation.uid == uid && observation.storageDetailsLoaded &&
+                observation.storagePlan == it.plan
+        }
+}
 
 /** Shares storage reads across screens without extending the lifetime of a Play authorization. */
 internal class CloudStorageUsageRequests(
@@ -25,6 +35,7 @@ internal class CloudStorageUsageRequests(
     private val access: CloudBackupAccessState,
     private val usageRevision: StateFlow<Long>?,
     private val scope: CoroutineScope,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
     private val load: suspend (uid: String, detailed: Boolean) -> CloudBillingPlan?,
 ) {
     private data class Account(val uid: String, val generation: Long, val appSession: Long)
@@ -122,7 +133,8 @@ internal class CloudStorageUsageRequests(
                     Reason.DELETION -> Unit
                 }
 
-                currentRead.value = CloudStorageRead(account.uid, refreshing = true)
+                var lastCheck = currentRead.value?.lastCheckFor(previous)?.takeIf { last != null }
+                currentRead.value = CloudStorageRead(account.uid, refreshing = true, lastCheck = lastCheck)
                 var failure: Exception? = null
                 try {
                     val plan = load(account.uid, detailed)
@@ -133,6 +145,7 @@ internal class CloudStorageUsageRequests(
                     // without an observer may instead return it directly.
                     if (plan != null && failure == null && (published === previous || published?.storagePlan === plan)) {
                         access.observe(account.uid, plan, storageDetails = detailed)
+                        if (detailed && plan.enabled) lastCheck = CloudStorageCheck(plan, nowMillis())
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -144,7 +157,10 @@ internal class CloudStorageUsageRequests(
                     if (account == currentAccount()) {
                         completedReads++
                         completedRead = CompletedRead(account, revision, detailed, failure != null, observations.value)
-                        currentRead.value = CloudStorageRead(account.uid, refreshing = false, failure = failure)
+                        currentRead.value = CloudStorageRead(
+                            account.uid, refreshing = false, failure = failure,
+                            lastCheck = lastCheck?.takeIf { it.plan == observations.value?.storagePlan },
+                        )
                     }
                 }
             }

@@ -69,9 +69,31 @@ class CloudStorageUsageRequestsTest {
         assertEquals(1, reads)
 
         storage.endAppSession()
+        assertNull(storage.read.value)
         storage.openOverview("owner")
         runCurrent()
         assertEquals(2, reads)
+    }
+
+    @Test fun onlyASuccessfulDetailedReadDatesTheMatchingAccountAndPlan() = runTest {
+        var serverPlan: CloudBillingPlan? = null
+        val storage = CloudStorageUsageRequests(session, access, revision, backgroundScope, nowMillis = { now }) { _, _ ->
+            serverPlan
+        }
+        access.observe("owner", plan, storageDetails = true)
+        storage.openOverview("owner")
+        runCurrent()
+        val cached = checkNotNull(storage.observations.value)
+        assertNull(storage.read.value?.lastCheckFor(cached))
+
+        serverPlan = plan.copy()
+        storage.refreshOverview("owner")
+        runCurrent()
+        val read = checkNotNull(storage.read.value)
+        assertEquals(now, read.lastCheckFor(cached)?.atMillis)
+        assertNull(read.lastCheckFor(cached.copy(uid = "other")))
+        assertNull(read.lastCheckFor(cached.copy(storagePlan = plan.copy(usedBytes = 200L))))
+        assertNull(read.lastCheckFor(cached.copy(storageDetailsLoaded = false)))
     }
 
     @Test fun aCloudMutationRefreshesOneSnapshotForHomeAndOverview() = runTest {
@@ -133,13 +155,15 @@ class CloudStorageUsageRequestsTest {
     @Test fun aNetworkFailureKeepsTheLatestUsageUntilExplicitRefreshSucceeds() = runTest {
         var reads = 0
         var offline = false
-        val storage = CloudStorageUsageRequests(session, access, revision, backgroundScope) { _, _ ->
+        var clock = now
+        val storage = CloudStorageUsageRequests(session, access, revision, backgroundScope, nowMillis = { clock }) { _, _ ->
             reads++
             if (offline) throw cloudBackupNetworkError(CloudBackupNetworkFailure.TIMEOUT)
             plan.copy(verifiedBytes = 100L, reservedBytes = 0L)
         }
         storage.openOverview("owner")
         runCurrent()
+        clock += 10_000L
         offline = true
         storage.refreshOverview("owner")
         runCurrent()
@@ -147,6 +171,7 @@ class CloudStorageUsageRequestsTest {
         runCurrent()
         assertEquals(2, reads)
         val cached = checkNotNull(storage.observations.value)
+        assertEquals(now, storage.read.value?.lastCheckFor(cached)?.atMillis)
         assertEquals(100L, cached.subscriptionStorageFor("owner", now)?.usedBytes)
         assertEquals(CloudBackupNetworkFailure.TIMEOUT, (cached.storageFailure as CloudBackupException).networkFailure)
 
@@ -155,6 +180,7 @@ class CloudStorageUsageRequestsTest {
         runCurrent()
         assertEquals(3, reads)
         assertNull(storage.observations.value?.storageFailure)
+        assertEquals(now + 10_000L, storage.read.value?.lastCheckFor(storage.observations.value)?.atMillis)
     }
 
     @Test fun onlyAChangedStoragePlanInvalidatesCachedDetails() {

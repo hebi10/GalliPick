@@ -465,6 +465,12 @@ class ReferenceNavigationFlowTest {
         val billingTop = compose.onNodeWithTag("cloud-route-BILLING").getUnclippedBoundsInRoot().top
         assertTrue("Account should be above storage", accountTop < storageTop)
         assertTrue("Account should be above billing", accountTop < billingTop)
+
+        // External backup needs neither a subscription nor permission to see this entry.
+        compose.onNodeWithText("외부 원본 백업 시작").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("보관으로 돌아가기").assertIsDisplayed().performClick()
+        tab("보관").assertIsSelected()
+        compose.onNodeWithText("외부 원본 백업 시작").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun myCloudLibraryOpensFilesAtTheCloudLocation() {

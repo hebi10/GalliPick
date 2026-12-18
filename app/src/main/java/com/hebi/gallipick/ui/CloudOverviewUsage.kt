@@ -93,6 +93,7 @@ internal data class CloudOverviewStorageState(
     val accessDenied: Boolean,
     val checkoutPreparing: Boolean,
     val retention: CloudRetention? = null,
+    val lastCheckedAtMillis: Long? = null,
 ) {
     val canRefresh: Boolean get() = !accessDenied && (checking || usage != null || error != null)
 }
@@ -121,7 +122,10 @@ internal fun observeCloudOverviewStorage(
     val checking = read?.refreshing == true || read == null && !detailsLoaded && error == null
     val checkoutPreparing = production && plan != null && (!plan.enabled || !plan.cloudCheckoutAllowed)
     val retention = if (production) plan?.retentionNotice(now) else null
-    return CloudOverviewStorageState(usage, checking, error, accessDenied, checkoutPreparing, retention)
+    return CloudOverviewStorageState(
+        usage, checking, error, accessDenied, checkoutPreparing, retention,
+        lastCheckedAtMillis = read?.lastCheckFor(observation)?.atMillis,
+    )
 }
 
 @Composable
@@ -164,7 +168,7 @@ internal fun CloudOverviewStorageCard(
                 if (confirmed && state.retention != null) {
                     CloudRetentionNotice(state.retention, onRestore)
                 }
-                CloudOverviewStorageDetails(usage, confirmed = confirmed)
+                CloudOverviewStorageDetails(usage, confirmed, state.lastCheckedAtMillis)
                 when {
                     checking -> CloudStatusMessage("저장공간 사용량을 확인하는 중입니다.")
                     error != null -> CloudStatusMessage("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
@@ -237,12 +241,13 @@ internal fun RefreshPendingCloudStorage(connection: CloudAccountConnection?) {
 }
 
 @Composable
-private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Boolean) {
+private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Boolean, lastCheckedAtMillis: Long?) {
     val context = LocalContext.current
     val used = Formatter.formatShortFileSize(context, usage.usedBytes)
     val fraction = usage.usedFraction
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        CloudUsageRow("사용 합계", used, emphasize = true)
         if (fraction != null) {
             LinearProgressIndicator(
                 progress = { fraction.coerceIn(0.0, 1.0).toFloat() },
@@ -258,7 +263,6 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Bo
             CloudUsageRow("저장 완료", Formatter.formatShortFileSize(context, breakdown.verifiedBytes))
             CloudUsageRow("업로드 예약", Formatter.formatShortFileSize(context, breakdown.reservedBytes))
         } else {
-            CloudUsageRow("사용 합계", used)
             if (usage.reportBreakdownStatus) {
                 Text("저장 완료 용량과 예약 용량을 아직 확인하지 못했습니다.", color = Muted,
                     style = MaterialTheme.typography.bodySmall)
@@ -281,14 +285,20 @@ private fun CloudOverviewStorageDetails(usage: CloudOverviewUsage, confirmed: Bo
             }
             Text(libraryStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
         }
+        val lastCheck = lastCheckedAtMillis?.takeIf { it > 0L }?.let { "최근 확인 ${dateLabel(it)}" }
+        Text(lastCheck ?: "최근 확인 시각을 알 수 없습니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
-private fun CloudUsageRow(label: String, value: String, caution: Boolean = false) {
+private fun CloudUsageRow(label: String, value: String, caution: Boolean = false, emphasize: Boolean = false) {
     val accent = if (caution) GalliTone.Caution.colors.accent else null
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f), color = accent ?: Muted, style = MaterialTheme.typography.bodySmall)
-        Text(value, color = accent ?: Ink, style = MaterialTheme.typography.bodySmall)
+    val style = if (emphasize) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, Modifier.weight(1f), color = accent ?: if (emphasize) Ink else Muted, style = style)
+        Text(value, color = accent ?: Ink, style = style)
     }
 }
