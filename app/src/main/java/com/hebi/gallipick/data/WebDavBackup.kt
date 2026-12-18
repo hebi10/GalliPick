@@ -44,48 +44,60 @@ internal suspend fun backupToWebDav(
 internal suspend fun transferWebDav(
     url: String, user: String, password: String, name: String, item: MediaItem, source: InputStream,
     open: (URL) -> HttpsURLConnection,
-): Unit = withContext(Dispatchers.IO) {
+) {
     require(validWebDavFolder(url) && name.length in 1..255 && davName.matches(name))
     require(user.isNotBlank() && ':' !in user && user.none { it.isISOControl() })
     require(password.isNotEmpty() && password.none { it.isISOControl() })
     require(!item.isTrashed && item.sizeBytes > 0L)
-    try {
-        val target = URI(URI(url).toASCIIString().trimEnd('/') + "/" + name).toURL()
-        val credentials = "$user:$password".toByteArray(Charsets.UTF_8)
-        val authorization = try {
-            "Basic " + Base64.getEncoder().encodeToString(credentials)
-        } finally {
-            credentials.fill(0)
+    // Return only an outcome across the dispatcher boundary. Coroutine stack-trace
+    // recovery can otherwise attach a second exception as the cause of a failure.
+    val verified = withContext(Dispatchers.IO) {
+        try {
+            sendAndVerify(url, user, password, name, item, source, open)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ensureActive()
+            false
         }
-        withTimeoutOrNull(1_800_000L) {
-            ensureActive()
-            val uploaded = davExchange(open(target), authorization) { connection ->
-                connection.requestMethod = "PUT"
-                connection.doOutput = true
-                connection.setRequestProperty("If-None-Match", "*")
-                connection.setRequestProperty("Content-Type", "application/octet-stream")
-                connection.setFixedLengthStreamingMode(item.sizeBytes)
-                val digest = connection.outputStream.use { source.copyDigest(item.sizeBytes, it) }
-                ensureActive()
-                check(connection.responseCode == HttpURLConnection.HTTP_CREATED)
-                digest
-            }
-            ensureActive()
-            val downloaded = davExchange(open(target), authorization) { connection ->
-                connection.requestMethod = "GET"
-                check(connection.responseCode == HttpURLConnection.HTTP_OK)
-                connection.inputStream.use { it.copyDigest(item.sizeBytes) }
-            }
-            ensureActive()
-            check(MessageDigest.isEqual(uploaded, downloaded))
-        } ?: throw IOException()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        ensureActive()
-        // A server error or URL exception can include private paths. Do not propagate its message.
-        throw IOException("WebDAV에 새 사본을 저장하고 검증하지 못했습니다.")
     }
+    if (!verified) throw IOException("WebDAV에 새 사본을 저장하고 검증하지 못했습니다.")
+}
+
+private suspend fun sendAndVerify(
+    url: String, user: String, password: String, name: String, item: MediaItem, source: InputStream,
+    open: (URL) -> HttpsURLConnection,
+) {
+    val target = URI(URI(url).toASCIIString().trimEnd('/') + "/" + name).toURL()
+    val credentials = "$user:$password".toByteArray(Charsets.UTF_8)
+    val authorization = try {
+        "Basic " + Base64.getEncoder().encodeToString(credentials)
+    } finally {
+        credentials.fill(0)
+    }
+    withTimeoutOrNull(1_800_000L) {
+        ensureActive()
+        val uploaded = davExchange(open(target), authorization) { connection ->
+            connection.requestMethod = "PUT"
+            connection.doOutput = true
+            connection.setRequestProperty("If-None-Match", "*")
+            connection.setRequestProperty("Content-Type", "application/octet-stream")
+            connection.setFixedLengthStreamingMode(item.sizeBytes)
+            val digest = connection.outputStream.use { source.copyDigest(item.sizeBytes, it) }
+            ensureActive()
+            check(connection.responseCode == HttpURLConnection.HTTP_CREATED)
+            digest
+        }
+        ensureActive()
+        val downloaded = davExchange(open(target), authorization) { connection ->
+            connection.requestMethod = "GET"
+            check(connection.responseCode == HttpURLConnection.HTTP_OK)
+            connection.inputStream.use { it.copyDigest(item.sizeBytes) }
+        }
+        ensureActive()
+        check(MessageDigest.isEqual(uploaded, downloaded))
+    } ?: throw IOException()
 }
 
 private suspend fun <T> davExchange(
