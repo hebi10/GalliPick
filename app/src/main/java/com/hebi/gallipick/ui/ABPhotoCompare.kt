@@ -201,6 +201,7 @@ internal fun ABPhotoComparison(
     statusLabel: ((MediaItem) -> String)? = null,
     previewMaxHeight: Dp? = null,
     duplicateControls: Boolean = false,
+    selectionAtLimit: Boolean = false,
 ) {
     var mode by rememberSaveable { mutableStateOf("side") }
     var fullscreen by rememberSaveable(a.uri, b.uri) { mutableStateOf(false) }
@@ -261,7 +262,7 @@ internal fun ABPhotoComparison(
                     listOf("A" to a, "B" to b).forEach { (slot, item) ->
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("$slot · ${item.displayName}", maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                overflow = if (duplicateControls) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium)
                             ABPhotoCanvas(item, slot, zoomFor(slot), { next ->
                                 activeSlot = slot; change(slot, next)
@@ -352,8 +353,8 @@ internal fun ABPhotoComparison(
                 listOf("A" to a, "B" to b).forEach { (slot, item) ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         val selected = item.uri in selectedUris
-                        Text("$slot · ${item.displayName}", maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                        Text("$slot · ${item.displayName}", maxLines = if (duplicateControls) 1 else 2,
+                            overflow = if (duplicateControls) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall)
                         if (duplicateControls) {
                             Text(item.relativePath.trimEnd('/').ifBlank { "기본 폴더" },
@@ -387,7 +388,7 @@ internal fun ABPhotoComparison(
                             val button = Modifier.fillMaxWidth()
                             ActionButton(label, { onToggleCandidate(item) },
                                 if (duplicateControls) button.semantics { contentDescription = "$slot $label" } else button,
-                                filled = !selected, enabled = allowEditing && candidate)
+                                filled = !selected, enabled = allowEditing && candidate && (selected || !selectionAtLimit))
                         }
                         if (!duplicateControls && !candidate) {
                             Text("보존 규칙에 따라 정리 후보로 선택할 수 없습니다.",
@@ -487,7 +488,7 @@ internal fun ABPhotoComparison(
                                 Column(Modifier.weight(1f).fillMaxHeight(),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("$slot · ${item.displayName}", maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        overflow = if (duplicateControls) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.labelMedium)
                                     ABPhotoCanvas(item, slot, zoomFor(slot), { next ->
                                         activeSlot = slot; change(slot, next)

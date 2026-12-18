@@ -6,8 +6,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -72,6 +75,88 @@ class ShortDuplicateResultsTest {
         list.performScrollToNode(hasContentDescription("중복 묶음 1 비교"))
         compose.onNodeWithContentDescription("중복 묶음 1 비교").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithContentDescription("비교 닫기").assertIsDisplayed()
+    }
+
+    @Test fun horizontalCardsKeepTheFilenameEndAndExposeTheFullNameAndFolder() {
+        val files = listOf("_001.jpg", "_001(1).jpg", "_001_copy.jpg").mapIndexed { index, suffix ->
+            media(index + 1L, "여름휴가_친구들과_해변에서_촬영한_단체사진$suffix").copy(
+                kind = MediaKind.PHOTO, mimeType = "image/jpeg", relativePath = "Pictures/Trip-$index/",
+            )
+        }
+        val group = DuplicateGroup("long-names", files)
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(.7f)) {
+                Box(Modifier.requiredSize(840.dp, 360.dp)) {
+                    DuplicatesScreenContent(
+                        AppUiState(access = MediaAccess.FULL, catalogReady = true, items = files, duplicates = listOf(group),
+                            duplicateKeepers = mapOf(group.hash to files.first().uri), scan = ScanState(ScanPhase.COMPLETE, 3, 3)),
+                        {}, {}, {}, DuplicatesScreenActions({}, {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}),
+                    )
+                }
+            }
+        } }
+        files.forEachIndexed { index, file ->
+            val role = if (index == 0) "남길 파일 · 직접 지정" else "정리 후보"
+            compose.onNodeWithContentDescription("${file.displayName}, ${file.relativePath}, $role").assertIsDisplayed()
+            compose.onNodeWithText(file.relativePath).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(file.displayName, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(TextOverflow.StartEllipsis, layouts.single().layoutInput.overflow)
+            assertTrue(layouts.single().isLineEllipsized(0))
+        }
+    }
+
+    @Test fun oneSlotLeftKeepsOtherGroupsAndAllowsIndividualOrGlobalDeselectionAtTheLimit() {
+        val previous = DuplicateGroup("previous", (1L..500L).map { media(it, "previous-$it.mp4") })
+        val next = DuplicateGroup("next", (501L..503L).map { media(it, "next-$it.mp4") })
+        val groups = listOf(previous, next)
+        val items = groups.flatMap { it.items }
+        val keepers = groups.associate { it.hash to it.items.first().uri }
+        val eligible = DuplicateReviewPolicy.candidates(groups, items, keepers, emptySet())
+        val existing = previous.items.drop(1).map { it.uri }.toSet()
+        val selected = mutableStateOf(existing)
+        val actions = DuplicatesScreenActions({}, {}, {}, {
+            selected.value = SelectionPolicy.candidates(eligible).map { it.uri }.toSet()
+        }, { uri ->
+            selected.value = if (uri in selected.value) selected.value - uri else selected.value + uri
+        }, { selected.value = emptySet() }, { _, _ -> }, { _, _ -> }, {}, { group ->
+            val current = eligible.filter { it.uri in selected.value }
+            selected.value = DuplicateReviewPolicy.selectGroup(current, eligible, group).map { it.uri }.toSet()
+        })
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(.7f)) {
+                Box(Modifier.requiredSize(840.dp, 360.dp)) {
+                    DuplicatesScreenContent(
+                        AppUiState(access = MediaAccess.FULL, catalogReady = true, items = items, duplicates = groups,
+                            duplicateKeepers = keepers, selected = selected.value, scan = ScanState(ScanPhase.COMPLETE, 503, 503)),
+                        { error("Selecting candidates must not request a move") }, {}, {}, actions,
+                    )
+                }
+            }
+        } }
+        val list = compose.onNodeWithContentDescription("중복 파일 목록")
+        val groupButton = compose.onNodeWithContentDescription("중복 묶음 2 후보 선택")
+        list.performScrollToNode(hasText("이 묶음의 후보 1개 추가 선택"))
+        groupButton.assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(existing + next.items[1].uri, selected.value) }
+        groupButton.assertIsNotEnabled()
+        val first = "next-502.mp4, Download/ 정리 후보 선택"
+        val second = "next-503.mp4, Download/ 정리 후보 선택"
+        list.performScrollToNode(hasContentDescription(second))
+        compose.onNodeWithContentDescription(second).assertIsOff().assertIsNotEnabled()
+        compose.onNodeWithContentDescription(first).assertIsOn().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(existing, selected.value) }
+        list.performScrollToNode(hasContentDescription(second))
+        compose.onNodeWithContentDescription(second).assertIsEnabled().performClick()
+        val notice = "앞 500개로 바꾸면 현재 선택한 파일 중 1개가 해제됩니다."
+        list.performScrollToNode(hasText(notice))
+        compose.onNodeWithText(notice).assertIsDisplayed()
+        compose.onNodeWithContentDescription("중복 정리 후보 선택").performClick()
+        compose.runOnIdle { assertEquals(existing + next.items[1].uri, selected.value) }
+        compose.onNodeWithContentDescription("전체 500개 선택 해제").performClick()
+        compose.runOnIdle { assertTrue(selected.value.isEmpty()) }
+        compose.onNodeWithText("선택한 500개 휴지통으로 이동").assertDoesNotExist()
     }
 
     private fun media(id: Long, name: String) = MediaItem("file:///missing-short-duplicate-$id.mp4", id, "test", name,

@@ -397,7 +397,9 @@ class MediaRepository(context: Context) {
 
     suspend fun confirmedSurvivingCopy(group: DuplicateGroup, selectedUris: Set<String>, preferredUri: String? = null): MediaItem? =
         withContext(Dispatchers.IO) {
-            for (item in group.items.distinctBy { it.uri }.sortedBy { if (it.uri == preferredUri) 0 else 1 }) {
+            // A reviewed or explicitly chosen keeper cannot be replaced by a different copy.
+            for (item in group.items.distinctBy { it.uri }) {
+                if (preferredUri != null && item.uri != preferredUri) continue
                 if (item.uri in selectedUris || item.volumeVersion.isBlank()) continue
                 val proof = dao.hash(item.uri, item.fingerprint) ?: continue
                 if (proof.sha256 != group.hash || proof.volumeVersion != item.volumeVersion) continue

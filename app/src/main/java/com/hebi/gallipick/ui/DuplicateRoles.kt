@@ -73,13 +73,24 @@ internal fun duplicateRoles(
 internal fun duplicateSelectionLabel(candidateCount: Int): String = if (candidateCount == 0) "전체 후보 없음"
     else "정리 후보 ${candidateCount.coerceAtMost(SelectionPolicy.MAX_SELECTION_SIZE)}개 선택"
 
+// The global action replaces the selection with the first ranked candidates.
+// A group action keeps the current selection, even if it includes later candidates.
+internal fun duplicateReplacementNotice(candidates: List<MediaItem>, selected: Set<String>): String? {
+    val limit = SelectionPolicy.MAX_SELECTION_SIZE
+    if (candidates.size <= limit || selected.isEmpty()) return null
+    val dropped = candidates.asSequence().drop(limit).count { it.uri in selected }
+    return if (dropped > 0) "앞 ${limit}개로 바꾸면 현재 선택한 파일 중 ${dropped}개가 해제됩니다." else null
+}
+
+internal fun duplicateGroupAdditionCount(candidateCount: Int, selectedInGroup: Int, totalSelected: Int): Int =
+    minOf(candidateCount - selectedInGroup, SelectionPolicy.MAX_SELECTION_SIZE - totalSelected).coerceAtLeast(0)
+
 internal fun duplicateGroupSelectionLabel(candidateCount: Int, selectedInGroup: Int, totalSelected: Int): String {
     if (candidateCount == 0) return "정리 가능한 사본 없음"
-    val unselected = (candidateCount - selectedInGroup).coerceAtLeast(0)
-    if (unselected == 0) return "이 묶음의 후보 ${candidateCount}개 선택됨"
-    val remaining = (SelectionPolicy.MAX_SELECTION_SIZE - totalSelected).coerceAtLeast(0)
-    if (remaining == 0) return "선택 한도 ${SelectionPolicy.MAX_SELECTION_SIZE}개"
-    return "이 묶음의 후보 ${unselected.coerceAtMost(remaining)}개 ${if (totalSelected > 0) "추가 선택" else "선택"}"
+    if (selectedInGroup >= candidateCount) return "이 묶음의 후보 ${candidateCount}개 선택됨"
+    val additions = duplicateGroupAdditionCount(candidateCount, selectedInGroup, totalSelected)
+    if (additions == 0) return "선택 한도 ${SelectionPolicy.MAX_SELECTION_SIZE}개"
+    return "이 묶음의 후보 ${additions}개 ${if (totalSelected > 0) "추가 선택" else "선택"}"
 }
 
 internal fun duplicateBytes(items: List<MediaItem>): Long = items.distinctBy { it.uri }.fold(0L) { sum, item ->
