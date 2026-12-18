@@ -53,6 +53,12 @@ class CleanupMenuTest {
             .map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
         assertTrue(positions.zipWithNext().all { (upper, lower) -> upper.top < lower.top })
         assertTrue(positions.slice(1..3).all { it.bottom - it.top >= 48.dp })
+        val toolRows = listOf("직접 고르기", "분석", "보관")
+            .map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        assertTrue(toolRows.all { it.bottom - it.top >= 48.dp })
+        for ((previous, next) in toolRows.zipWithNext()) {
+            assertEquals(previous.bottom.value, next.top.value, 1f)
+        }
         compose.onNode(hasText("중복 찾기") and hasText("추천")).assertExists()
         listOf("스와이프 정리", "스마트 분류", "외부 원본 백업").forEach {
             compose.onNodeWithText(it).assertDoesNotExist()
