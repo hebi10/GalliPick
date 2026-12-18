@@ -105,7 +105,12 @@ internal fun FilesScreen(
         onCloudAccessFromDetail = onCloudAccessFromDetail, onKeepOnlyCloud = onKeepOnlyCloud, showSearch = showSearch,
         onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary,
         meteredThumbnailConsent = meteredThumbnailConsent,
-        onGalleryVisibilityChange = onGalleryVisibilityChange)
+        onGalleryVisibilityChange = onGalleryVisibilityChange,
+        addToCart = { items ->
+            val added = vm.galleryCart.add(items)
+            vm.showMessage("정리 장바구니에 ${added}개 추가 · 중복과 보호 파일 제외 · 최대 500개")
+            if (added == items.size) vm.clearSelection()
+        })
 }
 
 @Composable
@@ -128,6 +133,7 @@ internal fun FilesScreenContent(
     openedFromCloudLibrary: Boolean = false,
     meteredThumbnailConsent: MutableState<MeteredThumbnailConsent> = rememberMeteredThumbnailConsent(cloudFiles.accountUid),
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
+    addToCart: ((List<MediaItem>) -> Unit)? = null,
 ) {
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
@@ -804,6 +810,9 @@ internal fun FilesScreenContent(
                     Text("선택할 파일을 눌러 주세요.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     TextAction("선택 닫기", clearSelection)
                 }
+            }
+            if (selected.isNotEmpty() && addToCart != null && !busyUploading) {
+                TextAction("정리 장바구니에 담기", { addToCart(selected) }, Modifier.fillMaxWidth())
             }
             SelectionBar(
                 selected, clearSelection, { trash(selected) }, clearOnSearchChange = true,

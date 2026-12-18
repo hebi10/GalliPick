@@ -92,6 +92,7 @@ internal fun CleanupScreen(
     onRetryCatalog: (() -> Unit)? = null,
     onStorageGoal: (() -> Unit)? = null,
     onLargeVideos: (() -> Unit)? = null,
+    onTool: ((GalleryTool) -> Unit)? = null,
     browse: (MediaFilter) -> Unit,
 ) {
     val catalogIssue = when {
@@ -153,6 +154,7 @@ internal fun CleanupScreen(
                         Icons.Outlined.PlayArrow, "큰 동영상 검토 열기", it)
                 }
             }
+            if (onTool != null) GalleryToolMenu(onTool)
             if (onOpenDuplicates != null) {
                 Text(
                     "중복 파일", style = MaterialTheme.typography.titleMedium,

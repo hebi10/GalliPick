@@ -119,7 +119,13 @@ class MediaRepository(context: Context) {
         }
     }
 
-    suspend fun verifiedCatalog(): VerifiedCatalog = catalog.snapshot()
+    suspend fun verifiedCatalog(): VerifiedCatalog = withContext(Dispatchers.Default) {
+        val snapshot = catalog.snapshot()
+        val rules = com.hebi.gallipick.ui.loadExclusions(appContext)
+        snapshot.copy(items = snapshot.items.map {
+            if (!it.isProtected && rules.excludes(it)) it.copy(isProtected = true) else it
+        })
+    }
 
     fun startScan() = launchControl { queueNewSession(clearFailures = true) }
     fun resumeScan() = launchControl { queueNewSession(clearFailures = false) }
@@ -367,7 +373,8 @@ class MediaRepository(context: Context) {
         val fresh = freshUnchanged(items).filterNot { it.isTrashed || it.isFavorite }
         val itemUris = dao.allProtection().mapTo(hashSetOf()) { it.uri }
         val folders = dao.allFolders().map { it.path }
-        fresh.filterNot { MediaCachePolicy.isProtected(it.uri, it.relativePath, itemUris, folders) }
+        val rules = com.hebi.gallipick.ui.loadExclusions(appContext)
+        fresh.filterNot { rules.excludes(it) || MediaCachePolicy.isProtected(it.uri, it.relativePath, itemUris, folders) }
     }
 
     /** Restoring a protected/favorite item is allowed; changed or inaccessible rows are skipped. */
