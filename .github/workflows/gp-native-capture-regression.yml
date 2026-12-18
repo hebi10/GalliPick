@@ -2,6 +2,21 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/LocalMedia3Video.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/MediaPreviewTest.kt'
+      - 'app/src/main/java/com/hebi/gallipick/data/CompressedCopy.kt'
+      - 'app/src/main/java/com/hebi/gallipick/TrashReviewCoordinator.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/*DesignTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/DesignEvidenceTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/ToolExitConfirmationTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CompressionReviewTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/ToolRecoveryTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/ClassificationRetryTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/ShortDuplicateResultsTest.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/ui/CartReviewTest.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/ToolExitConfirmation.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/CompressionScreen.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/OriginalBackupScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/DuplicatesScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/TrashReviewDialog.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/LargeVideoReviewScreen.kt'
@@ -47,9 +62,14 @@ jobs:
   capture-navigation:
     name: Activity, navigation and checkout regression
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.ToolExitConfirmationTest,
+        com.hebi.gallipick.ui.CompressionReviewTest,
+        com.hebi.gallipick.data.PhotoCompressionDeviceTest,
+        com.hebi.gallipick.data.VideoCompressionDeviceTest,
+        com.hebi.gallipick.data.TreeBackupDeviceTest,
         com.hebi.gallipick.ui.DuplicateClarityTest#comparisonAtLimitKeepsDeselectionAvailableForSingleAndPairedPhotos,
         com.hebi.gallipick.ui.DuplicateClarityTest#comparisonCountsOnlyEligibleSelectionsInThisGroupAndKeepsUnselectedFiles,
         com.hebi.gallipick.ui.DuplicateDesignTest,
@@ -124,6 +144,9 @@ jobs:
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#unifiedBulkSelectionUsesOnlyShownEligibleDeviceFilesAndClearsOnSourceChange,
         com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
         com.hebi.gallipick.ui.MediaGalleryViewerTest,
+        com.hebi.gallipick.MediaPreviewTest#media3PreparesPlaysAndPausesAnActualBaselineClip,
+        com.hebi.gallipick.MediaPreviewTest#stoppedAndDisposedVideoReleaseEachMedia3PlayerWithoutAutoplay,
+        com.hebi.gallipick.MediaPreviewTest#missingVideoShowsRecoverableErrorAndDisabledPlaybackControls,
         com.hebi.gallipick.ui.VaultExportDialogTest,
         com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest#vaultExportRequiresFreshUnlockConsentAndAnExplicitFolder,
         com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest#vaultExportDiscardsPendingCopiesOnIntegrityLockAndAccountFailures,

@@ -160,7 +160,8 @@ internal fun GalliPickApp(
     var subscreen by rememberSaveable(stateSaver = AppSubscreenSaver) {
         mutableStateOf<AppSubscreen>(AppSubscreen.Main)
     }
-    fun closeSubscreen() {
+    val toolExit = remember { ToolExitGuard() }
+    fun closeSubscreen() = toolExit.request {
         val current = subscreen
         if (current is AppSubscreen.PhotoResults || current is AppSubscreen.Tool || current == AppSubscreen.StorageGoal ||
             current == AppSubscreen.LargeVideoReview) vm.clearSelection()
@@ -169,7 +170,7 @@ internal fun GalliPickApp(
         ) vm.rewardedAnalysis.close()
         subscreen = current.parent()
     }
-    fun navigate(destinationValue: Destination) {
+    fun navigate(destinationValue: Destination) = toolExit.request {
         vm.rewardedAnalysis.close()
         if (destination == Destination.FILES && destinationValue != Destination.FILES) closeFilesSearch()
         if (billingOrigin == Destination.FILES && destinationValue != Destination.FILES) {
@@ -489,7 +490,7 @@ internal fun GalliPickApp(
                                         route.tool, state, vm, ::closeSubscreen, ::reviewStorageFiles,
                                         onOpenMedia, { subscreen = AppSubscreen.Tool(it) },
                                         backLabel = "${destination.title}로 돌아가기",
-                                        recovery = recovery,
+                                        recovery = recovery, exit = toolExit,
                                     )
                                     AppSubscreen.StorageGoal -> StorageGoalScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
@@ -630,6 +631,7 @@ internal fun GalliPickApp(
             }
         }
     }
+    ToolExitConfirmation(toolExit)
     PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = false)
     if (showHomeAdFlow) {
         if (openingAdPending) {
