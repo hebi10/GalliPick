@@ -460,6 +460,10 @@ class MediaRepository(context: Context) {
         TrashOutcomePolicy.classify(requested, current, restore, onConfirmedMove)
     }
 
+    internal suspend fun currentForCopy(item: MediaItem): Boolean = withContext(Dispatchers.IO) {
+        freshUnchanged(listOf(item)).singleOrNull()?.let { !it.isTrashed && it.sizeBytes > 0 } == true
+    }
+
     private suspend fun freshUnchanged(items: List<MediaItem>): List<MediaItem> =
         MediaCachePolicy.freshUnchanged(items,
             dao.allVolumeVersions().associate { it.volume to it.version },

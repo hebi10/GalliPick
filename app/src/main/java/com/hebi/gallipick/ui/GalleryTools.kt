@@ -27,6 +27,7 @@ import com.hebi.gallipick.data.MediaCachePolicy
 internal enum class GalleryTool(val label: String) {
     SWIPE("스와이프 정리"), CART("정리 장바구니"), RULES("정리 제외 규칙"),
     CLASSIFY("스마트 분류"),
+    COMPRESS("사진·동영상 압축"),
 }
 
 internal fun retainedCart(previous: List<MediaItem>, current: List<MediaItem>): List<MediaItem> {
@@ -102,6 +103,7 @@ internal fun GalleryToolScreen(
         }
         GalleryTool.CART -> CartScreen(cart, state, back, review, openMedia)
         GalleryTool.RULES -> Unit
+        GalleryTool.COMPRESS -> CompressionScreen(state, vm, back, openMedia)
         GalleryTool.CLASSIFY -> SmartClassificationScreen(state, vm, back, openMedia) { navigate(GalleryTool.CART) }
     }
 }
