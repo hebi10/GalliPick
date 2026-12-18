@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StorageWidgetProviderTest {
+    @Test fun compactLabelsShortenForNarrowCellsOrLargeTextIndependently() {
+        assertFalse(compactWidgetNeedsShortLabels(widthDp = 160, fontScale = 1f))
+        assertTrue(compactWidgetNeedsShortLabels(widthDp = 110, fontScale = 1f))
+        assertTrue(compactWidgetNeedsShortLabels(widthDp = 160, fontScale = 1.6f))
+    }
+
     @Test fun invalidStatsAreUnavailableRatherThanAnEmptyDevice() {
         assertNull(widgetFreePercent(-1, 100))
         assertNull(widgetFreePercent(1, 0))

@@ -159,12 +159,15 @@ class AppViewModel(
     }
 
     private suspend fun measureInternalStorage(): StatFs? = withContext(Dispatchers.IO) {
-        try {
+        val stat = try {
             StatFs(Environment.getDataDirectory().path).takeIf {
                 it.totalBytes > 0 && it.availableBytes in 0..it.totalBytes
             }
         } catch (_: IllegalArgumentException) { null }
         catch (_: SecurityException) { null }
+        ensureActive()
+        runCatching { StorageWidgetProvider.refresh(getApplication<Application>(), stat) }
+        stat
     }
 
     private fun AppUiState.withStorage(stat: StatFs?) = copy(
@@ -300,7 +303,6 @@ class AppViewModel(
         val context = getApplication<Application>()
         try {
             withContext(Dispatchers.IO) {
-                runCatching { StorageWidgetProvider.refresh(context) }
                 if (_ui.value.access != MediaAccess.FULL) return@withContext
                 val active = snapshot.items.filterNot { it.isTrashed }
                 val sample = StorageDay(java.time.LocalDate.now().toEpochDay(), stat.totalBytes, stat.availableBytes,
