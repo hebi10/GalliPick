@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -128,7 +129,11 @@ internal fun DuplicateCompareContent(
         val available = maxWidth - (pagePadding + stripPadding) * 2 - cardSpacing * (visibleCount - 1)
         val maxCardWidth = if (maxWidth >= 900.dp) 184.dp else 164.dp
         val cardWidth = (available / visibleCount).coerceIn(104.dp * fontScale, maxCardWidth * fontScale)
-        val thumbnailHeight = if (compact) 72.dp else if (maxWidth >= 900.dp) 124.dp else minOf(106.dp, cardWidth * .8f)
+        val thumbnailHeight = when {
+            compact -> 72.dp
+            maxWidth >= 900.dp -> 124.dp
+            else -> minOf(106.dp, cardWidth * .8f)
+        }.coerceAtLeast(64.dp * fontScale)
         val previewHeight = when {
             maxHeight < 420.dp -> 180.dp
             maxWidth >= 900.dp -> 380.dp
@@ -207,9 +212,13 @@ internal fun DuplicateCompareContent(
                             ) {
                                 Box(Modifier.fillMaxWidth().height(thumbnailHeight)) {
                                     MediaThumbnail(item, Modifier.fillMaxSize(), contentDescription = null)
+                                    if (item.uri == roles.keeper.uri) {
+                                        KeeperBadge(Modifier.align(Alignment.TopStart))
+                                    }
                                     if (active) Text("미리보기", style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.align(Alignment.BottomStart).background(Primary)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp), color = OnPrimary)
+                                        modifier = Modifier.align(Alignment.BottomStart)
+                                            .background(Ink, RoundedCornerShape(topEnd = 6.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp), color = AppSurface)
                                 }
                                 Text(item.displayName, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis,
                                     style = MaterialTheme.typography.labelMedium)
@@ -337,6 +346,22 @@ private fun DuplicatePhotoPicker(
         },
         confirmButton = { TextAction("닫기", onDismiss) },
     )
+}
+
+@Composable
+private fun KeeperBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier.background(Primary, RoundedCornerShape(bottomEnd = 8.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .testTag("duplicate-keeper-badge")
+            // The thumbnail already announces the keeper and the reason it is kept.
+            .clearAndSetSemantics {},
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GalliIcon(Icons.Outlined.PushPin, null, Modifier.size(16.dp), tint = OnPrimary)
+        Text("남길 파일", style = MaterialTheme.typography.labelMedium, color = OnPrimary)
+    }
 }
 
 private fun DuplicateRoles.comparisonLabel(item: MediaItem, selected: Set<String>): String = when {
