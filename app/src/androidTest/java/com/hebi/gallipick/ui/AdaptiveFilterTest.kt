@@ -37,6 +37,34 @@ import org.junit.runner.RunWith
 class AdaptiveFilterTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun largestFirstFitsLargeTextAndPreservesSearchAndCloudLocation() {
+        val initial = MediaFilter(kind = MediaKind.PHOTO, query = "여행")
+        val filter = mutableStateOf(initial)
+        val location = mutableStateOf(GallerySourceFilter.CLOUD)
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 2f)) {
+                Box(Modifier.requiredSize(296.dp, 420.dp)) {
+                    FileToolbar(filter.value, emptyList(), { filter.value = it }, {}, {}, {},
+                        showSourceFilter = true, sourceFilter = location.value,
+                        onSourceFilterChange = { location.value = it })
+                }
+            }
+        } }
+        val chip = compose.onNodeWithTag("files-sort-size-desc")
+        chip.assertIsDisplayed().assertIsNotSelected().performTouchInput { click() }
+        val bounds = chip.assertIsSelected().fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.height >= 48f && bounds.width in 48f..296f)
+        compose.onNodeWithContentDescription("파일 이름 또는 폴더 검색").assertTextContains("여행")
+        compose.onNodeWithTag("files-kind-filter").assertIsDisplayed()
+        compose.onNodeWithTag("files-source-filter").assertIsDisplayed()
+        compose.onNodeWithContentDescription("파일 조건 선택").assertIsDisplayed()
+        compose.onNodeWithContentDescription("파일 추가 작업").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(GallerySourceFilter.CLOUD, location.value)
+            assertEquals(initial.copy(sortField = SortField.SIZE), filter.value)
+        }
+    }
+
     @Test fun wideShortFormUsesTwoColumnsAndKeepsScrolledDatesAboveTheFooter() {
         showFilter(width = 900, height = 360)
 

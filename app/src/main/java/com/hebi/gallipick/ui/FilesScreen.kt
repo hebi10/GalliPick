@@ -91,6 +91,7 @@ internal fun FilesScreen(
     onOpenPermissionSettings: (() -> Unit)? = null,
     openedFromCloudLibrary: Boolean = false,
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
+    onOpenCart: () -> Unit = {},
 ) {
     FilesScreenContent(state, wide, trash, open, requestAccess, FilesScreenActions(
         vm::setFilter, vm::selectVisibleFiles, vm::toggleSelection, vm::clearSelection,
@@ -106,11 +107,7 @@ internal fun FilesScreen(
         onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary,
         meteredThumbnailConsent = meteredThumbnailConsent,
         onGalleryVisibilityChange = onGalleryVisibilityChange,
-        addToCart = { items ->
-            val added = vm.galleryCart.add(items)
-            vm.showMessage("정리 장바구니에 ${added}개 추가 · 중복과 보호 파일 제외 · 최대 500개")
-            if (added == items.size) vm.clearSelection()
-        })
+        cart = vm.galleryCart, onOpenCart = onOpenCart)
 }
 
 @Composable
@@ -133,7 +130,8 @@ internal fun FilesScreenContent(
     openedFromCloudLibrary: Boolean = false,
     meteredThumbnailConsent: MutableState<MeteredThumbnailConsent> = rememberMeteredThumbnailConsent(cloudFiles.accountUid),
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
-    addToCart: ((List<MediaItem>) -> Unit)? = null,
+    cart: GalleryCart? = null,
+    onOpenCart: () -> Unit = {},
 ) {
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
@@ -180,7 +178,8 @@ internal fun FilesScreenContent(
     var detailCloudId by remember(cloudFiles.accountUid, cloudFiles.mayReadCatalog, restrictedCloud) {
         mutableStateOf<String?>(null)
     }
-    var visiblePages by rememberSaveable(filesFilter, sourceFilter, cloudFiles.accountUid) {
+    val pageScope = filesFilter.copy(sortField = SortField.CAPTURED, sortDirection = SortDirection.DESCENDING)
+    var visiblePages by rememberSaveable(pageScope, sourceFilter, cloudFiles.accountUid) {
         mutableIntStateOf(1)
     }
     var thumbnailConsent by meteredThumbnailConsent
@@ -381,9 +380,13 @@ internal fun FilesScreenContent(
     val selected = remember(visibleDeviceItems, state.selected) {
         SelectionPolicy.candidates(visibleDeviceItems.filter { it.uri in state.selected })
     }
+    var receipt by remember(cart, dragSelectionSession, state.items) { mutableStateOf<CartReceipt?>(null) }
     val selectionMode = selected.isNotEmpty() || (startSelection && selectable.isNotEmpty())
     LaunchedEffect(selected.isNotEmpty()) {
         if (selected.isNotEmpty()) startSelection = false
+    }
+    LaunchedEffect(state.selected, startSelection) {
+        if (startSelection || receipt?.remaining != state.selected) receipt = null
     }
     BackHandler(enabled = selectionMode, onBack = clearSelection)
     LaunchedEffect(selectionMode) {
@@ -423,7 +426,7 @@ internal fun FilesScreenContent(
                         sourceFilter, cloudFiles.accountUid),
                 header = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FileToolbar(activeFilter, state.presets, updateFilter,
+                        FileToolbar(activeFilter, state.presets, updateFilter, selectionMode = selectionMode,
                             advanced = { showFilter = true }, save = { showSave = true },
                             deletePreset = actions.deletePreset, gridView = gridView,
                             onGridViewChange = { actions.setFileListView(!it) }, searchMode = searchMode,
@@ -779,7 +782,7 @@ internal fun FilesScreenContent(
                 }
             }
 
-            if (!selectionMode && !resultsPending) {
+            if (!selectionMode && !resultsPending && receipt == null) {
                 when {
                     useUnified && visibleGallery.isNotEmpty() -> FilesFooterSummary(
                         "표시 ${visibleGallery.size}/${orderedGallery.size}개",
@@ -811,8 +814,20 @@ internal fun FilesScreenContent(
                     TextAction("선택 닫기", clearSelection)
                 }
             }
-            if (selected.isNotEmpty() && addToCart != null && !busyUploading) {
-                TextAction("정리 장바구니에 담기", { addToCart(selected) }, Modifier.fillMaxWidth())
+            val currentReceipt = receipt
+            if (currentReceipt != null && cart != null && cart.files.isNotEmpty()) {
+                CartNotice(currentReceipt, cart, state, onClose = { receipt = null }) {
+                    receipt = null
+                    clearSelection()
+                    onOpenCart()
+                }
+            } else if (selected.isNotEmpty() && cart != null && !busyUploading) {
+                TextAction("정리 장바구니에 담기", {
+                    val added = cart.add(selected)
+                    val allAdded = added == selected.size
+                    if (allAdded) clearSelection()
+                    receipt = CartReceipt(added, selected.size, if (allAdded) emptySet() else state.selected)
+                }, Modifier.fillMaxWidth())
             }
             SelectionBar(
                 selected, clearSelection, { trash(selected) }, clearOnSearchChange = true,

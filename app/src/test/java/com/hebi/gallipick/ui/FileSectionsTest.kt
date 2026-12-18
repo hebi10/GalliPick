@@ -3,11 +3,15 @@ package com.hebi.gallipick.ui
 import com.hebi.gallipick.data.cloud.CloudOriginal
 import com.hebi.gallipick.data.cloud.GalleryEntry
 import com.hebi.gallipick.data.cloud.GalleryEntryKey
+import com.hebi.gallipick.data.cloud.GalleryFileQuery
+import com.hebi.gallipick.data.cloud.GallerySourceFilter
 import com.hebi.gallipick.domain.DateField
 import com.hebi.gallipick.domain.FileGroupMode
 import com.hebi.gallipick.domain.MediaFilter
+import com.hebi.gallipick.domain.MediaFilterActions
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.MediaQuery
 import com.hebi.gallipick.domain.SortDirection
 import com.hebi.gallipick.domain.SortField
 import androidx.compose.ui.unit.dp
@@ -67,6 +71,29 @@ class FileSectionsTest {
         val groups = FileSections.local(listOf(recent, earlier), MediaFilter(sortField = SortField.SIZE))
         assertEquals(listOf("100MB~1GB", "10MB 미만"), groups.map { it.title })
         assertEquals(setOf(recent.uri, earlier.uri), groups.flatMap { it.items }.map { it.uri }.toSet())
+    }
+
+    @Test fun largestFirstKeepsExplicitDateAndFolderOrderWhileSortingEachGroup() {
+        val larger = media(3, recent.relativePath, recent.dateTakenMs, recent.sizeBytes * 2)
+        val items = listOf(recent, earlier, larger)
+        for (mode in listOf(FileGroupMode.DATE, FileGroupMode.FOLDER)) {
+            val filter = MediaFilterActions.sort(MediaFilter(groupMode = mode), SortField.SIZE, SortDirection.DESCENDING)
+            val sections = FileSections.local(MediaQuery.apply(items, filter), filter)
+            assertEquals(listOf(listOf(larger, recent), listOf(earlier)), sections.map { it.items })
+        }
+    }
+
+    @Test fun unifiedSizeBandsIncludeSmallFilesAndSortDeviceAndCloudTogether() {
+        val original = CloudOriginal("cloud-id", "cloud.jpg", "image/jpeg", recent.sizeBytes * 2,
+            "f".repeat(64), verifiedAtMs = recent.dateTakenMs)
+        val cloud = GalleryEntry(GalleryEntryKey.Cloud("account", original.uploadId), cloud = original)
+        val small = GalleryEntry(GalleryEntryKey.Device(recent.uri), device = recent)
+        val large = GalleryEntry(GalleryEntryKey.Device(earlier.uri), device = earlier)
+        val filter = MediaFilterActions.sort(MediaFilter(), SortField.SIZE, SortDirection.DESCENDING)
+        val entries = GalleryFileQuery.apply(listOf(small, large, cloud), filter, GallerySourceFilter.ALL)
+        val sections = FileSections.unified(entries, filter)
+        assertEquals(listOf("100MB~1GB", "10MB 미만"), sections.map { it.title })
+        assertEquals(listOf(listOf(large), listOf(cloud, small)), sections.map { it.items })
     }
 
     @Test fun explicitModesRespectFolderAndNoneAndLegacyDatePreference() {

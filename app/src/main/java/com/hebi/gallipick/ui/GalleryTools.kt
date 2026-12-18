@@ -42,6 +42,9 @@ internal fun retainedCart(previous: List<MediaItem>, current: List<MediaItem>): 
     })
 }
 
+internal fun cartWithAdditions(current: List<MediaItem>, additions: List<MediaItem>): List<MediaItem> =
+    SelectionPolicy.candidates(current + additions)
+
 /** Deliberately session-only. Reopening the app cannot recreate an old move request. */
 internal class GalleryCart {
     var files by mutableStateOf(emptyList<MediaItem>())
@@ -49,7 +52,7 @@ internal class GalleryCart {
 
     fun add(items: List<MediaItem>): Int {
         val before = files.size
-        files = SelectionPolicy.candidates(files + items)
+        files = cartWithAdditions(files, items)
         return files.size - before
     }
 
@@ -76,9 +79,9 @@ internal fun GalleryToolMenuItem(tool: GalleryTool, open: (GalleryTool) -> Unit,
 }
 
 @Composable
-internal fun ToolHeader(label: String, back: () -> Unit) {
+internal fun ToolHeader(label: String, back: () -> Unit, backLabel: String = "정리로 돌아가기") {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = back)
+        IconAction(backLabel, Icons.AutoMirrored.Outlined.ArrowBack, onClick = back)
         Text(label, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     }
 }
@@ -87,6 +90,7 @@ internal fun ToolHeader(label: String, back: () -> Unit) {
 internal fun GalleryToolScreen(
     tool: GalleryTool, state: AppUiState, vm: AppViewModel, back: () -> Unit,
     review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, navigate: (GalleryTool) -> Unit,
+    backLabel: String = "정리로 돌아가기",
 ) {
     val cart = vm.galleryCart
     if (tool == GalleryTool.RULES) {
@@ -114,7 +118,7 @@ internal fun GalleryToolScreen(
                     { navigate(GalleryTool.CART) }, openMedia, SelectionPolicy.MAX_SELECTION_SIZE - cart.files.size)
             }
         }
-        GalleryTool.CART -> CartScreen(cart, state, back, review, openMedia)
+        GalleryTool.CART -> CartScreen(cart, state, back, review, openMedia, backLabel)
         GalleryTool.RULES -> Unit
         GalleryTool.BACKUP -> OriginalBackupScreen(state, vm, back, openMedia)
         GalleryTool.REPORT -> StorageReportScreen(state, vm, back)
@@ -125,13 +129,15 @@ internal fun GalleryToolScreen(
 }
 
 @Composable
-private fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
-                       review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit) {
+internal fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
+     review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, backLabel: String) {
     val overview = rememberStorageOverview(state)
     val files = remember(overview, cart.files) { retainedCart(cart.files, overview?.eligible.orEmpty()) }
     var preview by remember(files) { mutableStateOf<MediaItem?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        ToolHeader("정리 장바구니", back)
+        ToolHeader("정리 장바구니", back, backLabel)
+        Text("총 ${cart.files.size}개" + if (overview != null) " · 이동 검토 가능 ${files.size}개" else "",
+            style = MaterialTheme.typography.titleSmall)
         Text("이번 실행 동안 모아 둔 파일입니다. 목록에서 빼도 원본은 유지됩니다.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
         if (overview == null) Text("후보 확인 중")
@@ -144,7 +150,11 @@ private fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
                         MediaThumbnail(file, Modifier.size(62.dp))
                         Column(Modifier.padding(8.dp)) {
                             Text(file.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (allowed) bytesLabel(file.sizeBytes) else "검토 제외", color = Muted)
+                        Text(when {
+                            overview == null -> "확인 중"
+                            allowed -> bytesLabel(file.sizeBytes)
+                            else -> "검토 제외"
+                        }, color = Muted)
                         }
                     }
                     TextAction("빼기", { cart.remove(file) })

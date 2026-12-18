@@ -10,19 +10,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.outlined.InsertDriveFile
@@ -123,15 +122,13 @@ internal fun UnifiedFilesList(
                     }
                     items(group.items, key = ::galleryItemKey) { item ->
                         UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, false, tabletGrid,
-                            backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails,
-                            showGridName = filter.query.isNotBlank())
+                            filter, dateField, backup, accountUid, autoLoadThumbnails)
                     }
                 }
             } else {
                 items(entries, key = ::galleryItemKey) { item ->
                     UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, false, tabletGrid,
-                        backup = backup, accountUid = accountUid, autoLoadThumbnails = autoLoadThumbnails,
-                        showGridName = filter.query.isNotBlank())
+                        filter, dateField, backup, accountUid, autoLoadThumbnails)
                 }
             }
             if (pageEndKey != null) {
@@ -155,14 +152,14 @@ internal fun UnifiedFilesList(
                             group.isDate && group.items.any { it.device?.let { media -> media.dateTakenMs <= 0 && media.dateAddedMs > 0 } == true })
                     }
                     listItems(group.items, key = ::galleryItemKey) { item ->
-                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, true, false, dateField,
-                            backup, accountUid, autoLoadThumbnails)
+                        UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, true, false,
+                            filter, dateField, backup, accountUid, autoLoadThumbnails)
                     }
                 }
             } else {
                 listItems(entries, key = ::galleryItemKey) { item ->
-                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, true, false, dateField,
-                        backup, accountUid, autoLoadThumbnails)
+                    UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, true, false,
+                        filter, dateField, backup, accountUid, autoLoadThumbnails)
                 }
             }
             if (pageEndKey != null) {
@@ -182,12 +179,13 @@ private fun UnifiedMediaTile(
     openEntry: (GalleryEntry) -> Unit,
     listView: Boolean,
     tabletGrid: Boolean,
-    dateField: DateField = DateField.CAPTURED,
-    backup: CloudBackup? = null,
-    accountUid: String? = null,
-    autoLoadThumbnails: Boolean = true,
-    showGridName: Boolean = false,
+    filter: MediaFilter,
+    dateField: DateField,
+    backup: CloudBackup?,
+    accountUid: String?,
+    autoLoadThumbnails: Boolean,
 ) {
+    val showGridName = filter.query.isNotBlank()
     val local = entry.device
     if (local != null) {
         MediaTile(
@@ -195,7 +193,7 @@ private fun UnifiedMediaTile(
             selected = local.uri in selected && sourceFilter != GallerySourceFilter.CLOUD,
             toggle = { toggleDevice(local.uri) },
             onOpen = { openEntry(entry) },
-            sortField = SortField.CAPTURED,
+            sortField = filter.sortField,
             listView = listView,
             dateMs = GalleryFileQuery.dateOf(entry, dateField) ?: 0L,
             tabletGrid = tabletGrid,
@@ -206,7 +204,8 @@ private fun UnifiedMediaTile(
         )
     } else {
         val original = checkNotNull(entry.cloud)
-        CloudOnlyTile(original, listView, tabletGrid, showGridName, backup, accountUid, autoLoadThumbnails) {
+        CloudOnlyTile(original, listView, tabletGrid, showGridName, filter.sortField == SortField.SIZE,
+            backup, accountUid, autoLoadThumbnails) {
             openEntry(entry)
         }
     }
@@ -214,7 +213,7 @@ private fun UnifiedMediaTile(
 
 @Composable
 private fun CloudOnlyTile(
-    original: CloudOriginal, listView: Boolean, tabletGrid: Boolean, showGridName: Boolean,
+    original: CloudOriginal, listView: Boolean, tabletGrid: Boolean, showGridName: Boolean, showSize: Boolean,
     backup: CloudBackup?, accountUid: String?, autoLoadThumbnails: Boolean, open: () -> Unit,
 ) {
     val mediaType = when {
@@ -222,6 +221,7 @@ private fun CloudOnlyTile(
         original.mimeType.startsWith("image/") -> "사진"
         else -> "파일"
     }
+    val duration = original.durationMs?.takeIf { original.mimeType.startsWith("video/") && it > 0 }
     if (listView) {
         Row(
             Modifier.fillMaxWidth().galliCardSurface().padding(6.dp),
@@ -230,13 +230,16 @@ private fun CloudOnlyTile(
         ) {
             CloudThumbnail(original, Modifier.size(76.dp), backup, accountUid, autoLoadThumbnails, open)
             Column(
-                Modifier.weight(1f).plainClick(action = open),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.weight(1f).plainClick(action = open).heightIn(min = GalliUiMetrics.touchTarget),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
             ) {
                 Text(original.displayName, style = MaterialTheme.typography.bodyMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(bytesLabel(original.sizeBytes),
                     style = MaterialTheme.typography.bodySmall, color = Muted)
+                if (duration != null) {
+                    Text(durationLabel(duration), style = MaterialTheme.typography.labelSmall, color = Muted)
+                }
             }
         }
     } else {
@@ -247,7 +250,10 @@ private fun CloudOnlyTile(
             },
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            CloudThumbnail(original, Modifier.fillMaxWidth().aspectRatio(1f), backup, accountUid, autoLoadThumbnails)
+            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                CloudThumbnail(original, Modifier.fillMaxSize(), backup, accountUid, autoLoadThumbnails)
+                FileGridMetadata(original.sizeBytes.takeIf { showSize }, duration)
+            }
             if (showGridName) {
                 Text(original.displayName, style = if (tabletGrid) MaterialTheme.typography.bodySmall
                     else MaterialTheme.typography.labelSmall, maxLines = if (tabletGrid) 2 else 1,
@@ -277,13 +283,6 @@ private fun CloudThumbnail(
             }
         }
         CloudFileBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
-        original.durationMs?.takeIf { original.mimeType.startsWith("video/") && it > 0 }?.let { duration ->
-            Text(durationLabel(duration), color = MaterialTheme.colorScheme.onPrimary,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                    .background(Ink, RoundedCornerShape(GalliUiMetrics.buttonCorner))
-                    .padding(horizontal = 6.dp, vertical = 2.dp))
-        }
     }
 }
 

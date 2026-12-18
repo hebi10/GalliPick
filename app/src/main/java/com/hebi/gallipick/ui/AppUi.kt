@@ -150,6 +150,9 @@ internal fun GalliPickApp(
         deviceItems = if (state.loading || state.catalogError != null || state.access == MediaAccess.NONE)
             emptyList() else state.items,
     )
+    val filesState = if (destination == Destination.FILES) {
+        key(cloudFiles.accountUid) { rememberSaveableStateHolder() }
+    } else null
     val meteredThumbnailConsent = rememberMeteredThumbnailConsent(cloudFiles.accountUid)
     var subscreen by rememberSaveable(stateSaver = AppSubscreenSaver) {
         mutableStateOf<AppSubscreen>(AppSubscreen.Main)
@@ -478,6 +481,7 @@ internal fun GalliPickApp(
                                     is AppSubscreen.Tool -> GalleryToolScreen(
                                         route.tool, state, vm, ::closeSubscreen, ::reviewStorageFiles,
                                         onOpenMedia, { subscreen = AppSubscreen.Tool(it) },
+                                        backLabel = "${destination.title}로 돌아가기",
                                     )
                                     AppSubscreen.StorageGoal -> StorageGoalScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
@@ -527,20 +531,24 @@ internal fun GalliPickApp(
                                                 subscreen = AppSubscreen.LargeVideoReview
                                             },
                                         )
-                                        Destination.FILES -> FilesScreen(state, vm, wide, onTrash, onOpenMedia, onRequestPermission,
-                                             meteredThumbnailConsent = meteredThumbnailConsent,
-                                             cloudFiles = cloudFiles, openCloud = { navigate(Destination.CLOUD) },
-                                             openCloudPlans = {
-                                                 if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
-                                             },
-                                             showSearch = filesSearchVisible,
-                                             openedFromCloudLibrary = openedFromCloudLibrary,
-                                             resumeDetailVersion = resumeFileDetailVersion,
-                                             onDetailResumed = { resumeFileDetailVersion = null },
-                                             onCloudAccessFromDetail = ::requestFileCloudAccess,
-                                             onKeepOnlyCloud = onKeepOnlyCloud,
-                                             onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
-                                             onGalleryVisibilityChange = { filesGalleryVisible = it })
+                                        Destination.FILES -> checkNotNull(filesState).SaveableStateProvider(Destination.FILES.name) {
+                                            FilesScreen(state, vm, wide, onTrash, onOpenMedia, onRequestPermission,
+                                                meteredThumbnailConsent = meteredThumbnailConsent,
+                                                cloudFiles = cloudFiles, openCloud = { navigate(Destination.CLOUD) },
+                                                openCloudPlans = {
+                                                    if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
+                                                },
+                                                showSearch = filesSearchVisible,
+                                                openedFromCloudLibrary = openedFromCloudLibrary,
+                                                resumeDetailVersion = resumeFileDetailVersion,
+                                                onDetailResumed = { resumeFileDetailVersion = null },
+                                                onCloudAccessFromDetail = ::requestFileCloudAccess,
+                                                onKeepOnlyCloud = onKeepOnlyCloud,
+                                                onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
+                                                onGalleryVisibilityChange = { filesGalleryVisible = it },
+                                                onOpenCart = { subscreen = AppSubscreen.Tool(GalleryTool.CART) },
+                                            )
+                                        }
                                         Destination.CLEANUP -> screenState.SaveableStateProvider(Destination.CLEANUP.name) {
                                             CleanupScreen(
                                                 state, onOpenDuplicates = ::openDuplicates,

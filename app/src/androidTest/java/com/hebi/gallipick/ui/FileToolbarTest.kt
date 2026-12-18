@@ -96,6 +96,9 @@ class FileToolbarTest {
         compose.onNodeWithTag("files-search-scope-ocr").performClick()
         compose.onNodeWithText("사진 속 글자").assertIsDisplayed()
         compose.onNodeWithContentDescription("사진 속 글자 검색").assertTextContains("서울")
+        compose.onNodeWithTag("files-sort-size-desc").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("사진 속 글자 검색").assertTextContains("서울")
+        compose.runOnIdle { assertEquals(SortField.SIZE, filter.value.sortField) }
         compose.runOnIdle { searchVisible.value = false }
         compose.onNodeWithTag("files-search-scope").assertDoesNotExist()
         compose.onNode(hasText("사진 속 글자", substring = true) and hasText("서울", substring = true))
@@ -151,6 +154,7 @@ class FileToolbarTest {
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
         compose.onNodeWithText("파일 선택").performClick()
         indicators.assertCountEquals(all.size)
+        compose.onNodeWithTag("files-sort-size-desc").assertIsNotEnabled()
         compose.runOnIdle { assertEquals(0, selectionActions) }
     }
 
@@ -227,11 +231,13 @@ class FileToolbarTest {
             })
         } }
         applySort("촬영일", "파일 크기", "내림차순")
+        compose.onNodeWithText("용량 큰 순", substring = true).assertIsSelected()
         compose.runOnIdle {
             assertEquals(filter.copy(sortField = SortField.SIZE), state.value.filter)
             assertEquals(listOf(large, small), state.value.filtered)
         }
         applySort("파일 크기", "동영상 길이", "오름차순")
+        compose.onNodeWithTag("files-sort-size-desc").assertIsNotSelected()
         compose.runOnIdle {
             assertEquals(MediaKind.VIDEO, state.value.filter.kind)
             assertEquals("trip", state.value.filter.query)
@@ -239,6 +245,34 @@ class FileToolbarTest {
         }
         compose.onNode(galleryFile(small.displayName)).assertIsDisplayed()
         compose.onNode(galleryFile(large.displayName)).assertIsDisplayed()
+    }
+
+    @Test fun largestFirstReordersMatchingFilesAndSecondTapOpensCurrentSortOptions() {
+        val small = media(1).copy(sizeBytes = 2_000)
+        val large = media(2).copy(sizeBytes = 8_000)
+        val all = listOf(small, media(3).copy(relativePath = "Downloads/"), large)
+        val initial = MediaFilter(kind = MediaKind.VIDEO, query = "file", folder = small.relativePath,
+            fromDateMs = 50, toDateMs = 500, groupMode = FileGroupMode.FOLDER,
+            sortField = SortField.SIZE, sortDirection = SortDirection.ASCENDING)
+        val filter = mutableStateOf(initial)
+        compose.setContent { GalliPickTheme {
+            FilesScreenContent(
+                AppUiState(access = MediaAccess.FULL, items = all, filter = filter.value,
+                    filtered = MediaQuery.apply(all, filter.value), fileListView = true),
+                false, {}, {}, {}, actions { filter.value = it },
+            )
+        } }
+        val sort = compose.onNodeWithTag("files-sort-size-desc")
+        sort.assertIsNotSelected().performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals(initial.copy(sortDirection = SortDirection.DESCENDING), filter.value) }
+        val largeRow = compose.onNode(galleryFile(large.displayName)).fetchSemanticsNode().boundsInRoot
+        val smallRow = compose.onNode(galleryFile(small.displayName)).fetchSemanticsNode().boundsInRoot
+        assertTrue(largeRow.top < smallRow.top)
+        sort.performClick()
+        compose.onNodeWithText("파일 크기  ▾").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("취소").performClick()
+        sort.assertIsSelected()
+        compose.runOnIdle { assertEquals(initial.copy(sortDirection = SortDirection.DESCENDING), filter.value) }
     }
 
     private fun applySort(current: String, field: String, direction: String) {

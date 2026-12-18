@@ -181,10 +181,15 @@ internal fun SelectBox(
 
 @Composable
 internal fun SelectionIndicator(checked: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
+    val outline = when {
+        !enabled -> Line
+        checked -> Primary
+        else -> Ink
+    }
     Box(
         modifier.size(24.dp)
-            .background(if (checked) Ink else MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-            .border(1.dp, if (enabled) Ink else Line, RoundedCornerShape(12.dp)),
+            .background(if (checked) Primary else MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+            .border(1.dp, outline, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         if (checked) GalliIcon(Icons.Outlined.Check, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onPrimary)
