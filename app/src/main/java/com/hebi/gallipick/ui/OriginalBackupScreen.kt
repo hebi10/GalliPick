@@ -34,7 +34,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun OriginalBackupScreen(state: AppUiState, vm: AppViewModel, back: () -> Unit, openMedia: (MediaItem) -> Unit) {
+internal fun OriginalBackupScreen(
+    state: AppUiState, vm: AppViewModel, back: () -> Unit, openMedia: (MediaItem) -> Unit,
+    recovery: CatalogRecovery, backLabel: String,
+) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var network by remember { mutableStateOf(false) }
@@ -49,6 +52,17 @@ internal fun OriginalBackupScreen(state: AppUiState, vm: AppViewModel, back: () 
     var job by remember { mutableStateOf<Job?>(null) }
     val files = remember(state.items) { state.items.filter(::supportsBackup).sortedByDescending { it.sizeBytes } }
     val ready = state.catalogAvailability == MediaCatalogAvailability.READY
+    val selectionCurrent = remember(ready, files, requested) {
+        ready && (requested.isEmpty() || requested.all { old ->
+            files.any { it.uri == old.uri && MediaCachePolicy.sameVersion(old, it) }
+        })
+    }
+    LaunchedEffect(selectionCurrent, job) {
+        if (!selectionCurrent && job == null) {
+            requested = emptyList()
+            password = ""
+        }
+    }
     LaunchedEffect(state.access) {
         if (state.access == MediaAccess.NONE) {
             job?.cancel()
@@ -64,7 +78,7 @@ internal fun OriginalBackupScreen(state: AppUiState, vm: AppViewModel, back: () 
 
     fun start() {
         val batch = requested
-        if (!ready || batch.size !in 1..20 || !valid) return
+        if (!selectionCurrent || job != null || batch.size !in 1..20 || !valid) return
         val folder = if (network) null else checkNotNull(tree)
         val endpoint = url
         val login = user
@@ -104,7 +118,7 @@ internal fun OriginalBackupScreen(state: AppUiState, vm: AppViewModel, back: () 
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        ToolHeader("외부 원본 백업", back)
+        ToolHeader("외부 원본 백업", back, backLabel)
         when {
             job != null || results.isNotEmpty() -> {
                 Text(message)
@@ -112,8 +126,8 @@ internal fun OriginalBackupScreen(state: AppUiState, vm: AppViewModel, back: () 
                 else TextAction("새 백업", { results.clear(); message = "" })
                 LazyColumn { items(results) { Text(it, Modifier.padding(vertical = 6.dp)) } }
             }
-            !ready -> Text("갤러리 접근 권한과 파일 목록을 확인해 주세요.")
-            requested.isNotEmpty() -> {
+            !ready -> CatalogNotice(state.catalogAvailability, recovery)
+            selectionCurrent && requested.isNotEmpty() -> {
                 Text("대상 · $destination", maxLines = 4, overflow = TextOverflow.Ellipsis)
                 Text("파일에 포함된 위치·촬영 정보도 함께 복사됩니다. 신뢰하는 대상인지 확인하세요. 저장한 사본은 그대로 두며 자동으로 삭제하지 않습니다.")
                 if (network) Text("재검증을 위해 업로드 후 다시 내려받아 비교합니다. 데이터 요금이 발생할 수 있습니다.")

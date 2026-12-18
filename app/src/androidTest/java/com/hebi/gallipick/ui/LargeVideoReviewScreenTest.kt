@@ -18,6 +18,33 @@ import org.junit.runner.RunWith
 class LargeVideoReviewScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun failedRankingRetriesLocallyWithoutRefreshingTheCatalogOrShowingAnEmptyResult() {
+        var attempts = 0
+        val items = object : List<MediaItem> by emptyList<MediaItem>() {
+            override fun iterator(): Iterator<MediaItem> {
+                attempts++
+                if (attempts == 1) error("Ranking failed")
+                return emptyList<MediaItem>().iterator()
+            }
+        }
+        val state = AppUiState(access = MediaAccess.FULL, catalogReady = true, items = items)
+        compose.setContent {
+            GalliPickTheme {
+                LargeVideoReviewScreen(state, {}, {}, {}, CatalogRecovery(retry = { error("Unexpected refresh") }))
+            }
+        }
+        val failure = "용량이 큰 동영상을 추리지 못했습니다."
+        val empty = "접근 가능한 동영상 중 검토할 파일이 없습니다."
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(empty).assertDoesNotExist()
+        compose.onNodeWithText("동영상 목록을 불러오지 못했습니다.").assertDoesNotExist()
+        compose.onNodeWithText("다시 시도").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(empty).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(failure).assertDoesNotExist()
+        compose.onNodeWithText("다시 시도").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, attempts) }
+    }
+
     @Test fun reviewNotesSurviveReopeningButCannotAuthorizeAChangedOrInaccessibleFile() {
         val video = MediaItem(
             "content://fixture/${UUID.randomUUID()}", 8, "external_primary", "clip.mp4", MediaKind.VIDEO,

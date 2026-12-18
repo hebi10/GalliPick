@@ -25,19 +25,42 @@ import com.hebi.gallipick.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal data class OverviewLoad(
+    val value: StorageOverview? = null,
+    val failed: Boolean = false,
+    val retry: () -> Unit = {},
+)
+
 @Composable
-internal fun rememberStorageOverview(state: AppUiState): StorageOverview? {
+internal fun rememberOverviewLoad(state: AppUiState): OverviewLoad {
     val context = LocalContext.current.applicationContext
-    if (state.catalogAvailability != MediaCatalogAvailability.READY) return null
+    if (state.catalogAvailability != MediaCatalogAvailability.READY) return OverviewLoad()
+    var attempt by remember { mutableIntStateOf(0) }
     val storage = remember(state.items, state.duplicates, state.duplicateKeepers, state.protectedFolders,
-        state.reviewEntries, state.similarGroups, state.burstGroups, state.scan.phase) {
-        mutableStateOf<StorageOverview?>(null)
+        state.reviewEntries, state.similarGroups, state.burstGroups, state.scan.phase, state.access, attempt) {
+        mutableStateOf(OverviewLoad())
     }
     LaunchedEffect(storage) {
-        val notes = withContext(Dispatchers.IO) { loadVideoReviewNotes(context) }
-        storage.value = withContext(Dispatchers.Default) { storageOverview(state, notes) }
+        storage.value = try {
+            val notes = withContext(Dispatchers.IO) { loadVideoReviewNotes(context) }
+            OverviewLoad(withContext(Dispatchers.Default) { storageOverview(state, notes) })
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            OverviewLoad(failed = true, retry = { attempt++ })
+        }
     }
     return storage.value
+}
+
+@Composable
+internal fun OverviewNotice(load: OverviewLoad) {
+    CatalogNotice(
+        if (load.failed) MediaCatalogAvailability.ERROR else MediaCatalogAvailability.LOADING,
+        CatalogRecovery(retry = load.retry),
+        errorMessage = "정리 후보를 확인하지 못했어요",
+        loadingMessage = "검토할 파일을 확인하고 있습니다.",
+    )
 }
 
 @Composable
@@ -48,19 +71,19 @@ internal fun StorageGoalScreen(
     onOpenMedia: (MediaItem) -> Unit,
     onDuplicates: () -> Unit,
     onFolders: () -> Unit,
+    recovery: CatalogRecovery = CatalogRecovery(),
 ) {
-    val overview = rememberStorageOverview(state)
+    val load = rememberOverviewLoad(state)
+    val overview = load.value
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack)
             Text("목표 용량 정리", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         if (overview == null) {
-            Text(when (state.catalogAvailability) {
-                MediaCatalogAvailability.PERMISSION_REQUIRED -> "정리 화면에서 사진·동영상 접근을 허용해 주세요."
-                MediaCatalogAvailability.ERROR -> "파일 목록을 확인하지 못했습니다."
-                else -> "검토할 파일을 확인하고 있습니다."
-            })
+            if (state.catalogAvailability != MediaCatalogAvailability.READY) {
+                CatalogNotice(state.catalogAvailability, recovery)
+            } else OverviewNotice(load)
             return@Column
         }
         val volumes = remember(overview) {

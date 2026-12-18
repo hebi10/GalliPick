@@ -33,7 +33,8 @@ internal fun CartNotice(
     onClose: () -> Unit,
     open: () -> Unit,
 ) {
-    val overview = rememberStorageOverview(state)
+    val load = rememberOverviewLoad(state)
+    val overview = load.value
     val available = remember(overview, cart.files) { overview?.let { retainedCart(cart.files, it.eligible).size } }
     val total = cart.files.size
     val status = when {
@@ -52,7 +53,7 @@ internal fun CartNotice(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
                         Text(status, color = Ink, style = MaterialTheme.typography.titleSmall)
-                        val checked = available?.let { "이동 검토 가능 ${it}개" } ?: "이동 대상 확인 중"
+                        val checked = if (load.failed) "장바구니에서 이동 대상 다시 확인" else available?.let { "이동 검토 가능 ${it}개" } ?: "이동 대상 확인 중"
                         Text("총 ${total}개 · $checked", color = Ink, style = MaterialTheme.typography.bodySmall)
                         if (receipt.added < receipt.requested && total == SelectionPolicy.MAX_SELECTION_SIZE) {
                             Text("최대 ${SelectionPolicy.MAX_SELECTION_SIZE}개까지 담을 수 있어요.", color = Muted,

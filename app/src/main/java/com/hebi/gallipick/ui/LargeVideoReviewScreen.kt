@@ -36,43 +36,69 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+private sealed interface VideoReviewLoad {
+    data object Loading : VideoReviewLoad
+    data object Failed : VideoReviewLoad
+    data class Ready(val videos: Map<String, MediaItem>) : VideoReviewLoad
+}
+
 @Composable
 internal fun LargeVideoReviewScreen(
     state: AppUiState,
     onBack: () -> Unit,
     onReview: (List<MediaItem>) -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
+    recovery: CatalogRecovery = CatalogRecovery(),
 ) {
     val context = LocalContext.current.applicationContext
     val availability = state.catalogAvailability
-    val videos = remember(availability, state.access, state.items, state.duplicates, state.duplicateKeepers,
-        state.protectedFolders, state.reviewEntries) { mutableStateOf<Map<String, MediaItem>?>(null) }
-    var notes by remember { mutableStateOf<Map<String, PhotoReviewDecision>?>(null) }
-    var previewKey by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(videos) {
-        if (availability == MediaCatalogAvailability.READY) {
-            if (notes == null) notes = withContext(Dispatchers.IO) { loadVideoReviewNotes(context) }
-            videos.value = withContext(Dispatchers.Default) { largestReviewVideos(state).associateBy(::videoReviewKey) }
-        }
-    }
+    val loadingMessage = "큰 동영상을 확인하고 있습니다."
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack)
             Text("큰 동영상 빠른 검토", style = MaterialTheme.typography.titleLarge)
         }
-        val list = videos.value
-        val status = when {
-            availability == MediaCatalogAvailability.PERMISSION_REQUIRED -> "동영상 접근 권한이 필요합니다."
-            availability == MediaCatalogAvailability.ERROR -> "동영상 목록을 불러오지 못했습니다."
-            list == null -> "큰 동영상을 확인하고 있습니다."
-            list.isEmpty() -> "접근 가능한 동영상 중 검토할 파일이 없습니다."
-            else -> null
-        }
-        if (status != null || list == null) {
-            Text(status.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+        if (availability != MediaCatalogAvailability.READY) {
+            CatalogNotice(availability, recovery, permissionMessage = "동영상 접근 권한이 필요합니다.",
+                errorMessage = "동영상 목록을 불러오지 못했습니다.", loadingMessage = loadingMessage)
             return@Column
         }
+        var notes by remember { mutableStateOf<Map<String, PhotoReviewDecision>?>(null) }
+        val load = remember(state.access, state.items, state.duplicates, state.duplicateKeepers,
+            state.protectedFolders, state.reviewEntries, state.similarGroups, state.burstGroups) {
+            mutableStateOf<VideoReviewLoad>(VideoReviewLoad.Loading)
+        }
+        val list = when (val result = load.value) {
+            VideoReviewLoad.Loading -> {
+                LaunchedEffect(load) {
+                    load.value = try {
+                        if (notes == null) notes = withContext(Dispatchers.IO) { loadVideoReviewNotes(context) }
+                        withContext(Dispatchers.Default) {
+                            VideoReviewLoad.Ready(largestReviewVideos(state).associateBy(::videoReviewKey))
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        VideoReviewLoad.Failed
+                    }
+                }
+                CatalogNotice(MediaCatalogAvailability.LOADING, recovery, loadingMessage = loadingMessage)
+                return@Column
+            }
+            VideoReviewLoad.Failed -> {
+                CatalogNotice(MediaCatalogAvailability.ERROR,
+                    CatalogRecovery(retry = { load.value = VideoReviewLoad.Loading }),
+                    errorMessage = "용량이 큰 동영상을 추리지 못했습니다.")
+                return@Column
+            }
+            is VideoReviewLoad.Ready -> result.videos
+        }
+        if (list.isEmpty()) {
+            Text("접근 가능한 동영상 중 검토할 파일이 없습니다.", style = MaterialTheme.typography.bodyMedium)
+            return@Column
+        }
+        var previewKey by rememberSaveable { mutableStateOf<String?>(null) }
         val decisions = notes.orEmpty()
         val candidates = list.filterKeys { decisions[it] == PhotoReviewDecision.CANDIDATE }.values.toList()
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp),

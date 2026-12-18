@@ -91,6 +91,7 @@ internal fun GalleryToolScreen(
     tool: GalleryTool, state: AppUiState, vm: AppViewModel, back: () -> Unit,
     review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, navigate: (GalleryTool) -> Unit,
     backLabel: String = "정리로 돌아가기",
+    recovery: CatalogRecovery = CatalogRecovery(),
 ) {
     val cart = vm.galleryCart
     if (tool == GalleryTool.RULES) {
@@ -99,39 +100,49 @@ internal fun GalleryToolScreen(
     }
     if (tool != GalleryTool.BACKUP && tool != GalleryTool.REPORT &&
         state.catalogAvailability != MediaCatalogAvailability.READY) {
-        Column {
-            ToolHeader(tool.label, back)
-            Text(if (state.access == MediaAccess.NONE) "정리 화면에서 접근을 허용해 주세요." else "파일 목록을 확인 중입니다.")
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            ToolHeader(tool.label, back, backLabel)
+            CatalogNotice(state.catalogAvailability, recovery)
         }
         return
     }
     when (tool) {
-        GalleryTool.SWIPE -> {
-            val initialCart = androidx.compose.runtime.saveable.rememberSaveable { ArrayList(cart.files.map { it.uri }) }
-            val snapshot = rememberStorageOverview(state)
-            if (snapshot == null) Text("사진을 확인하고 있습니다.") else {
-                val files = remember(snapshot) {
-                    val existing = initialCart.toHashSet()
-                    snapshot.eligible.filter { it.kind == MediaKind.PHOTO && it.uri !in existing }
-                }
-                SwipeCleanupScreen(files, back, { cart.add(listOf(it)) }, cart::remove,
-                    { navigate(GalleryTool.CART) }, openMedia, SelectionPolicy.MAX_SELECTION_SIZE - cart.files.size)
-            }
-        }
         GalleryTool.CART -> CartScreen(cart, state, back, review, openMedia, backLabel)
         GalleryTool.RULES -> Unit
-        GalleryTool.BACKUP -> OriginalBackupScreen(state, vm, back, openMedia)
+        GalleryTool.BACKUP -> OriginalBackupScreen(state, vm, back, openMedia, recovery, backLabel)
         GalleryTool.REPORT -> StorageReportScreen(state, vm, back)
-        GalleryTool.RELATED -> RelatedMediaScreen(state, vm, back, openMedia) { navigate(GalleryTool.CART) }
         GalleryTool.COMPRESS -> CompressionScreen(state, vm, back, openMedia)
-        GalleryTool.CLASSIFY -> SmartClassificationScreen(state, vm, back, openMedia) { navigate(GalleryTool.CART) }
+        GalleryTool.RELATED, GalleryTool.CLASSIFY, GalleryTool.SWIPE -> {
+            val load = rememberOverviewLoad(state)
+            val snapshot = load.value
+            val showCart = { navigate(GalleryTool.CART) }
+            if (snapshot == null) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    ToolHeader(tool.label, back, backLabel)
+                    OverviewNotice(load)
+                }
+            } else when (tool) {
+                GalleryTool.RELATED -> RelatedMediaScreen(state, vm, back, openMedia, showCart, snapshot)
+                GalleryTool.CLASSIFY -> SmartClassificationScreen(state, vm, back, openMedia, showCart, snapshot)
+                else -> {
+                    val initialCart = androidx.compose.runtime.saveable.rememberSaveable { ArrayList(cart.files.map { it.uri }) }
+                    val files = remember(snapshot) {
+                        val existing = initialCart.toHashSet()
+                        snapshot.eligible.filter { it.kind == MediaKind.PHOTO && it.uri !in existing }
+                    }
+                    SwipeCleanupScreen(files, back, { cart.add(listOf(it)) }, cart::remove,
+                        showCart, openMedia, SelectionPolicy.MAX_SELECTION_SIZE - cart.files.size)
+                }
+            }
+        }
     }
 }
 
 @Composable
 internal fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
      review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, backLabel: String) {
-    val overview = rememberStorageOverview(state)
+    val load = rememberOverviewLoad(state)
+    val overview = load.value
     val files = remember(overview, cart.files) { retainedCart(cart.files, overview?.eligible.orEmpty()) }
     var preview by remember(files) { mutableStateOf<MediaItem?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -140,8 +151,11 @@ internal fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
             style = MaterialTheme.typography.titleSmall)
         Text("이번 실행 동안 모아 둔 파일입니다. 목록에서 빼도 원본은 유지됩니다.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
-        if (overview == null) Text("후보 확인 중")
-        else if (cart.files.isEmpty()) Text("파일 탭이나 스와이프 정리에서 파일을 담아 주세요.")
+        if (overview == null) {
+            OverviewNotice(load)
+            return@Column
+        }
+        if (cart.files.isEmpty()) Text("파일 탭이나 스와이프 정리에서 파일을 담아 주세요.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(cart.files, key = { it.uri }) { file ->
                 val allowed = file in files
@@ -150,11 +164,7 @@ internal fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
                         MediaThumbnail(file, Modifier.size(62.dp))
                         Column(Modifier.padding(8.dp)) {
                             Text(file.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(when {
-                            overview == null -> "확인 중"
-                            allowed -> bytesLabel(file.sizeBytes)
-                            else -> "검토 제외"
-                        }, color = Muted)
+                        Text(if (allowed) bytesLabel(file.sizeBytes) else "검토 제외", color = Muted)
                         }
                     }
                     TextAction("빼기", { cart.remove(file) })

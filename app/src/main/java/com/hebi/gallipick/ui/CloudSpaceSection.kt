@@ -58,7 +58,8 @@ internal fun CloudSpaceSection(
     val expectedRevision = revision
     val access = backup.accessFor(uid)
     val maximum = access?.maximumManualOriginalBytes(System.currentTimeMillis()) ?: 0L
-    val overview = rememberStorageOverview(state)
+    val load = rememberOverviewLoad(state)
+    val overview = load.value
     key(uid, generation, expectedRevision, access?.namespace, maximum, overview) {
         Column(Modifier.fillMaxWidth().galliCardSurface(AppSurface).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -67,6 +68,7 @@ internal fun CloudSpaceSection(
                 access == null || maximum <= 0L -> Text("백업 접근 권한을 확인해 주세요.")
                 state.access != MediaAccess.FULL -> Text("사진·동영상 전체 접근이 필요합니다.")
                 state.catalogError != null -> Text("기기 파일을 확인할 수 없습니다.")
+                load.failed -> TextAction("정리 후보 다시 확인", load.retry)
                 overview == null -> Text("보호 및 보관 설정을 확인 중입니다.")
                 else -> {
                     val eligible = remember(overview) {
