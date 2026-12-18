@@ -82,6 +82,8 @@ internal fun UnifiedFilesList(
     addSelected: (List<MediaItem>) -> Unit,
     hasMore: Boolean = false,
     loadNextPage: () -> Unit = {},
+    sectionSelection: FileSectionSelection? = null,
+    fullSections: List<FileSection<GalleryEntry>> = emptyList(),
 ) {
     val groups = remember(entries, filter) { FileSections.unified(entries, filter) }
     val dateField = FileSections.dateField(filter)
@@ -103,6 +105,13 @@ internal fun UnifiedFilesList(
         if (source == GallerySourceFilter.CLOUD) emptyMap()
         else buildMap { entries.forEach { entry -> entry.device?.let { put(galleryItemKey(entry), it) } } }
     }
+    val selection = sectionSelection.takeIf { selectionMode && source != GallerySourceFilter.CLOUD }
+    // Paging takes a prefix of the grouped catalog. Only its last group can be truncated.
+    val lastSection = if (selection != null && hasMore) fullSections.getOrNull(groups.lastIndex) else null
+    val sectionHeader: @Composable (FileSection<GalleryEntry>) -> Unit = { group ->
+        val section = lastSection?.takeIf { it.title == group.title } ?: group
+        FileSectionHeader(section, dateField, selection, GalleryEntry::device)
+    }
 
     if (gridView) {
         LazyVerticalGrid(
@@ -117,8 +126,7 @@ internal fun UnifiedFilesList(
             if (groups.isNotEmpty()) {
                 groups.forEach { group ->
                     item(key = "section:${group.title}", span = { GridItemSpan(maxLineSpan) }) {
-                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
-                            group.isDate && group.items.any { it.device?.let { media -> media.dateTakenMs <= 0 && media.dateAddedMs > 0 } == true })
+                        sectionHeader(group)
                     }
                     items(group.items, key = ::galleryItemKey) { item ->
                         UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, false, tabletGrid,
@@ -148,8 +156,7 @@ internal fun UnifiedFilesList(
             if (groups.isNotEmpty()) {
                 groups.forEach { group ->
                     item(key = "section:${group.title}") {
-                        FileSectionHeader(group.title, group.items.size, dateField.takeIf { group.isDate },
-                            group.isDate && group.items.any { it.device?.let { media -> media.dateTakenMs <= 0 && media.dateAddedMs > 0 } == true })
+                        sectionHeader(group)
                     }
                     listItems(group.items, key = ::galleryItemKey) { item ->
                         UnifiedMediaTile(item, source, selected, selectionMode, toggleDevice, openEntry, true, false,

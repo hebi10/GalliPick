@@ -432,6 +432,13 @@ class AppViewModel(
         _ui.update { it.copy(selected = selectedVersions.keys.toSet()) }
     }
 
+    internal fun removeFileSelection(uris: Set<String>) {
+        // Preserve the original version and review safeguards for every other group.
+        if (!selectedVersions.keys.removeAll(uris)) return
+        if (selectedVersions.isEmpty()) clearSelection()
+        else _ui.update { it.copy(selected = selectedVersions.keys.toSet()) }
+    }
+
     private fun rememberSafety(items: List<MediaItem>) {
         val uris = items.mapTo(hashSetOf()) { it.uri }
         _ui.value.duplicates.filter { group -> group.items.any { it.uri in uris } }

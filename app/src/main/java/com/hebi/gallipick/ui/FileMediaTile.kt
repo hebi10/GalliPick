@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,47 +29,96 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.domain.DateField
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoOcrIndexPolicy
+import com.hebi.gallipick.domain.SelectionPolicy
 import com.hebi.gallipick.domain.SortField
 
 @Composable
-internal fun FileSectionHeader(title: String, count: Int, dateField: DateField?, includesAddedDate: Boolean = false) {
-    if (dateField != null) {
-        DateGroupHeader(title, count, dateField, includesAddedDate)
-    } else {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(title, modifier = Modifier.weight(1f).semantics { heading() },
+internal fun <T> FileSectionHeader(
+    group: FileSection<T>,
+    field: DateField,
+    selection: FileSectionSelection?,
+    device: (T) -> MediaItem?,
+) {
+    val includesAddedDate = remember(group, field) {
+        group.isDate && field == DateField.CAPTURED && group.items.any { entry ->
+            device(entry)?.let { it.dateTakenMs <= 0 && it.dateAddedMs > 0 } == true
+        }
+    }
+    // Index only composed headers during multi-select. Count changes only inspect the selection.
+    val candidates = if (selection == null) emptyMap() else remember(group.items) {
+        group.items.asSequence().mapNotNull(device).filter { !it.isTrashed && it.canTrash() }
+            .associateBy { it.uri }
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(group.title, modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleSmall, color = Ink)
-            Text("${count}개", style = MaterialTheme.typography.bodySmall, color = Muted)
+            if (includesAddedDate) {
+                Text("촬영 정보가 없는 기기 파일은 추가일 기준", style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+        }
+        if (selection != null && candidates.isNotEmpty()) {
+            SectionCheckbox(group.title, group.items.size, candidates, selection)
+        } else {
+            Text("${group.items.size}개", style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
 }
 
 @Composable
-internal fun DateGroupHeader(date: String, count: Int, field: DateField, includesAddedDate: Boolean = false) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(date, modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleSmall, color = Ink)
-            if (field == DateField.CAPTURED && includesAddedDate) {
-                Text("촬영 정보가 없는 기기 파일은 추가일 기준", style = MaterialTheme.typography.bodySmall, color = Muted)
-            }
-        }
-        Text("${count}개", style = MaterialTheme.typography.bodySmall, color = Muted)
+private fun SectionCheckbox(
+    title: String,
+    count: Int,
+    candidates: Map<String, MediaItem>,
+    selection: FileSectionSelection,
+) {
+    val selected = selection.selected.filterTo(mutableSetOf()) { it in candidates }
+    val remaining = (SelectionPolicy.MAX_SELECTION_SIZE - selection.selected.size).coerceAtLeast(0)
+    val state = when (selected.size) {
+        0 -> ToggleableState.Off
+        candidates.size -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
     }
+    val clear = state == ToggleableState.On || (remaining == 0 && selected.isNotEmpty())
+    val limited = remaining in 1 until (candidates.size - selected.size)
+    val label = when {
+        clear -> "선택 해제"
+        remaining == 0 -> "선택 한도 도달"
+        limited -> "${remaining}개 추가 선택"
+        else -> "전체 선택"
+    }
+    Column(Modifier.widthIn(max = 112.dp), horizontalAlignment = Alignment.End) {
+        Text("${count}개", style = MaterialTheme.typography.bodySmall, color = Muted)
+        if (limited) Text("${remaining}개 추가 가능", style = MaterialTheme.typography.labelSmall, color = Primary)
+        else if (count > candidates.size) {
+            Text("선택 가능 ${candidates.size}개", style = MaterialTheme.typography.labelSmall, color = Muted)
+        }
+    }
+    TriStateCheckbox(
+        state = state,
+        enabled = clear || remaining > 0,
+        modifier = Modifier.size(GalliUiMetrics.touchTarget).semantics {
+            contentDescription = "$title 묶음 $label"
+            stateDescription = "선택 가능한 ${candidates.size}개 중 ${selected.size}개 선택됨"
+        },
+        onClick = {
+            if (clear) selection.remove(selected)
+            else if (remaining > 0) {
+                selection.add(candidates.values.asSequence().filterNot { it.uri in selected }.take(remaining).toList())
+            }
+        },
+    )
 }
 
 @Composable

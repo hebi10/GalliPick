@@ -74,6 +74,7 @@ internal data class FilesScreenActions(
     val addSelected: (List<MediaItem>) -> Unit = { items -> items.forEach { toggleSelection(it.uri) } },
     val savePresetForFilter: (String, MediaFilter) -> Unit = { name, _ -> savePreset(name) },
     val ocrSource: PhotoOcrSource? = null,
+    val removeSelected: (Set<String>) -> Unit = { uris -> uris.forEach(toggleSelection) },
 )
 
 @Composable
@@ -99,6 +100,7 @@ internal fun FilesScreen(
         vm::refresh, vm::startOcrIndex, vm::pauseOcrIndex, vm::resumeOcrIndex,
         setFileListView = vm::setFileListView,
         addSelected = vm::addFileSelection,
+        removeSelected = vm::removeFileSelection,
         savePresetForFilter = vm::savePreset,
         ocrSource = vm.repository.ocrSource,
     ), cloudFiles = cloudFiles, openCloud = openCloud, openCloudPlans = openCloudPlans,
@@ -300,9 +302,11 @@ internal fun FilesScreenContent(
         if (useUnified) GalleryFileQuery.apply(galleryItems, filesFilter, sourceFilter)
         else emptyList()
     }
-    val orderedGallery = remember(galleryFiltered, filesFilter) {
-        val sections = FileSections.unified(galleryFiltered, filesFilter)
-        if (sections.isEmpty()) galleryFiltered else sections.flatMap { it.items }
+    val gallerySections = remember(galleryFiltered, filesFilter) {
+        FileSections.unified(galleryFiltered, filesFilter)
+    }
+    val orderedGallery = remember(galleryFiltered, gallerySections) {
+        if (gallerySections.isEmpty()) galleryFiltered else gallerySections.flatMap { it.items }
     }
     val visibleGallery = remember(orderedGallery, visiblePages) {
         orderedGallery.take(CloudGalleryPerformancePolicy.visibleCount(orderedGallery.size, visiblePages))
@@ -382,6 +386,16 @@ internal fun FilesScreenContent(
     }
     var receipt by remember(cart, dragSelectionSession, state.items) { mutableStateOf<CartReceipt?>(null) }
     val selectionMode = selected.isNotEmpty() || (startSelection && selectable.isNotEmpty())
+    val sectionSelection = if (!selectionMode || (useUnified && sourceFilter == GallerySourceFilter.CLOUD)) null
+    else FileSectionSelection(state.selected, actions.removeSelected) { additions ->
+        // A group may span several pages. Reveal the selected rows before showing batch actions.
+        if (useUnified && additions.isNotEmpty() && visibleGallery.size < orderedGallery.size) {
+            val lastUri = additions.last().uri
+            val last = orderedGallery.indexOfFirst { it.device?.uri == lastUri }
+            if (last >= visibleGallery.size) visiblePages = 1 + last / CloudGalleryPerformancePolicy.PAGE_SIZE
+        }
+        actions.addSelected(additions)
+    }
     LaunchedEffect(selected.isNotEmpty()) {
         if (selected.isNotEmpty()) startSelection = false
     }
@@ -654,6 +668,8 @@ internal fun FilesScreenContent(
                                                     gridColumns = state.fileGridColumns,
                                                     dragSelectionSession = dragSelectionSession,
                                                     addSelected = actions.addSelected,
+                                                    sectionSelection = sectionSelection,
+                                                    fullSections = gallerySections,
                                                     hasMore = visibleGallery.size < orderedGallery.size,
                                                     loadNextPage = { visiblePages++ },
                                                 )
@@ -721,6 +737,7 @@ internal fun FilesScreenContent(
                                         actions = actions,
                                         selectedUris = state.selected,
                                         selectionMode = selectionMode,
+                                        sectionSelection = sectionSelection,
                                         dragSelectionSession = dragSelectionSession,
                                         backedUpDeviceUris = backedUpDeviceUris,
                                         showOcrText = searchMode == FileSearchMode.OCR,
