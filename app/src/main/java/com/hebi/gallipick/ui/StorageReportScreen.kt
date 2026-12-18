@@ -42,7 +42,11 @@ internal fun StorageReportScreen(state: AppUiState, vm: AppViewModel, back: () -
         ToolHeader("용량 변화 리포트", back)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Text("내부 저장공간 ${bytesLabel(state.freeStorageBytes)} 남음", style = MaterialTheme.typography.titleMedium)
+                Text(when {
+                    state.totalStorageBytes == 0L -> "내부 저장공간 확인 중"
+                    state.freeStorageBytes !in 0..state.totalStorageBytes -> "내부 저장공간 확인 불가"
+                    else -> "내부 저장공간 ${bytesLabel(state.freeStorageBytes)} 남음"
+                }, style = MaterialTheme.typography.titleMedium)
                 Text("전체 접근으로 목록을 새로 읽은 날의 마지막 용량 합계만 기기에 최대 90일 보관합니다. 갤러리 합계는 외장 저장소도 포함할 수 있습니다.", color = Muted)
                 TextAction("다시 측정", vm::refresh)
             }

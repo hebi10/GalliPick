@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -31,6 +32,7 @@ import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -67,6 +69,7 @@ internal fun SettingsScreen(
         return
     }
     var confirmClear by remember { mutableStateOf(false) }
+    var cacheCleared by remember { mutableStateOf(false) }
     var confirmClearOcr by remember { mutableStateOf(false) }
     var showProtectedFolders by remember { mutableStateOf(false) }
     var showSupport by rememberSaveable { mutableStateOf(false) }
@@ -229,6 +232,14 @@ internal fun SettingsScreen(
             SettingsSection("분석 캐시") {
                 Text("중복 분석 결과와 해시 캐시를 비웁니다. 사진·동영상 원본은 유지됩니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 ActionButton("분석 캐시 비우기", { confirmClear = true }, Modifier.fillMaxWidth())
+                if (cacheCleared) {
+                    CloudStatusMessage("분석 캐시를 비웠습니다.")
+                    val accessibility = LocalAccessibilityManager.current
+                    LaunchedEffect(Unit) {
+                        delay(accessibility?.calculateRecommendedTimeoutMillis(4_000L, containsText = true) ?: 4_000L)
+                        cacheCleared = false
+                    }
+                }
             }
             SettingsSection("사진 글자 검색 데이터") {
                 Text("기기 안에 저장된 사진 속 글자 색인 ${state.ocrEntryCount}건을 관리합니다.",
@@ -297,7 +308,11 @@ internal fun SettingsScreen(
     }
     if (showSupport) SupportInquiryDialog(onDismiss = { showSupport = false })
     if (confirmClear) ClearAnalysisCacheDialog(
-        onConfirm = { vm.clearAnalysisCache(); confirmClear = false },
+        onConfirm = {
+            confirmClear = false
+            cacheCleared = false
+            vm.clearAnalysisCache { cacheCleared = true }
+        },
         onDismiss = { confirmClear = false },
     )
     if (confirmClearOcr) AlertDialog(

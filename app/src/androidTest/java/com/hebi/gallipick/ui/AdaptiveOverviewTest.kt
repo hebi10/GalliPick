@@ -85,14 +85,14 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        compose.onNodeWithText("정리 도구 보기").assertIsDisplayed()
-        val welcomeTop = compose.onNodeWithText("사진과 영상을", substring = true).fetchSemanticsNode().positionInRoot.y
-        val storageTop = compose.onNodeWithText("기기 저장공간").fetchSemanticsNode().positionInRoot.y
+        compose.onNodeWithText("중복 검사 시작하기").assertIsDisplayed()
+        val welcomeTop = compose.onNodeWithText("중복 검사를 시작해 보세요").fetchSemanticsNode().positionInRoot.y
+        val storageTop = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().positionInRoot.y
         val shortcut = compose.onNodeWithText("사진·동영상 중복 찾기")
         val shortcutTop = shortcut.fetchSemanticsNode().positionInRoot.y
         val historyRow = compose.onNodeWithText("최근 정리 내역")
-        assertTrue("The welcome card should precede storage when cleanup history exists", welcomeTop < storageTop)
-        assertTrue("Storage should precede the shortcuts", storageTop < shortcutTop)
+        assertTrue("Storage should precede the next action even with cleanup history", storageTop < welcomeTop)
+        assertTrue("The next action should precede the shortcuts", welcomeTop < shortcutTop)
         assertTrue("The shortcuts should precede recent cleanup history",
             shortcutTop < historyRow.fetchSemanticsNode().positionInRoot.y)
         historyRow.performScrollTo().assertIsDisplayed()
@@ -102,24 +102,24 @@ class AdaptiveOverviewTest {
     }
 
     @Test fun compactHomeAtLargeFontKeepsHeroAndFourShortcutsOperable() {
-        var cleanupOpens = 0
+        var duplicateOpens = 0
         compose.setContent {
             GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(.6f, fontScale = 1.6f)) {
                     Surface(Modifier.requiredSize(320.dp, 540.dp)) {
-                        HomeScreen(homeState(), {}, {}, {}, { cleanupOpens++ })
+                        HomeScreen(homeState(), {}, {}, { duplicateOpens++ }, {})
                     }
                 }
             }
         }
-        compose.onNodeWithText("사진과 영상을", substring = true).assertIsDisplayed()
-        compose.onNode(hasText("정리 도구 보기") and hasClickAction())
-            .assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("중복 검사를 시작해 보세요").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("중복 검사 시작하기") and hasClickAction())
+            .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         for (title in listOf("파일 둘러보기", "사진·동영상 중복 찾기", "용량 큰 파일", "오래된 파일")) {
             compose.onNode(hasText(title) and hasClickAction())
                 .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         }
-        compose.runOnIdle { assertEquals(1, cleanupOpens) }
+        compose.runOnIdle { assertEquals(1, duplicateOpens) }
     }
 
     @Test fun homeReflowsWithTheWindowRatherThanDeviceConfiguration() {
@@ -134,12 +134,12 @@ class AdaptiveOverviewTest {
             }
         }
         val wideAction = compose.onNodeWithText("사진·동영상 중복 찾기").fetchSemanticsNode().boundsInRoot
-        val wideStorage = compose.onNodeWithText("기기 저장공간").fetchSemanticsNode().boundsInRoot
+        val wideStorage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
         assertTrue("A wide home should place storage beside the quick grid", wideStorage.right <= wideAction.left)
 
         compose.runOnIdle { width.value = 360.dp }
         val narrowAction = compose.onNodeWithText("사진·동영상 중복 찾기").fetchSemanticsNode().boundsInRoot
-        val narrowStorage = compose.onNodeWithText("기기 저장공간").fetchSemanticsNode().boundsInRoot
+        val narrowStorage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
         assertTrue("A narrow home should show storage before the shortcut grid", narrowStorage.bottom < narrowAction.top)
     }
 
@@ -159,14 +159,14 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val welcome = compose.onNodeWithText("사진과 영상을", substring = true).fetchSemanticsNode().boundsInRoot
-        val storage = compose.onNodeWithText("기기 저장공간").fetchSemanticsNode().boundsInRoot
+        val welcome = compose.onNodeWithText("중복 검사를 시작해 보세요").fetchSemanticsNode().boundsInRoot
+        val storage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
         val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot
 
-        assertTrue("Tablet storage should sit below its welcome panel", storage.top > welcome.bottom)
+        assertTrue("Tablet storage should come first", storage.bottom < welcome.top)
         assertTrue("Tablet shortcuts should form a separate right-hand dashboard column", storage.right < shortcut.left)
-        assertTrue("Tablet quick actions should align beside the welcome section", shortcut.top < storage.top)
+        assertTrue("Tablet quick actions should align beside the storage section", shortcut.top < welcome.top)
         assertTrue("Tablet shortcut cards need roomy touch targets", shortcut.height >= 150 * .6f)
         compose.waitUntil(5000) { compose.onAllNodesWithText("사진 1개 · 1 KB").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("사진 1개 · 1 KB").assertIsDisplayed()
@@ -185,12 +185,12 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val welcome = compose.onNodeWithText("사진과 영상을", substring = true).fetchSemanticsNode().boundsInRoot
-        val storage = compose.onNodeWithText("기기 저장공간").fetchSemanticsNode().boundsInRoot
+        val welcome = compose.onNodeWithText("중복 검사를 시작해 보세요").fetchSemanticsNode().boundsInRoot
+        val storage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
         val shortcut = compose.onNode(hasText("사진·동영상 중복 찾기") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("Medium screens still show the welcome panel before the content row", welcome.bottom < storage.top)
-        assertTrue("Medium screens preserve side-by-side storage and shortcuts", storage.right < shortcut.left)
+        assertTrue("Medium screens lead with storage", storage.bottom < welcome.top)
+        assertTrue("Medium screens show the next action before the shortcuts", welcome.bottom < shortcut.top)
         compose.onNodeWithText("사진 0개").assertDoesNotExist()
     }
 
@@ -401,7 +401,11 @@ class AdaptiveOverviewTest {
         switch.assertIsOff()
     }
 
-    private fun homeState() = AppUiState(access = MediaAccess.FULL, totalStorageBytes = 128L * 1024 * 1024 * 1024, freeStorageBytes = 32L * 1024 * 1024 * 1024)
+    private fun homeState() = AppUiState(
+        access = MediaAccess.FULL, catalogReady = true,
+        items = listOf(media(1, "photo.jpg", MediaKind.PHOTO, "Pictures/", 1024)),
+        totalStorageBytes = 128L shl 30, freeStorageBytes = 32L shl 30,
+    )
 
     private fun media(id: Long, name: String, kind: MediaKind, folder: String, size: Long) = MediaItem(
         uri = "content://media/external/images/media/${990_000 + id}", id = id, volume = "external_primary",

@@ -91,6 +91,11 @@ class AppViewModel(
 
     init {
         viewModelScope.launch {
+            // Free space is useful before the first media permission decision.
+            val stat = measureInternalStorage()
+            _ui.update { if (it.totalStorageBytes == 0L) it.withStorage(stat) else it }
+        }
+        viewModelScope.launch {
             // Individual streams can emit an empty list while a shared refresh is underway.
             // Publish only coherent snapshots so a transient empty never prunes a selection.
             combine(repository.catalogReady, repository.media, repository.trashed, repository.duplicates) {
@@ -153,7 +158,20 @@ class AppViewModel(
             catalogReady = false, filterPending = false) }
     }
 
-    private fun publishCatalog(catalog: VerifiedCatalog, storage: StatFs? = null) {
+    private suspend fun measureInternalStorage(): StatFs? = withContext(Dispatchers.IO) {
+        try {
+            StatFs(Environment.getDataDirectory().path).takeIf {
+                it.totalBytes > 0 && it.availableBytes in 0..it.totalBytes
+            }
+        } catch (_: IllegalArgumentException) { null }
+        catch (_: SecurityException) { null }
+    }
+
+    private fun AppUiState.withStorage(stat: StatFs?) = copy(
+        totalStorageBytes = stat?.totalBytes ?: -1L, freeStorageBytes = stat?.availableBytes ?: -1L,
+    )
+
+    private fun publishCatalog(catalog: VerifiedCatalog) {
         galleryCart.reconcile(catalog.items)
         val current = _ui.value
         val itemsChanged = !current.catalogReady || current.items != catalog.items
@@ -176,8 +194,6 @@ class AppViewModel(
             similarGroups = if (itemsChanged && reviewingPhotos) emptyList() else it.similarGroups,
             burstGroups = if (itemsChanged && reviewingPhotos) emptyList() else it.burstGroups,
             trashed = catalog.trashed, duplicates = catalog.duplicates,
-            totalStorageBytes = storage?.totalBytes ?: it.totalStorageBytes,
-            freeStorageBytes = storage?.availableBytes ?: it.freeStorageBytes,
             catalogReady = true, catalogError = null,
             filterPending = itemsChanged || it.filterPending,
             message = if (dropped > 0) "변경되었거나 보호·접근 제한된 선택 ${dropped}개를 해제했습니다." else it.message,
@@ -262,14 +278,16 @@ class AppViewModel(
         refreshJob = viewModelScope.launch {
             previous?.join()
             try {
+                val stat = measureInternalStorage()
+                if (generation != refreshGeneration) return@launch
+                _ui.update { it.withStorage(stat) }
                 repository.refresh()
-                val stat = withContext(Dispatchers.IO) { StatFs(Environment.getDataDirectory().path) }
                 val snapshot = repository.verifiedCatalog()
                 if (generation != refreshGeneration) return@launch
                 catalogVerified = true
                 if (repository.catalogReady.value) {
-                    publishCatalog(snapshot, stat)
-                    recordStorageDay(snapshot, stat)
+                    publishCatalog(snapshot)
+                    if (stat != null) recordStorageDay(snapshot, stat)
                 }
             } catch (e: CancellationException) { throw e
             } catch (_: Exception) {
@@ -666,7 +684,10 @@ class AppViewModel(
     fun startScan() = repository.startScan()
     fun pauseScan() = repository.pauseScan()
     fun resumeScan() = repository.resumeScan()
-    fun clearAnalysisCache() = task { repository.clearAnalysisCache() }
+    fun clearAnalysisCache(onCleared: () -> Unit) = task {
+        repository.clearAnalysisCache()
+        onCleared()
+    }
     fun deleteCleanupHistory(id: String) = task { repository.deleteCleanupHistory(id) }
     fun clearCleanupHistory() = task { repository.clearCleanupHistory() }
     fun showMessage(message: String) { _ui.update { it.copy(message = message) } }

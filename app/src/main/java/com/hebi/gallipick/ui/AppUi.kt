@@ -332,7 +332,8 @@ internal fun GalliPickApp(
                 ) {
                     Column(Modifier.fillMaxSize()) {
                         val screenOwnsCatalogState = subscreen is AppSubscreen.Trash || subscreen == AppSubscreen.Duplicates ||
-                            destination == Destination.FILES || (destination == Destination.CLEANUP && !secondaryScreenVisible)
+                            destination == Destination.FILES ||
+                            ((destination == Destination.CLEANUP || destination == Destination.HOME) && !secondaryScreenVisible)
                         val showCatalogNotice = !screenOwnsCatalogState && destination != Destination.CLOUD
                         if (showCatalogNotice && state.loading) LinearProgressIndicator(
                             Modifier.fillMaxWidth().height(3.dp),
@@ -519,6 +520,12 @@ internal fun GalliPickApp(
                                             openTrash = { openTrash(Destination.HOME) },
                                             openPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
                                             cloudStorage = homeCloudStorage,
+                                            onRefresh = vm::refresh,
+                                            onLargeVideos = {
+                                                navigate(Destination.CLEANUP)
+                                                vm.clearSelection()
+                                                subscreen = AppSubscreen.LargeVideoReview
+                                            },
                                         )
                                         Destination.FILES -> FilesScreen(state, vm, wide, onTrash, onOpenMedia, onRequestPermission,
                                              meteredThumbnailConsent = meteredThumbnailConsent,
@@ -600,17 +607,7 @@ internal fun GalliPickApp(
                     PlayUpdateNotice(canPresentUpdate, canInterruptUpdate, installNotice = true)
                 }
                 if (!wide && !dedicatedBilling && !showFilesGallery) {
-                    Row(
-                        Modifier.fillMaxWidth().background(AppSurface, RoundedCornerShape(
-                            topStart = GalliUiMetrics.navigationCorner, topEnd = GalliUiMetrics.navigationCorner,
-                        ))
-                            .selectableGroup().padding(horizontal = 8.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        destinations.forEach {
-                            NavItem(it, destination == it, { navigate(it) }, Modifier.weight(1f), compactBottomNavigation)
-                        }
-                    }
+                    AppBottomNavigation(destination, ::navigate, destinations, compactBottomNavigation)
                 }
             }
         }
@@ -790,6 +787,26 @@ internal fun GalliCard(
         verticalArrangement = Arrangement.spacedBy(GalliUiMetrics.cardSpacing),
         content = content,
     )
+}
+
+@Composable
+internal fun AppBottomNavigation(
+    current: Destination,
+    onNavigate: (Destination) -> Unit,
+    destinations: List<Destination>,
+    compact: Boolean,
+) {
+    Row(
+        Modifier.fillMaxWidth().background(AppSurface, RoundedCornerShape(
+            topStart = GalliUiMetrics.navigationCorner, topEnd = GalliUiMetrics.navigationCorner,
+        ))
+            .selectableGroup().padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        destinations.forEach {
+            NavItem(it, current == it, { onNavigate(it) }, Modifier.weight(1f), compact)
+        }
+    }
 }
 
 @Composable

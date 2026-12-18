@@ -17,11 +17,13 @@ import com.hebi.gallipick.data.CachedMedia
 import com.hebi.gallipick.data.CachedPhotoHash
 import com.hebi.gallipick.data.PhotoAnalysisSession
 import com.hebi.gallipick.data.MediaRepository
+import com.hebi.gallipick.data.ScanSession
 import com.hebi.gallipick.domain.OcrPhase
 import com.hebi.gallipick.domain.PhotoAnalysisPhase
 import com.hebi.gallipick.domain.ScanPhase
 import com.hebi.gallipick.domain.TrashIdentity
 import com.hebi.gallipick.domain.TrashOutcome
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -173,11 +175,64 @@ class MediaIntegrationTest {
         }
     }
 
+    @Test fun oldCacheNoticesAreHiddenWithoutChangingAnalysisStatusOrResults() = runBlocking {
+        val dao = repository.dao
+        dao.setSession(ScanSession(message = "분석 캐시를 비웠습니다."))
+        dao.setPhotoAnalysisSession(PhotoAnalysisSession(message = "사진 분석 캐시를 비웠습니다."))
+        assertEquals("", repository.scan.first().message)
+        assertEquals("", repository.photoAnalysis.first().message)
+
+        dao.setSession(ScanSession(phase = ScanPhase.FAILED.name, message = "분석 실패"))
+        dao.setPhotoAnalysisSession(PhotoAnalysisSession(phase = PhotoAnalysisPhase.PAUSED.name, message = "일시정지"))
+        assertEquals("분석 실패", repository.scan.first().message)
+        assertEquals("일시정지", repository.photoAnalysis.first().message)
+        dao.setSession(ScanSession(phase = ScanPhase.COMPLETE.name, completed = 2, total = 2, message = "분석 완료"))
+        dao.setPhotoAnalysisSession(PhotoAnalysisSession(message = "분석 준비"))
+        assertEquals(2, repository.scan.first().completed)
+        assertEquals("분석 완료", repository.scan.first().message)
+        assertEquals("분석 준비", repository.photoAnalysis.first().message)
+    }
+
+    @Test fun failedCacheClearDoesNotReportSuccess() = runBlocking {
+        val vm = loadedViewModel()
+        val db = repository.database.openHelper.writableDatabase
+        val completed = CompletableDeferred<Unit>()
+        db.execSQL("""
+            CREATE TRIGGER fail_cache_reset BEFORE INSERT ON scan_session
+            BEGIN
+                SELECT RAISE(ABORT, 'cache reset failed');
+            END
+        """.trimIndent())
+        try {
+            instrumentation.runOnMainSync { vm.clearAnalysisCache { completed.complete(Unit) } }
+            withTimeout(15_000) { vm.ui.first { it.message?.contains("완료하지 못했습니다") == true } }
+            assertFalse(completed.isCompleted)
+        } finally {
+            db.execSQL("DROP TRIGGER fail_cache_reset")
+        }
+    }
+
     @Test fun protectionSurvivesRefreshAndCacheClear() = runBlocking {
+        val vm = loadedViewModel()
         val item = repository.media.first().first { it.uri == created[0].toString() }
         repository.setProtected(item.uri, true)
-        repository.clearAnalysisCache()
+        repository.setFolderProtected(item.relativePath, true)
+        val completed = CompletableDeferred<Unit>()
+        var notifications = 0
+        instrumentation.runOnMainSync {
+            vm.clearAnalysisCache {
+                notifications++
+                completed.complete(Unit)
+            }
+        }
+        withTimeout(15_000) { completed.await() }
+        assertEquals("", repository.dao.session()?.message)
+        assertEquals("", repository.dao.photoAnalysisSession()?.message)
+        assertTrue(repository.dao.allProtection().any { it.uri == item.uri })
+        assertTrue(repository.dao.allFolders().any { it.path == item.relativePath })
+        repository.setFolderProtected(item.relativePath, false)
         repository.refresh()
+        instrumentation.runOnMainSync { assertEquals(1, notifications) }
         val protected = withTimeout(15_000) { repository.media.first { items -> items.any { it.uri == item.uri && it.isProtected } } }
         assertTrue(protected.first { it.uri == item.uri }.isProtected)
         assertTrue(repository.revalidate(listOf(item)).isEmpty())
