@@ -25,16 +25,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.data.MediaRepository
-import com.hebi.gallipick.data.cloud.CLOUD_BACKUP_MAX_BYTES
+import com.hebi.gallipick.data.cloud.CloudBackupNamespace
+import com.hebi.gallipick.domain.MediaItem
+import androidx.compose.foundation.layout.size
+import kotlinx.coroutines.Job
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudSpaceAnalysis
 import com.hebi.gallipick.data.cloud.CloudSpaceBackupProof
 import com.hebi.gallipick.domain.CloudSpaceMatchedFiles
 import com.hebi.gallipick.domain.CloudSpacePolicy
 import com.hebi.gallipick.domain.CloudSpaceTarget
-import com.hebi.gallipick.domain.DuplicatePolicy
-import com.hebi.gallipick.domain.DuplicateReviewPolicy
-import com.hebi.gallipick.domain.PhotoReviewDecision
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,23 +46,39 @@ internal fun CloudSpaceSection(
     connection: CloudAccountConnection,
     state: AppUiState,
     repository: MediaRepository,
+    onReview: (List<MediaItem>, String, CloudBackupNamespace) -> Unit,
     loadVerifiedBackups: suspend (String) -> Set<CloudSpaceBackupProof>,
 ) {
     val account by connection.session.account.collectAsStateWithLifecycle()
     val uid = account?.uid ?: return
-    key(uid, state.access) {
-        Column(
-            Modifier.fillMaxWidth().galliCardSurface(AppSurface).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("공간 확보 검토", style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.semantics { heading() })
-            if (state.access == MediaAccess.FULL) {
-                CloudSpaceControls(state, repository, { connection.session.account.value?.uid == uid }) {
-                    loadVerifiedBackups(uid)
+    val status by connection.session.status.collectAsStateWithLifecycle()
+    val generation = status.generation
+    val backup = connection.backup ?: return
+    val revision by backup.catalogRevision.collectAsStateWithLifecycle()
+    val expectedRevision = revision
+    val access = backup.accessFor(uid)
+    val maximum = access?.maximumManualOriginalBytes(System.currentTimeMillis()) ?: 0L
+    val overview = rememberStorageOverview(state)
+    key(uid, generation, expectedRevision, access?.namespace, maximum, overview) {
+        Column(Modifier.fillMaxWidth().galliCardSurface(AppSurface).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("공간 확보 검토", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+            when {
+                access == null || maximum <= 0L -> Text("백업 접근 권한을 확인해 주세요.")
+                state.access != MediaAccess.FULL -> Text("사진·동영상 전체 접근이 필요합니다.")
+                state.catalogError != null -> Text("기기 파일을 확인할 수 없습니다.")
+                overview == null -> Text("보호 및 보관 설정을 확인 중입니다.")
+                else -> {
+                    val eligible = remember(overview) {
+                        val allowed = overview.eligible.mapTo(hashSetOf()) { it.uri }
+                        CloudSpacePolicy.eligible(state.items, state.protectedFolders, state.duplicateKeepers.values.toSet())
+                            .filter { it.uri in allowed && backup.canKeepCloudOnly(it, uid) }
+                    }
+                    CloudSpaceControls(repository, eligible, maximum, {
+                        connection.session.account.value?.uid == uid && connection.session.status.value.generation == generation &&
+                            backup.accessFor(uid)?.namespace == access.namespace && backup.catalogRevision.value == expectedRevision
+                    }, { onReview(it, uid, access.namespace) }) { loadVerifiedBackups(uid) }
                 }
-            } else {
-                Text("사진·동영상 전체 접근이 확인되면 연관 파일과 백업 후보를 함께 확인할 수 있습니다.", color = Muted)
             }
         }
     }
@@ -70,109 +86,85 @@ internal fun CloudSpaceSection(
 
 @Composable
 private fun CloudSpaceControls(
-    state: AppUiState,
     repository: MediaRepository,
-    isCurrentAccount: () -> Boolean,
-    loadVerifiedBackups: suspend () -> Set<CloudSpaceBackupProof>,
+    eligible: List<MediaItem>,
+    maximum: Long,
+    current: () -> Boolean,
+    onReview: (List<MediaItem>) -> Unit,
+    load: suspend () -> Set<CloudSpaceBackupProof>,
 ) {
     val context = LocalContext.current
-    fun sizeLabel(bytes: Long): String = bytesLabel(bytes)
-
     val analysis = remember(context, repository) { CloudSpaceAnalysis(context, repository) }
     val scope = rememberCoroutineScope()
     var target by remember { mutableStateOf(CloudSpaceTarget.FIVE_GB) }
-    var loading by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
     var matched by remember { mutableStateOf<CloudSpaceMatchedFiles?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-
-    val eligible = remember(state.items, state.protectedFolders, state.duplicates, state.duplicateKeepers,
-        state.reviewEntries, state.similarGroups, state.burstGroups) {
-        val keepUris = state.duplicateKeepers.values.toMutableSet()
-        DuplicateReviewPolicy.liveGroups(state.duplicates, state.items).forEach { group ->
-            keepUris += DuplicatePolicy.recommendedKeep(group, state.duplicateKeepers[group.hash]).uri
-        }
-        state.reviewEntries.filter { it.decision == PhotoReviewDecision.KEEP }.forEach { keepUris += it.uri }
-        val current = state.items.associateBy { it.uri }
-        (state.similarGroups + state.burstGroups).forEach { group ->
-            group.items.firstOrNull { item ->
-                current[item.uri]?.let { CloudSpacePolicy.sameOriginal(item, it) } == true
-            }?.let { keepUris += it.uri }
-        }
-        CloudSpacePolicy.eligible(state.items, state.protectedFolders, keepUris)
+    var message by remember { mutableStateOf("") }
+    var verifiedOnly by remember { mutableStateOf(true) }
+    if (eligible.isEmpty()) {
+        Text("현재 비교할 수 있는 파일이 없습니다.")
+        return
     }
-    val recommendations = remember(matched, eligible, target, state.loading, state.catalogError) {
-        if (state.loading || state.catalogError != null) null
-        else CloudSpacePolicy.recommend(eligible, matched?.files.orEmpty(), target, System.currentTimeMillis())
+    val previous = matched?.takeIf { it.scannedCount < it.matchingSizeCount }
+    Text("영상 최대 ${bytesLabel(maximum)} · 사진 최대 64 MiB. 큰 영상은 하나씩 확인합니다. 파일 크기와 원본 SHA-256을 대조합니다.", color = Muted)
+    if (job != null) {
+        TextAction("원본 비교 중 · 중지", { job?.cancel() })
+        return
     }
-    var visibleLimit by remember(recommendations) { mutableStateOf(CLOUD_SPACE_PAGE_SIZE) }
-
-    CloudSpaceTarget.entries.chunked(2).forEach { targets ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            targets.forEach { option ->
-                ActionButton(option.label, { target = option }, Modifier.weight(1f), filled = option == target)
-            }
-        }
-    }
-    ActionButton(
-        if (loading) "백업 원본 비교 중" else "검증된 백업과 비교",
-        {
-            loading = true
-            matched = null
-            message = null
-            scope.launch {
-                try {
-                    if (!isCurrentAccount()) return@launch
-                    matched = withTimeoutOrNull(45_000) {
-                        analysis.matchOnDevice(eligible, loadVerifiedBackups(), isCurrentAccount)
-                    }
-                    if (matched == null) message = "비교 시간이 초과됐습니다. 다시 시도해 주세요."
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (_: Exception) {
-                    message = "현재 계정의 보관함 또는 기기 파일을 확인할 수 없습니다."
-                } finally {
-                    loading = false
+    ActionButton(if (previous == null) "검증된 백업과 비교" else "다음 묶음 비교", {
+        message = ""
+        job = scope.launch {
+            try {
+                if (!current()) return@launch
+                val result = withTimeoutOrNull(1_800_000L) {
+                    analysis.matchOnDevice(eligible, load(), previous, maximum, current)
                 }
+                if (result == null) message = "비교 시간이 초과됐습니다. 이전 결과만 유지됩니다."
+                else if (current()) matched = result
+            } catch (cancel: CancellationException) {
+                message = "비교를 중지했습니다. 이전 결과만 유지됩니다."
+                throw cancel
             }
-        },
-        modifier = Modifier.fillMaxWidth(),
-        enabled = !loading && !state.loading && state.catalogError == null && eligible.isNotEmpty(),
-    )
-    val notice = when {
-        state.loading -> "기기 파일을 확인하는 중입니다."
-        state.catalogError != null -> "기기 파일을 확인할 수 없습니다."
-        eligible.isEmpty() -> "현재 검토할 수 있는 파일이 없습니다."
-        else -> message
+            catch (_: Exception) { matched = null; message = "보관함 또는 기기 파일을 확인할 수 없습니다." }
+            finally { job = null }
+        }
+    }, Modifier.fillMaxWidth())
+    if (message.isNotEmpty()) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    matched?.let {
+        Text("크기가 같은 ${it.matchingSizeCount}개 중 ${it.scannedCount}개 비교 시도 · 원본 일치 ${it.files.size}개", color = Muted)
     }
-    notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Muted) }
-    recommendations?.let { result ->
-        val unverifiedBytes = result.potentialBytes - result.verifiedBackupBytes
-        Text("정리 후보 ${sizeLabel(result.potentialBytes)} · ${result.candidates.size}개",
-            style = MaterialTheme.typography.bodyMedium)
-        Text("백업 확인 ${sizeLabel(result.verifiedBackupBytes)} · 백업 미확인 ${sizeLabel(unverifiedBytes)}",
-            color = Muted, style = MaterialTheme.typography.bodySmall)
-        Text("후보를 확인하는 동안 기기 파일은 그대로 유지됩니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        if (matched != null && result.verifiedBackupBytes == 0L) {
-            Text("비교 범위에서 원본이 일치하는 백업을 찾지 못했습니다.", color = Muted)
+    TextAction(if (verifiedOnly) "미확인 오래된 파일도 보기" else "백업 확인 파일만 보기", { verifiedOnly = !verifiedOnly })
+    if (verifiedOnly && matched == null) return
+    FilterDropdown("목표 용량", target.label, CloudSpaceTarget.entries.map { it to it.label }) { target = it }
+    val result = remember(matched, eligible, target, verifiedOnly) {
+        val verified = matched?.files.orEmpty()
+        val uris = verified.mapTo(hashSetOf()) { it.uri }
+        val pool = if (verifiedOnly) eligible.filter { it.uri in uris } else eligible
+        CloudSpacePolicy.recommend(pool, verified, target, System.currentTimeMillis())
+    }
+    var selected by remember(result) { mutableStateOf(emptyList<MediaItem>()) }
+    var limit by remember(result) { mutableStateOf(CLOUD_SPACE_PAGE_SIZE) }
+    Text("백업 확인 ${bytesLabel(result.verifiedBackupBytes)} · 미확인 ${bytesLabel(result.potentialBytes - result.verifiedBackupBytes)}")
+    if (target.bytes?.let { result.verifiedBackupBytes < it } == true) Text("확인된 용량이 목표보다 적습니다.", color = Muted)
+    result.candidates.take(limit).forEach { candidate ->
+        val file = candidate.file
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            MediaThumbnail(file, Modifier.size(52.dp))
+            Text("${file.displayName} · ${bytesLabel(file.sizeBytes)}",
+                Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.bodySmall)
+            if (candidate.verifiedBackup) {
+                val checked = file in selected
+                ActionButton(if (checked) "해제" else "선택",
+                    { selected = if (checked) selected - file else selected + file },
+                    enabled = checked || selected.size < 5)
+            } else Text("백업 미확인", color = Muted)
         }
-        if (target.bytes?.let { result.potentialBytes < it } == true) {
-            Text("현재 정리 후보의 용량이 목표보다 적습니다.", color = Muted)
-        }
-        matched?.takeIf { it.scannedCount < it.matchingSizeCount }?.let {
-            Text("크기가 일치하는 ${it.matchingSizeCount}개 중 ${it.scannedCount}개를 비교했습니다.",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
-        }
-        for (candidate in result.candidates.take(visibleLimit)) {
-            val file = candidate.file
-            val status = when {
-                candidate.verifiedBackup -> "백업 확인"
-                file.sizeBytes > CLOUD_BACKUP_MAX_BYTES -> "기기 파일 확인 한도(64 MiB) 초과"
-                else -> "백업 미확인"
-            }
-            Text("${file.displayName} · ${sizeLabel(file.sizeBytes)} · $status", style = MaterialTheme.typography.bodySmall)
-        }
-        if (result.candidates.size > visibleLimit) {
-            ActionButton("후보 더 보기", { visibleLimit += CLOUD_SPACE_PAGE_SIZE }, Modifier.fillMaxWidth())
-        }
+    }
+    if (result.candidates.size > limit) TextAction("후보 더 보기", { limit += CLOUD_SPACE_PAGE_SIZE })
+    if (selected.isNotEmpty()) {
+        Text("최대 5개 · 네트워크로 백업을 재확인하고 Android 승인 후 기기 사본만 휴지통으로 옮깁니다.")
+        ActionButton("기기 사본 ${selected.size}개 이동 검토", {
+            if (current()) onReview(selected) else message = "계정을 다시 확인해 주세요."
+        }, Modifier.fillMaxWidth(), filled = true)
     }
 }
