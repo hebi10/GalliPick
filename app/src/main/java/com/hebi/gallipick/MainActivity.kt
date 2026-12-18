@@ -129,18 +129,33 @@ class MainActivity : ComponentActivity() {
             }
 
             val analysis = remember(vm.repository) { CloudSpaceAnalysis(applicationContext, vm.repository) }
+            fun reviewDeviceCopies(
+                items: List<MediaItem>, uid: String, namespace: CloudBackupNamespace, requireFullAccess: Boolean,
+            ) {
+                val backup = cloudAccount?.backup
+                if (cloudAccount == null || backup == null) {
+                    vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
+                    return
+                }
+                val session = cloudAccount.session
+                val generation = session.status.value.generation
+                val revision = backup.catalogRevision.value
+                trashReview.review(items, restore = false, isResumed = isResumed,
+                    cloudCopy = CloudDeviceCopyCheck(
+                        verify = { item -> backup.verifyCloudCopyForDeviceRemoval(item, uid, namespace, analysis) },
+                        isCurrent = {
+                            val access = vm.ui.value.access
+                            val status = session.status.value
+                            access != MediaAccess.NONE && (!requireFullAccess || access == MediaAccess.FULL) &&
+                                status.operation == null && status.generation == generation &&
+                                session.account.value?.uid == uid && cloudAccount.backup === backup &&
+                                backup.accessFor(uid)?.namespace == namespace && backup.catalogRevision.value == revision
+                        },
+                    ))
+            }
             val keepOnlyCloud: ((MediaItem, String, CloudBackupNamespace) -> Unit)? =
                 if (cloudAccount == null) null else { item, uid, namespace ->
-                    val backup = cloudAccount.backup
-                    if (backup == null || backup.accessFor(uid)?.namespace != namespace) {
-                        vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
-                    } else {
-                        trashReview.review(listOf(item), restore = false, isResumed = isResumed,
-                            cloudCopy = CloudDeviceCopyCheck(
-                                verify = { backup.verifyCloudCopyForDeviceRemoval(item, uid, namespace, analysis) },
-                                isCurrent = { backup.accessFor(uid)?.namespace == namespace },
-                            ))
-                    }
+                    reviewDeviceCopies(listOf(item), uid, namespace, requireFullAccess = false)
                 }
 
             val manualUpload = rememberCloudManualUpload(this@MainActivity)
@@ -228,7 +243,11 @@ class MainActivity : ComponentActivity() {
                                     }
                                 CloudRoute.SPACE ->
                                     cloudAccount.backup?.let { backup ->
-                                        CloudSpaceSection(cloudAccount, uiState, vm.repository) { uid ->
+                                        CloudSpaceSection(cloudAccount, uiState, vm.repository,
+                                            onReview = { items, uid, namespace ->
+                                                reviewDeviceCopies(items, uid, namespace, requireFullAccess = true)
+                                            },
+                                        ) { uid ->
                                             backup.listOriginals(uid).map {
                                                 CloudSpaceBackupProof(it.sizeBytes, it.sha256)
                                             }.toSet()

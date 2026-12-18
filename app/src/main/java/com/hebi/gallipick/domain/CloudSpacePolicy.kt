@@ -12,7 +12,11 @@ internal enum class CloudSpaceTarget(val label: String, val bytes: Long?) {
 
 internal data class CloudSpaceMatchedFiles(
     val files: List<MediaItem>, val scannedCount: Int, val matchingSizeCount: Int,
+    val attempts: List<CloudSpaceAttempt> = emptyList(),
 )
+
+/** In-memory only. Failed reads count as attempts but never as backup evidence. */
+internal data class CloudSpaceAttempt(val file: MediaItem, val verifiedSha256: String? = null)
 
 internal data class CloudSpaceCandidate(val file: MediaItem, val verifiedBackup: Boolean)
 
@@ -55,6 +59,7 @@ internal object CloudSpacePolicy {
     fun scanCandidates(
         eligible: List<MediaItem>, cloudSizes: Set<Long>, nowMs: Long,
         maxBytes: Long = MAX_SCAN_BYTES, maxFiles: Int = MAX_SCAN_FILES,
+        largeVideoLimit: Long = 0L,
     ): List<MediaItem> {
         val oldVideoThreshold = nowMs - OLD_MEDIA_AGE_MS
         val candidates = eligible.asSequence().filter { it.sizeBytes > 0 && it.sizeBytes in cloudSizes }
@@ -65,7 +70,13 @@ internal object CloudSpacePolicy {
             var remainingBytes = maxBytes
             for (file in candidates) {
                 if (size >= maxFiles || remainingBytes <= 0) break
-                if (file.sizeBytes > remainingBytes) continue
+                if (file.sizeBytes > remainingBytes) {
+                    if (isEmpty() && file.kind == MediaKind.VIDEO && file.sizeBytes <= largeVideoLimit) {
+                        add(file)
+                        break
+                    }
+                    continue
+                }
                 add(file)
                 remainingBytes -= file.sizeBytes
             }

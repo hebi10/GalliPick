@@ -7,6 +7,7 @@ import android.os.StatFs
 import android.os.storage.StorageManager
 import androidx.lifecycle.SavedStateHandle
 import com.hebi.gallipick.domain.CleanupRecovery
+import com.hebi.gallipick.domain.CloudSpacePolicy
 import com.hebi.gallipick.domain.DuplicateGroup
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.SelectionPolicy
@@ -24,9 +25,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class CloudDeviceCopyCheck(
-    val verify: suspend () -> Boolean,
-    val isCurrent: () -> Boolean,
-)
+    private val verify: suspend (MediaItem) -> Boolean,
+    private val isCurrent: () -> Boolean,
+) {
+    // A cloud request is indivisible. Revalidation must never shrink it to an
+    // apparently safe subset, even before showing the first confirmation.
+    fun matches(expected: List<MediaItem>, current: List<MediaItem>): Boolean =
+        expected.size in 1..5 && current.size == expected.size && expected.distinctBy { it.uri }.size == expected.size &&
+            expected.indices.all { CloudSpacePolicy.sameOriginal(expected[it], current[it]) } && isCurrent()
+
+    suspend fun verifyAll(items: List<MediaItem>): Boolean = try {
+        matches(items, items) && items.all { item -> isCurrent() && verify(item) && isCurrent() }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        false
+    }
+}
 
 internal data class TrashReview(
     val items: List<MediaItem>,
@@ -86,7 +101,11 @@ internal class TrashReviewCoordinator(
         isResumed: () -> Boolean,
         cloudCopy: CloudDeviceCopyCheck? = null,
     ) {
-        if (items.isEmpty() || (cloudCopy != null && (restore || items.size != 1))) return
+        if (cloudCopy != null && (restore || !cloudCopy.matches(items, items))) {
+            vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
+            return
+        }
+        if (items.isEmpty()) return
         if (checking || _pending.value != null || approval != null) {
             vm.showMessage("앞선 파일 확인 또는 Android 확인을 먼저 완료해 주세요.")
             return
@@ -97,7 +116,7 @@ internal class TrashReviewCoordinator(
         }
         setResult(null)
         val requiresSelection = !restore && cloudCopy == null
-        val requested = if (requiresSelection) vm.selectedItemsForReview(items) else items
+        val requested = if (requiresSelection) vm.selectedItemsForReview(items) else items.toList()
         val safetyGroups = if (restore) emptyList() else vm.selectionSafetyGroups(requested)
         val similarSafetyGroups = if (restore) emptyList() else vm.selectionSafetySimilarGroups(requested)
         val generation = reviewGeneration
@@ -106,7 +125,8 @@ internal class TrashReviewCoordinator(
         scope.launch {
             try {
                 val verified = revalidate(requested, restore)
-                if (verified.isEmpty() || (similarSafetyGroups.isNotEmpty() && verified.size != requested.size)) {
+                if (verified.isEmpty() || (similarSafetyGroups.isNotEmpty() && verified.size != requested.size) ||
+                    cloudCopy?.matches(requested, verified) == false) {
                     vm.showMessage("처리할 파일이 없습니다. 파일 변경·접근 권한·즐겨찾기·보호 상태를 확인해 주세요.")
                     vm.refresh()
                     return@launch
@@ -120,6 +140,8 @@ internal class TrashReviewCoordinator(
                 when {
                     !reviewIsCurrent(generation, isResumed) ->
                         vm.showMessage("접근 범위 확인 후 파일을 다시 선택해 주세요.")
+                    cloudCopy?.matches(requested, verified) == false ->
+                        vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
                     requiresSelection && vm.ui.value.selected != selectionSnapshot ->
                         vm.showMessage("선택이 변경되었습니다. 이동할 파일을 다시 확인해 주세요.")
                     kept.any { it == null } -> {
@@ -151,14 +173,7 @@ internal class TrashReviewCoordinator(
                 val cloudCopy = request.cloudCopy
                 if (cloudCopy != null) {
                     vm.showMessage("클라우드에 보관된 원본을 확인하고 있습니다.")
-                    val verified = try {
-                        cloudCopy.verify()
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (!verified) {
+                    if (!cloudCopy.verifyAll(request.items)) {
                         vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
                         return@launch
                     }
@@ -185,7 +200,7 @@ internal class TrashReviewCoordinator(
                         vm.showMessage("확인 중 파일 상태가 변경되었습니다. 새로고침 후 다시 선택해 주세요.")
                         vm.refresh()
                     }
-                    cloudCopy?.isCurrent?.invoke() == false ->
+                    cloudCopy?.matches(request.items, current) == false ->
                         vm.showMessage("클라우드 원본을 확인하지 못했습니다. 기기 사본을 유지했습니다.")
                     else -> {
                         val approvalRequest = TrashApprovalRequest(

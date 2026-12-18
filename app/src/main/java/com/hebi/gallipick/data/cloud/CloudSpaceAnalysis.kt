@@ -6,10 +6,12 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import com.hebi.gallipick.data.MediaRepository
+import com.hebi.gallipick.domain.CloudSpaceAttempt
 import com.hebi.gallipick.domain.CloudSpaceMatchedFiles
 import com.hebi.gallipick.domain.CloudSpacePolicy
 import com.hebi.gallipick.domain.MediaHasher
 import com.hebi.gallipick.domain.MediaItem
+import com.hebi.gallipick.domain.MediaKind
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -29,6 +31,8 @@ internal class CloudSpaceAnalysis(context: Context, private val repository: Medi
     suspend fun matchOnDevice(
         eligible: List<MediaItem>,
         catalog: Set<CloudSpaceBackupProof>,
+        previous: CloudSpaceMatchedFiles? = null,
+        maximumBytes: Long = CLOUD_BACKUP_MAX_BYTES,
         isCurrentAccount: () -> Boolean,
     ): CloudSpaceMatchedFiles = withContext(Dispatchers.IO) {
         val scanContext = currentCoroutineContext()
@@ -36,37 +40,9 @@ internal class CloudSpaceAnalysis(context: Context, private val repository: Medi
             scanContext.ensureActive()
             if (!isCurrentAccount()) throw CancellationException("Cloud account changed")
         }
-        checkAccount()
-        val validProofs = catalog.filterTo(hashSetOf()) {
-            it.sizeBytes in 1..CLOUD_BACKUP_MAX_BYTES && SHA256.matches(it.sha256)
+        compareCloudSpacePage(eligible, catalog, previous, maximumBytes, checkAccount, repository::revalidate) {
+            hashOriginal(it, checkAccount)
         }
-        val cloudSizes = validProofs.mapTo(hashSetOf()) { it.sizeBytes }
-        val scan = CloudSpacePolicy.scanCandidates(eligible, cloudSizes, System.currentTimeMillis())
-        val matches = buildList {
-            for (item in scan) {
-                checkAccount()
-                val before = repository.revalidate(listOf(item)).singleOrNull() ?: continue
-                if (!CloudSpacePolicy.sameOriginal(item, before)) continue
-                val sha256 = try {
-                    hashOriginal(before, checkAccount)
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (_: SecurityException) {
-                    null
-                } catch (_: IOException) {
-                    null
-                } catch (_: UnsupportedOperationException) {
-                    null
-                } catch (_: IllegalArgumentException) {
-                    null
-                } ?: continue
-                if (CloudSpaceBackupProof(before.sizeBytes, sha256) !in validProofs) continue
-                val after = repository.revalidate(listOf(before)).singleOrNull() ?: continue
-                if (CloudSpacePolicy.sameOriginal(before, after)) add(after)
-            }
-        }
-        checkAccount()
-        CloudSpaceMatchedFiles(matches, scan.size, eligible.count { it.sizeBytes in cloudSizes })
     }
 
     /**
@@ -163,6 +139,75 @@ internal class CloudSpaceAnalysis(context: Context, private val repository: Medi
             if (bytesRead > expectedBytes) throw IOException("Original changed while hashing")
         }
     }
+}
 
-    private companion object { val SHA256 = Regex("[a-f0-9]{64}") }
+private val spaceDigest = Regex("[a-f0-9]{64}")
+
+/** Only a successful full read plus a current catalog proof can be carried to the next page. */
+internal suspend fun compareCloudSpacePage(
+    eligible: List<MediaItem>,
+    catalog: Set<CloudSpaceBackupProof>,
+    previous: CloudSpaceMatchedFiles?,
+    maximumBytes: Long,
+    checkAccount: () -> Unit,
+    revalidate: suspend (List<MediaItem>) -> List<MediaItem>,
+    hashOriginal: (MediaItem) -> String?,
+): CloudSpaceMatchedFiles {
+    checkAccount()
+    val limit = minOf(maximumBytes, CLOUD_RESUMABLE_ORIGINAL_MAX_BYTES)
+    val proofs = catalog.filterTo(hashSetOf()) {
+        it.sizeBytes in 1..limit && spaceDigest.matches(it.sha256)
+    }
+    val sizes = proofs.mapTo(hashSetOf()) { it.sizeBytes }
+    val candidates = eligible.asSequence().filter {
+        it.sizeBytes in sizes && (it.kind == MediaKind.VIDEO || it.sizeBytes <= CLOUD_BACKUP_MAX_BYTES) &&
+            it.generationModified > 0 && it.volumeVersion.isNotBlank() &&
+            !it.isTrashed && !it.isFavorite && !it.isProtected
+    }.associateBy { it.uri }
+    val attempts = linkedMapOf<String, CloudSpaceAttempt>()
+    for (attempt in previous?.attempts.orEmpty()) {
+        val file = candidates[attempt.file.uri] ?: continue
+        if (!CloudSpacePolicy.sameOriginal(attempt.file, file)) continue
+        val retained = attempt.verifiedSha256?.takeIf { CloudSpaceBackupProof(file.sizeBytes, it) in proofs }
+        attempts[file.uri] = CloudSpaceAttempt(file, retained)
+    }
+    val scan = CloudSpacePolicy.scanCandidates(
+        candidates.values.filterNot { it.uri in attempts }, sizes, System.currentTimeMillis(),
+        largeVideoLimit = limit,
+    )
+    for (file in scan) {
+        checkAccount()
+        attempts[file.uri] = CloudSpaceAttempt(file)
+        val before = revalidate(listOf(file)).singleOrNull() ?: continue
+        if (!CloudSpacePolicy.sameOriginal(file, before)) continue
+        val digest = try {
+            hashOriginal(before)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: continue
+        if (CloudSpaceBackupProof(before.sizeBytes, digest) in proofs) {
+            attempts[file.uri] = CloudSpaceAttempt(before, digest)
+        }
+    }
+    checkAccount()
+    // Recheck prior matches too: the displayed catalog may not yet reflect a device-side edit.
+    val matched = attempts.values.filter { it.verifiedSha256 != null }.map { it.file }
+    val fresh = if (matched.isEmpty()) emptyMap() else revalidate(matched).associateBy { it.uri }
+    val verified = matched.mapNotNull { file ->
+        val current = fresh[file.uri]
+        if (current != null && CloudSpacePolicy.sameOriginal(file, current)) current else {
+            attempts[file.uri] = CloudSpaceAttempt(file)
+            null
+        }
+    }
+    checkAccount()
+    return CloudSpaceMatchedFiles(verified, attempts.size, candidates.size, attempts.values.toList())
 }
