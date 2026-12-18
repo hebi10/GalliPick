@@ -358,6 +358,8 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-transformer:1.11.1")
+    implementation("androidx.media3:media3-effect:1.11.1")
     implementation("io.coil-kt.coil3:coil-core:3.4.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     val cloudDependencies = listOf(
