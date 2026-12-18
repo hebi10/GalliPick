@@ -341,7 +341,7 @@ private fun DuplicatePhotoPicker(
 
 private fun DuplicateRoles.comparisonLabel(item: MediaItem, selected: Set<String>): String = when {
     item.uri == keeper.uri -> label(item, selected)
-    item.hasFolderProtection(protectedFolders) -> "폴더 보호로 제외됨"
+    item.hasFolderProtection(protectedFolders) -> "폴더 보호 · 남김"
     item.isProtected -> "정리에서 제외됨"
     item.uri in candidateUris && item.uri in selected -> "휴지통 대상 · 선택됨"
     else -> label(item, selected)

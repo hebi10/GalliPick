@@ -150,7 +150,8 @@ class DuplicateClarityTest {
         strip.performScrollToNode(hasContentDescription("${protected.displayName} 비교 대상"))
         compose.onNodeWithContentDescription("${protected.displayName} 비교 대상").performClick()
         compose.onNodeWithContentDescription("선택 파일 정리 후보 선택").assertDoesNotExist()
-        compose.onNode(hasText("폴더 보호로 제외됨") and panel).assertExists()
+        compose.onNode(hasText("폴더 보호 · 남김") and panel).assertExists()
+        compose.onNodeWithContentDescription("선택 파일 폴더 보호로 제외됨").assertIsNotEnabled()
         compose.onNodeWithText("선택 2개 (6.0 MB)").assertIsDisplayed()
         compose.runOnIdle { assertEquals(staleAndOutside + first.uri + other.uri, selected.value) }
     }
