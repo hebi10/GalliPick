@@ -31,6 +31,8 @@ internal fun SmartClassificationScreen(
     state: AppUiState, vm: AppViewModel, back: () -> Unit, openMedia: (MediaItem) -> Unit, cart: () -> Unit,
 ) {
     val overview = rememberStorageOverview(state)
+    // The index covers all accessible photos, including those excluded from cleanup.
+    val ocr = rememberPhotoOcrSearch(vm.repository.ocrSource, state.items, MediaFilter(), state.ocrScan.phase, "")
     var category by remember { mutableStateOf(SmartCategory.MESSENGER) }
     val scanning = state.ocrScan.phase in setOf(OcrPhase.QUEUED, OcrPhase.RUNNING)
     val revision = if (scanning) -1 else state.ocrEntryCount
@@ -79,7 +81,10 @@ internal fun SmartClassificationScreen(
                 Text("정리 가능한 파일만 표시합니다. 글자 분석은 기기에서 진행됩니다. 만료 추정은 원본에서 날짜를 확인하세요.",
                     style = MaterialTheme.typography.bodySmall, color = Muted)
             }
-            item { PhotoOcrIndexPanel(state, null, vm::startOcrIndex, vm::pauseOcrIndex, vm::resumeOcrIndex, {}) }
+            item {
+                if (ocr.failed) Text("글자 분석 내역을 불러오지 못했습니다.", color = Muted)
+                PhotoOcrIndexPanel(state, ocr.summary, vm::startOcrIndex, vm::pauseOcrIndex, vm::resumeOcrIndex, {})
+            }
         }
     }
 }

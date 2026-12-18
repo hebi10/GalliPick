@@ -2,6 +2,8 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/CleanupScreen.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/AppUi.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/BrandAssets.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/AppTheme.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/Galli*Test.kt'
@@ -37,6 +39,17 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.ui.DesignEvidenceTest,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#cleanupOpensWithOnlyRealActionCardsAboveCategories,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#cleanupOnlyShowsEmptyCandidatesAfterAReadableCatalogIsReady,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#cleanupStage9aUsesRealNavigationOnlyAndPreservesExistingActions,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#cleanupPrioritizesResultsAndKeepsEmptyCategoriesCompactAndNavigable,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#emptyCleanupAtLargeFontKeepsEveryCategoryReachableWithoutLargeActionCards,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#cleanupOldDownloadsAndLargePhotosUseIndependentFilters,
+        com.hebi.gallipick.ui.CleanupMenuTest,
+        com.hebi.gallipick.ui.AdaptiveNavigationTest,
+        com.hebi.gallipick.ui.GalliDesignSystemTest#darkNavigationRetainsFourReferenceTabSemantics,
+        com.hebi.gallipick.ui.GalliDesignSystemTest#actionAndNavigationIconsShareTheOutlinedFamily,
         com.hebi.gallipick.ui.GalliMascotAssetTest,
         com.hebi.gallipick.ui.GalliDesignSystemTest#sharedActionsRetainTouchTargetsAndSelectedNavigationAtLargeFont,
         com.hebi.gallipick.ui.GalliDesignSystemTest#darkNavigationAndUtilityIconsAreActualGlyphsNotFlatBitmaps,

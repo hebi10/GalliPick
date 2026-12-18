@@ -208,7 +208,7 @@ class CloudCheckoutUiTest {
         val billing = FakeBillingSession(hasCurrentCloudPlan = true)
         showJourney(billing, signedIn = true)
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        compose.onNode(tab and hasText("클라우드")).performClick()
+        compose.onNode(tab and hasText("보관")).performClick()
         compose.onNodeWithText("요금제·결제").performScrollTo().performClick()
         compose.onNodeWithText("월간 결제").performScrollTo().assertIsDisplayed()
         planChoice("연간").assertDoesNotExist()
@@ -345,7 +345,7 @@ class CloudCheckoutUiTest {
         val billing = FakeBillingSession(includeAnnualPlan = true, includeExtraPlans = true)
         showJourney(billing, signedIn = true)
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        compose.onNode(tab and hasText("클라우드")).performClick()
+        compose.onNode(tab and hasText("보관")).performClick()
         compose.onNodeWithText("요금제·결제").performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(0, billing.checkoutCount)
@@ -571,7 +571,7 @@ class CloudCheckoutUiTest {
 
     private fun openCloudBilling() {
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        compose.onNode(tab and hasText("클라우드")).performClick()
+        compose.onNode(tab and hasText("보관")).performClick()
         compose.onNodeWithText("요금제·결제").performScrollTo().performClick()
     }
 

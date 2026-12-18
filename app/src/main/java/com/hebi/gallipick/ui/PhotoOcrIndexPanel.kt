@@ -31,7 +31,7 @@ internal fun PhotoOcrIndexPanel(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Text("사진 속 글자 검색 · 로컬 OCR", style = MaterialTheme.typography.titleSmall)
+        Text("이 기기에서 사진 속 글자 읽기", style = MaterialTheme.typography.titleSmall)
         if (summary != null) Text(
             if (scanning) "분석 중에는 기존 색인에서 검색합니다. 일시정지하거나 분석을 마치면 새 결과가 반영됩니다."
             else "현재 접근 가능한 사진 ${count}장 중 ${indexed}장 분석됨 · 읽기 실패 ${failures}장",

@@ -94,7 +94,7 @@ class PhotoOcrNativeCaptureTest {
             } else {
                 compose.onNodeWithText("사진 속 글자").performClick()
             }
-            compose.onNodeWithText("사진 속 글자 검색 · 로컬 OCR").assertExists()
+            compose.onNodeWithText("이 기기에서 사진 속 글자 읽기").assertExists()
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("글자 분석 완료").fetchSemanticsNodes().isNotEmpty()
             }
