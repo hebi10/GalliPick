@@ -10,6 +10,7 @@ WORKERS = (
     "com.hebi.gallipick.data.DuplicateScanWorker",
     "com.hebi.gallipick.data.PhotoAnalysisWorker",
     "com.hebi.gallipick.data.PhotoOcrWorker",
+    "com.hebi.gallipick.data.StorageAlertWorker",
     "com.hebi.gallipick.data.cloud.CloudAutoBackupWorker",
 )
 WORKER_CONSTRUCTOR = "<init>(Landroid/content/Context;Landroidx/work/WorkerParameters;)V"

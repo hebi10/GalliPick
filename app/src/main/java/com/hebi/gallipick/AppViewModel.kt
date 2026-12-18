@@ -68,6 +68,8 @@ class AppViewModel(
     internal val rewardedAnalysis by lazy { RewardedAnalysisSession() }
     internal val trashReview by lazy { TrashReviewCoordinator(this, savedStateHandle, viewModelScope) }
     private val settings = AppSettings(application)
+    private val measurements = MutableStateFlow<List<StorageDay>>(emptyList())
+    internal val storageDays = measurements.asStateFlow()
     private val _ui = MutableStateFlow(AppUiState(
         filter = settings.loadFilter(), presets = settings.loadPresets(), themeMode = settings.loadThemeMode(),
         fileGridColumns = settings.loadFileGridColumns(), fileListView = settings.loadFileListView(),
@@ -265,12 +267,37 @@ class AppViewModel(
                 val snapshot = repository.verifiedCatalog()
                 if (generation != refreshGeneration) return@launch
                 catalogVerified = true
-                if (repository.catalogReady.value) publishCatalog(snapshot, stat)
+                if (repository.catalogReady.value) {
+                    publishCatalog(snapshot, stat)
+                    recordStorageDay(snapshot, stat)
+                }
             } catch (e: CancellationException) { throw e
             } catch (_: Exception) {
                 if (generation == refreshGeneration) reportCatalogError()
             } finally { if (generation == refreshGeneration) _ui.update { it.copy(loading = false) } }
         }
+    }
+
+    private suspend fun recordStorageDay(snapshot: VerifiedCatalog, stat: StatFs) {
+        val context = getApplication<Application>()
+        try {
+            withContext(Dispatchers.IO) {
+                runCatching { StorageWidgetProvider.refresh(context) }
+                if (_ui.value.access != MediaAccess.FULL) return@withContext
+                val active = snapshot.items.filterNot { it.isTrashed }
+                val sample = StorageDay(java.time.LocalDate.now().toEpochDay(), stat.totalBytes, stat.availableBytes,
+                    FolderStoragePolicy.sumSizes(active.filter { it.kind == MediaKind.PHOTO }),
+                    FolderStoragePolicy.sumSizes(active.filter { it.kind == MediaKind.VIDEO }))
+                val prefs = context.getSharedPreferences("storage_history", 0)
+                val history = prefs.getString("days", null).orEmpty().lines().mapNotNull(::parseStorageDay)
+                val updated = storageHistory(history, sample)
+                ensureActive()
+                if (_ui.value.access != MediaAccess.FULL) return@withContext
+                prefs.edit().putString("days", updated.joinToString("\n") { it.encode() }).apply()
+                measurements.value = updated
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { measurements.value = emptyList() }
     }
 
     fun setFilter(filter: MediaFilter) {
