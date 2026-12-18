@@ -42,6 +42,7 @@ import com.hebi.gallipick.ui.MediaDetail
 import com.hebi.gallipick.ui.MediaPreviewDialog
 import com.hebi.gallipick.ui.PREVIEW_MAX_EDGE
 import com.hebi.gallipick.ui.VideoPreview
+import com.hebi.gallipick.ui.createLocalVideoPlayer
 import com.hebi.gallipick.ui.decodePreviewBitmap
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -266,7 +267,7 @@ class MediaPreviewTest {
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 GalliPickTheme {
-                    if (visible) VideoPreview(displayedItem, createPlayer = { ExoPlayer.Builder(it).build().also(players::add) })
+                    if (visible) VideoPreview(displayedItem, createPlayer = { createLocalVideoPlayer(it).also(players::add) })
                 }
             }
         }
@@ -304,7 +305,7 @@ class MediaPreviewTest {
         val file = videoFile()
         lateinit var player: ExoPlayer
         compose.setContent { GalliPickTheme {
-            VideoPreview(media(file, MediaKind.VIDEO), createPlayer = { ExoPlayer.Builder(it).build().also { player = it } })
+            VideoPreview(media(file, MediaKind.VIDEO), createPlayer = { createLocalVideoPlayer(it).also { player = it } })
         } }
         compose.waitUntil(30_000) {
             compose.onAllNodesWithText("재생").fetchSemanticsNodes().any { !it.config.contains(SemanticsProperties.Disabled) }

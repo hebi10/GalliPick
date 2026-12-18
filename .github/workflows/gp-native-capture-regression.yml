@@ -2,6 +2,8 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/LocalMedia3Video.kt'
+      - 'app/src/androidTest/java/com/hebi/gallipick/MediaPreviewTest.kt'
       - 'app/src/main/java/com/hebi/gallipick/data/CompressedCopy.kt'
       - 'app/src/main/java/com/hebi/gallipick/TrashReviewCoordinator.kt'
       - 'app/src/androidTest/java/com/hebi/gallipick/ui/*DesignTest.kt'
@@ -142,6 +144,9 @@ jobs:
         com.hebi.gallipick.ui.CloudFilesUnifiedTest#unifiedBulkSelectionUsesOnlyShownEligibleDeviceFilesAndClearsOnSourceChange,
         com.hebi.gallipick.ui.ReferenceNavigationFlowTest,
         com.hebi.gallipick.ui.MediaGalleryViewerTest,
+        com.hebi.gallipick.MediaPreviewTest#media3PreparesPlaysAndPausesAnActualBaselineClip,
+        com.hebi.gallipick.MediaPreviewTest#stoppedAndDisposedVideoReleaseEachMedia3PlayerWithoutAutoplay,
+        com.hebi.gallipick.MediaPreviewTest#missingVideoShowsRecoverableErrorAndDisabledPlaybackControls,
         com.hebi.gallipick.ui.VaultExportDialogTest,
         com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest#vaultExportRequiresFreshUnlockConsentAndAnExplicitFolder,
         com.hebi.gallipick.data.cloud.CloudResumableTransportDeviceTest#vaultExportDiscardsPendingCopiesOnIntegrityLockAndAccountFailures,
