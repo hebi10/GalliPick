@@ -44,7 +44,8 @@ import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudSubscriptionStorageUsage
 import com.hebi.gallipick.data.cloud.isCloudStorageAccessDenied
 import com.hebi.gallipick.domain.CleanupHistoryAction
-import com.hebi.gallipick.domain.DuplicateReviewPolicy
+import com.hebi.gallipick.domain.FolderStoragePolicy
+import com.hebi.gallipick.domain.storageVolumeLabel
 import com.hebi.gallipick.domain.ScanPhase
 import com.hebi.gallipick.domain.MediaFilter
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,12 @@ internal fun HomeScreen(
         val wide = maxWidth >= 720.dp * fontScale
         val twoColumns = maxWidth >= 330.dp * fontScale
         val recent = remember(state.cleanupHistory) { state.cleanupHistory.maxByOrNull { it.occurredAtMs } }
+        val ready = state.catalogAvailability == MediaCatalogAvailability.READY
+        val storage = remember(ready, state.items, state.duplicates, state.duplicateKeepers,
+            state.protectedFolders, state.reviewEntries, state.scan.phase) { mutableStateOf<StorageOverview?>(null) }
+        LaunchedEffect(storage) {
+            if (ready) storage.value = withContext(Dispatchers.Default) { storageOverview(state) }
+        }
         val permissionNotice: @Composable () -> Unit = {
             if (state.access == MediaAccess.NONE) HomePermissionNotice(requestAccess, openPermissionSettings)
         }
@@ -95,9 +102,9 @@ internal fun HomeScreen(
                         Modifier.weight(1.1f),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        HomeWelcome(state, cleanup, duplicates)
+                        HomeWelcome(state, storage.value, cleanup, duplicates)
                         permissionNotice()
-                        HomeStorageSummary(state, cloudStorage, showBreakdown = true)
+                        HomeStorageSummary(state, storage.value, browse, cloudStorage)
                     }
                     HomeQuickActions(
                         browse, duplicates, Modifier.weight(1f),
@@ -105,7 +112,7 @@ internal fun HomeScreen(
                     )
                 }
             } else {
-                HomeWelcome(state, cleanup, duplicates)
+                HomeWelcome(state, storage.value, cleanup, duplicates)
                 permissionNotice()
                 if (wide) {
                     Row(
@@ -113,11 +120,11 @@ internal fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        HomeStorageSummary(state, cloudStorage, Modifier.weight(1f))
+                        HomeStorageSummary(state, storage.value, browse, cloudStorage, Modifier.weight(1f))
                         HomeQuickActions(browse, duplicates, Modifier.weight(1f), twoColumns = true)
                     }
                 } else {
-                    HomeStorageSummary(state, cloudStorage)
+                    HomeStorageSummary(state, storage.value, browse, cloudStorage)
                     HomeQuickActions(browse, duplicates, twoColumns = twoColumns)
                 }
             }
@@ -163,30 +170,16 @@ private fun HomePermissionNotice(requestAccess: () -> Unit, openPermissionSettin
 }
 
 @Composable
-private fun HomeWelcome(state: AppUiState, cleanup: () -> Unit, duplicates: () -> Unit) {
-    val completed = state.catalogAvailability == MediaCatalogAvailability.READY &&
-        state.scan.phase == ScanPhase.COMPLETE
-    val summary = remember(completed, state.duplicates, state.items, state.duplicateKeepers, state.protectedFolders) {
-        mutableStateOf<Pair<Int, Long>?>(null)
-    }
-    LaunchedEffect(summary) {
-        if (completed) {
-            summary.value = withContext(Dispatchers.Default) {
-                if (state.duplicates.isEmpty()) return@withContext 0 to 0L
-                val eligible = DuplicateReviewPolicy.candidates(
-                    state.duplicates, state.items, state.duplicateKeepers, state.protectedFolders,
-                )
-                eligible.size to duplicateBytes(eligible)
-            }
-        }
-    }
-    val result = summary.value
+private fun HomeWelcome(state: AppUiState, overview: StorageOverview?, cleanup: () -> Unit, duplicates: () -> Unit) {
+    val result = overview?.duplicateCopies?.takeIf { state.scan.phase == ScanPhase.COMPLETE }
+        ?.let { it.size to FolderStoragePolicy.sumSizes(it) }
     val headingText = when {
         result == null -> "사진과 영상을\n깔끔하게 정리"
         result.first == 0 -> "중복 정리 후보 없음"
         else -> "중복 정리 후보 ${result.first}개"
     }
     val description = when {
+        overview != null && state.scan.phase == ScanPhase.IDLE -> "중복 검사 전 · 정리 도구에서 검사를 시작하세요."
         result == null -> "정리 도구에서 남길 파일을 직접 고르세요."
         result.first == 0 -> "최근 검사에서 정리할 수 있는 사본이 없습니다."
         else -> "최근 검사 기준 · 후보 용량 ${bytesLabel(result.second)}"
@@ -286,9 +279,10 @@ internal fun rememberHomeCloudStorage(connection: CloudAccountConnection?): Home
 @Composable
 private fun HomeStorageSummary(
     state: AppUiState,
+    overview: StorageOverview?,
+    browse: (MediaFilter) -> Unit,
     cloudStorage: HomeCloudStorage,
     modifier: Modifier = Modifier,
-    showBreakdown: Boolean = false,
 ) {
     val total = state.totalStorageBytes.coerceAtLeast(0L)
     val used = (total - state.freeStorageBytes).coerceIn(0L, total)
@@ -318,12 +312,33 @@ private fun HomeStorageSummary(
             style = MaterialTheme.typography.bodySmall,
             color = Muted,
         )
-        if (showBreakdown && mediaCountReady) {
-            val photoCount = remember(state.items) { state.items.count { it.kind == MediaKind.PHOTO } }
-            val videoCount = remember(state.items) { state.items.count { it.kind == MediaKind.VIDEO } }
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Text("사진 ${photoCount}개", style = MaterialTheme.typography.bodySmall, color = Ink)
-                Text("동영상 ${videoCount}개", style = MaterialTheme.typography.bodySmall, color = Ink)
+        if (total > 0) {
+            Text("내부 저장공간 ${bytesLabel(total - used)} 남음", style = MaterialTheme.typography.titleSmall, color = Ink)
+        }
+        if (overview != null && overview.usage.isNotEmpty()) {
+            HorizontalDivider(color = Line)
+            Text(if (state.access == MediaAccess.PARTIAL) "허용한 항목 기준" else "갤러리 사용량",
+                style = MaterialTheme.typography.labelMedium, color = Muted)
+            for ((volume, rows) in overview.usage.groupBy { it.volume }) {
+                if (volume != "external_primary" || overview.usage.any { it.volume != volume }) {
+                    Text(storageVolumeLabel(volume), style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+                rows.forEach { row ->
+                    val label = if (row.kind == MediaKind.VIDEO) "동영상" else "사진"
+                    Row(Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+                        .semantics { role = Role.Button }.plainClick {
+                            browse(MediaFilter(kind = row.kind, volume = volume, deviceOnly = true, sortField = SortField.SIZE))
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("$label ${row.count}개 · ${bytesLabel(row.bytes)}", Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall, color = Ink)
+                        GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))
+                    }
+                }
+            }
+            overview.largest?.let { top ->
+                Text("검토 후보 ${bytesLabel(FolderStoragePolicy.sumSizes(overview.review))} · 중복 집계 제외",
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                TextAction("${top.title} · 후보 ${bytesLabel(FolderStoragePolicy.sumSizes(top.items))} · 전체 보기", { browse(top.filter) })
             }
         }
         val cloudUsage = cloudStorage.usage?.takeIf { it.quotaBytes > 0L }
@@ -392,6 +407,7 @@ private data class HomeShortcut(
     val title: String,
     val icon: Painter,
     val onClick: () -> Unit,
+    val detail: String? = null,
 )
 
 @Composable
@@ -406,8 +422,8 @@ private fun HomeQuickActions(
     val shortcuts = listOf(
         HomeShortcut("파일 둘러보기", painterResource(R.drawable.gp_home_photo), onClick = { browse(MediaFilter()) }),
         HomeShortcut(DUPLICATE_MEDIA_SEARCH_TITLE, rememberVectorPainter(Icons.Outlined.CopyAll), onClick = duplicates),
-        HomeShortcut("용량 큰 파일", painterResource(R.drawable.gp_home_large_file), onClick = {
-            browse(MediaFilter(minSizeBytes = 100L * 1024 * 1024, sortField = SortField.SIZE))
+        HomeShortcut("용량 큰 파일", painterResource(R.drawable.gp_home_large_file), detail = "100 MB 이상", onClick = {
+            browse(MediaFilter(deviceOnly = true, minSizeBytes = 100L * 1024 * 1024, sortField = SortField.SIZE))
         }),
         HomeShortcut("오래된 파일", painterResource(R.drawable.gp_home_old_files), onClick = {
             browse(MediaFilter(
@@ -446,6 +462,7 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
         ) {
             HomeShortcutIcon(shortcut, Modifier.size(48.dp))
             Text(shortcut.title, style = MaterialTheme.typography.titleSmall, color = Ink, modifier = Modifier.weight(1f))
+            shortcut.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
             GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Muted)
         }
     } else {
@@ -461,6 +478,7 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
                 shortcut.title, style = MaterialTheme.typography.titleSmall, color = Ink,
                 textAlign = TextAlign.Center,
             )
+            shortcut.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
         }
     }
 }

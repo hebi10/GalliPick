@@ -11,7 +11,11 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.domain.CleanupCategory
 import com.hebi.gallipick.domain.DateField
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
@@ -34,29 +39,42 @@ import com.hebi.gallipick.domain.SortField
 
 internal data class CleanupSuggestion(val title: String, val description: String, val filter: MediaFilter, val items: List<MediaItem>)
 
-private fun cleanupSuggestions(items: List<MediaItem>): List<CleanupSuggestion> {
-    val cutoff = System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000
-    val screenshotFolder = items.filter { it.kind == MediaKind.PHOTO && (it.relativePath.contains("screenshot", true) || it.relativePath.contains("스크린샷")) }
-        .groupBy { it.relativePath }.maxByOrNull { it.value.size }?.key
-    val recordingFolder = items.filter { it.kind == MediaKind.VIDEO && (it.relativePath.contains("screen", true) || it.relativePath.contains("녹화")) }
-        .groupBy { it.relativePath }.maxByOrNull { it.value.size }?.key
-    val screenshotQuery = if (screenshotFolder != null) "" else "Screenshot"
-    val recordingQuery = if (recordingFolder != null) "" else "Screen"
-    val oldDownloads = MediaFilter(
-        downloadsOnly = true, groupByDate = true,
-        dateField = DateField.ADDED, fromDateMs = 1L, toDateMs = cutoff,
-        sortField = SortField.ADDED, sortDirection = SortDirection.ASCENDING,
-    )
-    val largePhotos = MediaFilter(
-        kind = MediaKind.PHOTO, minSizeBytes = 10L * 1024 * 1024,
-        sortField = SortField.SIZE, sortDirection = SortDirection.DESCENDING,
-    )
+internal fun cleanupSuggestions(
+    items: List<MediaItem>,
+    days: Int = 0,
+    minSizeMb: Int = 0,
+    nowMs: Long = System.currentTimeMillis(),
+): List<CleanupSuggestion> {
+    // The default keeps recent recordings visible, as in the original cleanup list.
+    val age = days.takeIf { it > 0 } ?: 365
+    val cutoff = nowMs - age * 86_400_000L
+    val minimum = minSizeMb.takeIf { it > 0 }?.let { it * 1_048_576L }
+    fun suggestion(title: String, description: String, filter: MediaFilter): CleanupSuggestion {
+        val local = filter.copy(deviceOnly = true)
+        return CleanupSuggestion(title, description, local, MediaQuery.apply(items, local))
+    }
     return listOf(
-        CleanupSuggestion("오래된 다운로드 파일", "다운로드 폴더 · 기기에 추가한 날짜로 1년 이전", oldDownloads, MediaQuery.apply(items, oldDownloads)),
-        CleanupSuggestion("큰 동영상", "500 MB 이상인 동영상", MediaFilter(kind = MediaKind.VIDEO, minSizeBytes = 500L * 1024 * 1024, sortField = SortField.SIZE), items.filter { it.kind == MediaKind.VIDEO && it.sizeBytes >= 500L * 1024 * 1024 }),
-        CleanupSuggestion("용량 큰 사진", "10 MB 이상 · 큰 사진부터", largePhotos, MediaQuery.apply(items, largePhotos)),
-        CleanupSuggestion("오래된 스크린샷 후보", if (screenshotFolder != null) "1년 이전 · ${screenshotFolder.trimEnd('/')} 폴더 기준" else "1년 이전 · 파일명에 Screenshot 포함", MediaFilter(kind = MediaKind.PHOTO, folder = screenshotFolder.orEmpty(), query = screenshotQuery, fromDateMs = 1L, toDateMs = cutoff), items.filter { it.kind == MediaKind.PHOTO && it.capturedAt > 0 && it.capturedAt <= cutoff && if (screenshotFolder != null) it.relativePath == screenshotFolder else it.displayName.contains(screenshotQuery, true) }),
-        CleanupSuggestion("화면 녹화 후보", if (recordingFolder != null) "${recordingFolder.trimEnd('/')} 폴더 기준" else "동영상 파일명에 Screen 포함", MediaFilter(kind = MediaKind.VIDEO, folder = recordingFolder.orEmpty(), query = recordingQuery, sortField = SortField.SIZE), items.filter { it.kind == MediaKind.VIDEO && if (recordingFolder != null) it.relativePath == recordingFolder else it.displayName.contains(recordingQuery, true) }),
+        suggestion("오래된 다운로드 파일", "기기에 추가한 지 ${age}일 이상", MediaFilter(
+            downloadsOnly = true, groupByDate = true, minSizeBytes = minimum,
+            dateField = DateField.ADDED, fromDateMs = 1L, toDateMs = cutoff,
+            sortField = SortField.ADDED, sortDirection = SortDirection.ASCENDING,
+        )),
+        suggestion("큰 동영상", "500 MB 이상", MediaFilter(
+            kind = MediaKind.VIDEO, minSizeBytes = 500L * 1024 * 1024, sortField = SortField.SIZE,
+        )),
+        suggestion("용량 큰 사진", "10 MB 이상", MediaFilter(
+            kind = MediaKind.PHOTO, minSizeBytes = 10L * 1024 * 1024, sortField = SortField.SIZE,
+        )),
+        suggestion("오래된 스크린샷 후보", "${age}일 이전 · 폴더명 또는 파일명 기준", MediaFilter(
+            kind = MediaKind.PHOTO, category = CleanupCategory.SCREENSHOT, minSizeBytes = minimum,
+            fromDateMs = 1L, toDateMs = cutoff,
+        )),
+        suggestion("화면 녹화 후보", (if (days > 0) "${days}일 이전" else "전체 기간") + " · 폴더명 또는 파일명 기준",
+            MediaFilter(
+                kind = MediaKind.VIDEO, category = CleanupCategory.SCREEN_RECORDING,
+                minSizeBytes = minimum, sortField = SortField.SIZE,
+                fromDateMs = if (days > 0) 1L else null, toDateMs = cutoff.takeIf { days > 0 },
+            )),
     )
 }
 
@@ -81,7 +99,11 @@ internal fun CleanupScreen(
         else -> null
     }
     val accessibleItems = if (catalogIssue == null) state.items else emptyList()
-    val suggestions = remember(accessibleItems) { cleanupSuggestions(accessibleItems) }
+    var days by rememberSaveable { mutableIntStateOf(0) }
+    var minimumMb by rememberSaveable { mutableIntStateOf(0) }
+    val suggestions = remember(accessibleItems, days, minimumMb) {
+        cleanupSuggestions(accessibleItems, days, minimumMb)
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val wide = maxWidth >= 700.dp * fontScale
@@ -180,6 +202,19 @@ internal fun CleanupScreen(
             }
             Text("종류별 정리", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
+            if (catalogIssue == null) {
+                Text("다운로드·스크린샷·화면 녹화 조건", style = MaterialTheme.typography.titleSmall)
+                val ageOptions = listOf(0 to "기본 기간", 30 to "30일 이전", 90 to "90일 이전", 365 to "365일 이전")
+                val sizeOptions = listOf(0 to "모든 크기", 1 to "1 MB 이상", 10 to "10 MB 이상", 100 to "100 MB 이상")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        FilterDropdown("기간", ageOptions.first { it.first == days }.second, ageOptions) { days = it }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        FilterDropdown("최소 크기", sizeOptions.first { it.first == minimumMb }.second, sizeOptions) { minimumMb = it }
+                    }
+                }
+            }
             suggestions.forEach { suggestion ->
                 CleanupSuggestionRow(suggestion, catalogIssue == null) { browse(suggestion.filter) }
             }
@@ -243,6 +278,7 @@ private fun CleanupSuggestionRow(suggestion: CleanupSuggestion, catalogReady: Bo
         CleanupCategoryIcon(suggestion, Modifier.size(44.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(suggestion.title, style = MaterialTheme.typography.titleSmall)
+            Text(suggestion.description, style = MaterialTheme.typography.labelSmall, color = Muted)
             if (catalogReady) Text(
                 if (deletable.isEmpty()) "현재 선택 가능한 후보 없음"
                 else "${deletable.size}개 · ${bytesLabel(deletable.sumOf { it.sizeBytes })}",

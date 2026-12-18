@@ -135,7 +135,9 @@ class GalleryFileQueryTest {
     @Test
     fun unsupportedLocalOnlyFlagsCannotPretendCloudMetadataExists() {
         for (filter in listOf(MediaFilter(favoritesOnly = true),
-            MediaFilter(protectedOnly = true), MediaFilter(downloadsOnly = true))) {
+            MediaFilter(protectedOnly = true), MediaFilter(downloadsOnly = true),
+            MediaFilter(deviceOnly = true), MediaFilter(volume = "external_primary"),
+            MediaFilter(category = com.hebi.gallipick.domain.CleanupCategory.SCREENSHOT))) {
             assertTrue(GalleryFileQuery.apply(entries(), filter, GallerySourceFilter.CLOUD).isEmpty())
         }
     }

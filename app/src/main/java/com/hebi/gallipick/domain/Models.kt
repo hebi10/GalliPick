@@ -54,6 +54,9 @@ data class MediaFilter(
     val downloadsOnly: Boolean = false,
     val groupByDate: Boolean = false,
     val groupMode: FileGroupMode = FileGroupMode.AUTO,
+    val category: CleanupCategory? = null,
+    val volume: String = "",
+    val deviceOnly: Boolean = false,
 )
 
 data class FilterPreset(val id: String, val name: String, val filter: MediaFilter)

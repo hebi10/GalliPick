@@ -152,7 +152,7 @@ class AdaptiveOverviewTest {
                 CompositionLocalProvider(LocalDensity provides Density(.6f)) {
                     Surface(Modifier.requiredSize(1180.dp, 820.dp)) {
                         HomeScreen(
-                            homeState().copy(items = listOf(photo, video)),
+                            homeState().copy(items = listOf(photo, video), catalogReady = true),
                             {}, {}, { duplicateOpens++ }, {},
                         )
                     }
@@ -168,8 +168,9 @@ class AdaptiveOverviewTest {
         assertTrue("Tablet shortcuts should form a separate right-hand dashboard column", storage.right < shortcut.left)
         assertTrue("Tablet quick actions should align beside the welcome section", shortcut.top < storage.top)
         assertTrue("Tablet shortcut cards need roomy touch targets", shortcut.height >= 150 * .6f)
-        compose.onNodeWithText("사진 1개").assertIsDisplayed()
-        compose.onNodeWithText("동영상 1개").assertIsDisplayed()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("사진 1개 · 1 KB").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("사진 1개 · 1 KB").assertIsDisplayed()
+        compose.onNodeWithText("동영상 1개 · 2 KB").assertIsDisplayed()
         compose.onNode(hasText("사진·동영상 중복 찾기") and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(1, duplicateOpens) }
     }
@@ -306,7 +307,10 @@ class AdaptiveOverviewTest {
         compose.onNode(hasText("화면 녹화 후보") and hasClickAction()).performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(MediaKind.VIDEO, opened?.kind)
-            assertEquals("Screen", opened?.query)
+            assertEquals(com.hebi.gallipick.domain.CleanupCategory.SCREEN_RECORDING, opened?.category)
+            assertEquals("", opened?.query)
+            val saved = com.hebi.gallipick.AppSettings.encodeFilter(opened!!.copy(volume = "sd"))
+            assertEquals(opened!!.copy(volume = "sd"), com.hebi.gallipick.AppSettings.decodeFilter(saved))
         }
     }
 

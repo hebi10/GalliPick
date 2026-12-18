@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FolderStoragePolicyTest {
+    @Test fun identicalPathsOnDifferentDevicesRemainSeparate() {
+        val internal = photo("a", "DCIM/", 40)
+        val card = photo("b", "DCIM/", 10).copy(volume = "1234-abcd")
+        val summary = FolderStoragePolicy.summarize(listOf(internal, internal, card))
+        assertEquals(2, summary.folders.size)
+        assertEquals(listOf(40L, 10L), summary.folders.map { it.sizeBytes })
+    }
+
     @Test fun countsEachVisibleUriOnceAndLeavesSubfoldersSeparate() {
         val entries = listOf(
             photo("a", "DCIM/Camera/", 100),

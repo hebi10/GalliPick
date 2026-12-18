@@ -17,6 +17,8 @@ object MediaQuery {
         return { item ->
             val date = dateOf(item, filter.dateField)
             (filter.kind == null || item.kind == filter.kind) &&
+                (filter.volume.isEmpty() || item.volume == filter.volume) &&
+                (filter.category == null || filter.category.matches(item)) &&
                 (query.isEmpty() || item.displayName.contains(query, ignoreCase = true) || item.relativePath.contains(query, ignoreCase = true)) &&
                 (filter.folder.isEmpty() || item.relativePath.trimEnd('/') == folder) &&
                 (!filter.downloadsOnly || isDownloadsFolder(item.relativePath)) &&

@@ -39,12 +39,14 @@ class CleanupResultDialogTest {
         var home = 0
         var next = 0
         val result = CleanupOperationResult.verified(TrashOutcome(2, 1, 0, 3_072L), false, 3, 4_096L)
+            .copy(internalFreeBefore = 8_192L, internalFreeAfter = 4_096L)
         compose.setContent { GalliPickTheme {
             CleanupResultDialog(result, {}, { home++ }, { next++ })
         } }
         compose.onNodeWithText("일부 파일만 처리 확인").assertIsDisplayed()
         compose.onNodeWithText("요청 3개 · 확인 완료 2개").assertIsDisplayed()
         compose.onNodeWithText("미이동 1개").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("내부 여유 공간 8 KB → 4 KB").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("다음 정리 후보 확인").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(0, home)
@@ -82,6 +84,7 @@ class CleanupResultDialogTest {
         compose.onNodeWithText("요청 2개 · 확인 완료 2개").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 확인 파일 크기").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("8 KB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("내부 여유 공간 확인 필요").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("실제 확보된 저장공간이 아닙니다", substring = true).performScrollTo().assertIsDisplayed()
 
         compose.runOnIdle { result.value = CleanupOperationResult.verified(TrashOutcome(1, 1, 0, 4_096L), false, 2, 8_192L) }
@@ -91,6 +94,7 @@ class CleanupResultDialogTest {
 
         compose.runOnIdle { result.value = CleanupOperationResult.cancelled(false, 2, 8_192L) }
         compose.onNodeWithText("작업 취소").assertIsDisplayed()
+        compose.onNodeWithText("내부 여유 공간", substring = true).assertDoesNotExist()
         compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
 
         compose.runOnIdle { result.value = CleanupOperationResult.failed(false, 2, 8_192L) }

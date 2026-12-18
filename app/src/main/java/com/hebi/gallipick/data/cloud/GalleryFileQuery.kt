@@ -86,7 +86,9 @@ internal object GalleryFileQuery {
             DateField.ADDED -> original.verifiedAtMs
             DateField.MODIFIED -> null
         }
-        if (filter.favoritesOnly || filter.protectedOnly || filter.downloadsOnly) return false
+        if (filter.favoritesOnly || filter.protectedOnly || filter.downloadsOnly ||
+            filter.deviceOnly || filter.category != null || filter.volume.isNotEmpty()
+        ) return false
         if (filter.kind != null && filter.kind != kind) return false
         if (query.isNotEmpty() && !original.displayName.contains(query, ignoreCase = true) &&
             original.sourceFolders.none { it.contains(query, ignoreCase = true) }

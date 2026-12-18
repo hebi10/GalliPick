@@ -377,7 +377,14 @@ internal fun sourceLabel(source: GallerySourceFilter): String = when (source) {
     GallerySourceFilter.CLOUD -> "클라우드"
 }
 
+internal fun CleanupCategory.label(): String = when (this) {
+    CleanupCategory.SCREENSHOT -> "스크린샷 후보"
+    CleanupCategory.SCREEN_RECORDING -> "화면 녹화 후보"
+}
+
 private fun activeFileConditions(filter: MediaFilter, query: String): String = buildList {
+    filter.category?.let { add(it.label()) }
+    if (filter.volume.isNotEmpty()) add(storageVolumeLabel(filter.volume))
     if (filter.groupMode != FileGroupMode.AUTO) add("${fileGroupModeLabel(filter.groupMode)} 그룹")
     if (filter.sortField != SortField.CAPTURED || filter.sortDirection != SortDirection.DESCENDING) {
         add(sortChoiceLabel(filter))

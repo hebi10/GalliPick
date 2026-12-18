@@ -14,16 +14,30 @@ object DuplicateReviewPolicy {
         }
     }
 
-    fun candidates(groups: List<DuplicateGroup>, items: List<MediaItem>, preferredKeepers: Map<String, String>, protectedFolders: Set<String>): List<MediaItem> =
-        liveGroups(groups, items).flatMap { group ->
-            DuplicatePolicy.deletionCandidates(group, preferredKeepers[group.hash])
-        }.filterNot { item ->
-            val path = normalized(item.relativePath)
-            protectedFolders.any { folder ->
-                val protected = normalized(folder)
-                path == protected || protected.isNotEmpty() && path.startsWith(protected)
+    internal class RankedGroup(val group: DuplicateGroup, val candidates: List<MediaItem>) {
+        val bytes = candidates.fold(0L) { total, item ->
+            total + item.sizeBytes.coerceIn(0L, Long.MAX_VALUE - total)
+        }
+    }
+
+    // Keep the display order and the order used before the 500-file cap identical.
+    // Ties retain the catalog order, including groups with no eligible copies.
+    internal fun rankedGroups(
+        groups: List<DuplicateGroup>, items: List<MediaItem>,
+        preferredKeepers: Map<String, String>, protectedFolders: Set<String>,
+    ): List<RankedGroup> {
+        val folders = protectedFolders.map(::normalized)
+        return liveGroups(groups, items).map { group ->
+            val candidates = DuplicatePolicy.deletionCandidates(group, preferredKeepers[group.hash]).filterNot { item ->
+                val path = normalized(item.relativePath)
+                folders.any { protected -> path == protected || protected.isNotEmpty() && path.startsWith(protected) }
             }
-        }.distinctBy { it.uri }
+            RankedGroup(group, candidates)
+        }.sortedByDescending { it.bytes }
+    }
+
+    fun candidates(groups: List<DuplicateGroup>, items: List<MediaItem>, preferredKeepers: Map<String, String>, protectedFolders: Set<String>): List<MediaItem> =
+        rankedGroups(groups, items, preferredKeepers, protectedFolders).flatMap { it.candidates }.distinctBy { it.uri }
 
     fun afterKeeperChange(selected: Collection<MediaItem>, group: DuplicateGroup): List<MediaItem> {
         val affected = group.items.mapTo(hashSetOf()) { it.uri }

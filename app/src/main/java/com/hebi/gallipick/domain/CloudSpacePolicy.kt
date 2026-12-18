@@ -3,9 +3,10 @@ package com.hebi.gallipick.domain
 import java.util.Locale
 
 internal enum class CloudSpaceTarget(val label: String, val bytes: Long?) {
-    FIVE_GB("5 GB", 5_000_000_000L),
-    TEN_GB("10 GB", 10_000_000_000L),
-    TWENTY_GB("20 GB", 20_000_000_000L),
+    // These are local review goals. Account quotas still use the server byte count.
+    FIVE_GB("5 GB", 5L shl 30),
+    TEN_GB("10 GB", 10L shl 30),
+    TWENTY_GB("20 GB", 20L shl 30),
     MAXIMUM("최대한 확보", null),
 }
 

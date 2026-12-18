@@ -74,6 +74,9 @@ class AppSettings(context: Context) {
             put("sortField", f.sortField.name); put("sortDirection", f.sortDirection.name)
             put("downloadsOnly", f.downloadsOnly); put("groupByDate", f.groupByDate)
             put("groupMode", f.groupMode.name)
+            put("category", f.category?.name)
+            put("volume", f.volume)
+            put("deviceOnly", f.deviceOnly)
         }
 
         fun decodeFilter(j: JSONObject) = MediaFilter(
@@ -90,6 +93,9 @@ class AppSettings(context: Context) {
             sortDirection = enumValueOf(j.optString("sortDirection", "DESCENDING")),
             downloadsOnly = j.optBoolean("downloadsOnly"), groupByDate = j.optBoolean("groupByDate"),
             groupMode = enumValueOf(j.optString("groupMode", "AUTO")),
+            category = j.optString("category").takeIf { it.isNotBlank() }?.let { enumValueOf<CleanupCategory>(it) },
+            volume = j.optString("volume"),
+            deviceOnly = j.optBoolean("deviceOnly"),
         )
 
         private fun JSONObject.longOrNull(key: String): Long? = if (has(key) && !isNull(key)) getLong(key) else null

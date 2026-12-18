@@ -103,13 +103,17 @@ internal fun DuplicatesScreenContent(
     val liveItems = remember(state.items, catalogVisible) {
         if (!catalogVisible) emptyMap() else state.items.filterNot { it.isTrashed }.associateBy { it.uri }
     }
-    val groups = remember(state.duplicates, liveItems) {
-        DuplicateReviewPolicy.liveGroups(state.duplicates, liveItems.values.toList())
+    val ranked = remember(state.duplicates, liveItems, state.duplicateKeepers, state.protectedFolders) {
+        DuplicateReviewPolicy.rankedGroups(state.duplicates, liveItems.values.toList(), state.duplicateKeepers, state.protectedFolders)
     }
-    val rolesByHash = remember(groups, state.duplicateKeepers, state.protectedFolders) {
-        groups.associate { it.hash to duplicateRoles(it, state.duplicateKeepers[it.hash], state.protectedFolders) }
+    val groups = remember(ranked) { ranked.map { it.group } }
+    val rolesByHash = remember(ranked, state.duplicateKeepers, state.protectedFolders) {
+        ranked.associate { entry ->
+            val group = entry.group
+            group.hash to duplicateRoles(group, state.duplicateKeepers[group.hash], state.protectedFolders, entry.candidates)
+        }
     }
-    val candidates = DuplicateReviewPolicy.candidates(groups, liveItems.values.toList(), state.duplicateKeepers, state.protectedFolders)
+    val candidates = remember(ranked) { ranked.flatMap { it.candidates }.distinctBy { it.uri } }
     val selected = candidates.filter { it.uri in state.selected }
     val reviewHash = compareHash ?: closedPendingHash
     val authoritativeComparison = groups.firstOrNull { it.hash == reviewHash }
@@ -197,7 +201,7 @@ internal fun DuplicatesScreenContent(
                                     ActionButton(duplicateSelectionLabel(candidates.size), actions.selectRecommended,
                                         Modifier.align(Alignment.CenterVertically).semantics { contentDescription = "중복 정리 후보 선택" }, enabled = candidates.isNotEmpty())
                                 }
-                                Text("선택: 정리 후보만 · 보호/즐겨찾기 제외", style = MaterialTheme.typography.bodySmall, color = Muted)
+                                Text("정리 후보 용량순 · 보호 파일·즐겨찾기 제외", style = MaterialTheme.typography.bodySmall, color = Muted)
                                 if (candidates.size > SelectionPolicy.MAX_SELECTION_SIZE) Text("전체 ${candidates.size}개 중 한 번에 최대 500개를 선택합니다.", style = MaterialTheme.typography.labelMedium, color = Muted)
                             }
                         }

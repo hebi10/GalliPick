@@ -26,6 +26,7 @@ import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.FolderStorageEntry
 import com.hebi.gallipick.domain.FolderStoragePolicy
 import com.hebi.gallipick.domain.FolderStorageSummary
+import com.hebi.gallipick.domain.storageVolumeLabel
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -39,7 +40,7 @@ private enum class FolderStorageSort(val title: String) {
 internal fun FolderStorageScreen(
     state: AppUiState,
     onBack: () -> Unit,
-    onOpenFolder: (String) -> Unit,
+    onOpenFolder: (FolderStorageEntry) -> Unit,
     requestAccess: () -> Unit,
     refresh: () -> Unit,
 ) {
@@ -139,8 +140,8 @@ internal fun FolderStorageScreen(
                             }
                         }
                     }
-                    items(folders, key = { it.path }) { entry ->
-                        FolderStorageRow(entry, summary.totalBytes, compactHeight) { onOpenFolder(entry.path) }
+                    items(folders, key = { "${it.volume}:${it.path}" }) { entry ->
+                        FolderStorageRow(entry, summary.totalBytes, compactHeight) { onOpenFolder(entry) }
                     }
                     item("note") {
                         Text(
@@ -210,7 +211,8 @@ private fun FolderStorageRow(entry: FolderStorageEntry, totalBytes: Long, compac
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(entry.displayName, style = MaterialTheme.typography.titleSmall,
                     maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-                Text("${String.format(Locale.KOREA, "%,d", entry.count)}개", style = MaterialTheme.typography.bodySmall, color = Muted)
+                Text("${storageVolumeLabel(entry.volume)} · ${String.format(Locale.KOREA, "%,d", entry.count)}개",
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(bytesLabel(entry.sizeBytes), style = MaterialTheme.typography.titleSmall, color = Ink)

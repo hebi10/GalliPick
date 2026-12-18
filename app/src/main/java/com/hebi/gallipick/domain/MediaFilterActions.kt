@@ -4,6 +4,7 @@ object MediaFilterActions {
     fun sort(filter: MediaFilter, field: SortField, direction: SortDirection): MediaFilter =
         filter.copy(
             kind = if (field == SortField.DURATION) MediaKind.VIDEO else filter.kind,
+            category = filter.category?.takeUnless { field == SortField.DURATION && it.kind != MediaKind.VIDEO },
             mimeType = if (field == SortField.DURATION && !filter.mimeType.startsWith("video/", ignoreCase = true)) "" else filter.mimeType,
             sortField = field,
             sortDirection = direction,
@@ -16,6 +17,7 @@ object MediaFilterActions {
         val resetSort = resetDuration && filter.sortField == SortField.DURATION
         return filter.copy(
             kind = kind,
+            category = filter.category?.takeIf { it.kind == kind },
             mimeType = if (incompatibleMime) "" else filter.mimeType,
             minDurationMs = if (resetDuration) null else filter.minDurationMs,
             maxDurationMs = if (resetDuration) null else filter.maxDurationMs,
