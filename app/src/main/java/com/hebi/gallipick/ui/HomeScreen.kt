@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -84,7 +83,7 @@ internal fun HomeScreen(
         } else homeAction(state, storage, requestAccess, openPermissionSettings, onRefresh,
             duplicates, onLargeVideos, browse)
         val mainCards: @Composable () -> Unit = {
-            HomeStorageSummary(state, storage, requestAccess)
+            HomeStorageSummary(state, storage, cloudStorage, requestAccess)
             HomeWelcome(nextAction, compact)
         }
         Column(
@@ -105,7 +104,7 @@ internal fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         mainCards()
-                        HomeStorageDetails(storage, browse, cloudStorage)
+                        HomeStorageDetails(storage, browse)
                     }
                     HomeQuickActions(
                         browse, duplicates, Modifier.weight(1f),
@@ -120,11 +119,11 @@ internal fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        HomeStorageDetails(storage, browse, cloudStorage, Modifier.weight(1f))
+                        HomeStorageDetails(storage, browse, Modifier.weight(1f))
                         HomeQuickActions(browse, duplicates, Modifier.weight(1f), twoColumns = true)
                     }
                 } else {
-                    HomeStorageDetails(storage, browse, cloudStorage)
+                    HomeStorageDetails(storage, browse)
                     HomeQuickActions(browse, duplicates, twoColumns = twoColumns)
                 }
             }
@@ -301,6 +300,7 @@ internal fun rememberHomeCloudStorage(connection: CloudAccountConnection?): Home
 private fun HomeStorageSummary(
     state: AppUiState,
     overview: StorageOverview?,
+    cloudStorage: HomeCloudStorage,
     requestAccess: () -> Unit,
 ) {
     val total = state.totalStorageBytes
@@ -338,6 +338,32 @@ private fun HomeStorageSummary(
             Text("접근 가능한 미디어 ${overview.usage.sumOf { it.count }}개",
                 style = MaterialTheme.typography.bodyMedium, color = Muted)
         }
+        HomeCloudUsage(cloudStorage)
+    }
+}
+
+@Composable
+private fun HomeCloudUsage(cloudStorage: HomeCloudStorage) {
+    val cloudUsage = cloudStorage.usage?.takeIf { it.quotaBytes > 0L }
+    if (cloudUsage == null && !cloudStorage.checking) return
+
+    HorizontalDivider(color = Line)
+    val checkingLabel = "클라우드 저장공간 확인 중"
+    if (cloudUsage == null) {
+        CloudStatusMessage(checkingLabel)
+        return
+    }
+    val context = LocalContext.current
+    val cloudUsed = Formatter.formatShortFileSize(context, cloudUsage.usedBytes)
+    val cloudQuota = Formatter.formatShortFileSize(context, cloudUsage.quotaBytes)
+    val cloudPercent = (cloudUsage.usedBytes.toDouble() * 100 / cloudUsage.quotaBytes).toLong()
+    val cloudFraction = (cloudUsage.usedBytes.toDouble() / cloudUsage.quotaBytes).toFloat()
+    HomeStorageValue("클라우드 저장공간", "$cloudUsed / $cloudQuota ($cloudPercent%)")
+    HomeStorageGauge("클라우드 저장공간 사용률", cloudFraction)
+    when {
+        cloudStorage.checking -> CloudStatusMessage(checkingLabel)
+        cloudStorage.showingLastKnownUsage ->
+            CloudStatusMessage("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
     }
 }
 
@@ -363,61 +389,36 @@ private fun HomeStorageValue(label: String, value: String) {
 private fun HomeStorageDetails(
     overview: StorageOverview?,
     browse: (MediaFilter) -> Unit,
-    cloudStorage: HomeCloudStorage,
     modifier: Modifier = Modifier,
 ) {
-    val cloudUsage = cloudStorage.usage?.takeIf { it.quotaBytes > 0L }
-    val hasUsage = !overview?.usage.isNullOrEmpty()
-    if (!hasUsage && cloudUsage == null && !cloudStorage.checking) return
+    if (overview == null || overview.usage.isEmpty()) return
     GalliCard(modifier.fillMaxWidth()) {
-        if (overview != null && hasUsage) {
-            Text("갤러리 사용량", style = MaterialTheme.typography.titleMedium, color = Ink,
-                modifier = Modifier.semantics { heading() })
-            val volumes = remember(overview.usage) { overview.usage.groupBy { it.volume } }
-            for ((volume, rows) in volumes) {
-                if (volume != "external_primary" || volumes.size > 1) {
-                    Text(storageVolumeLabel(volume), style = MaterialTheme.typography.bodySmall, color = Muted)
-                }
-                rows.forEach { row ->
-                    val label = if (row.kind == MediaKind.VIDEO) "동영상" else "사진"
-                    Row(Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
-                        .semantics { role = Role.Button }.plainClick {
-                            browse(MediaFilter(kind = row.kind, volume = volume, deviceOnly = true, sortField = SortField.SIZE))
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                        Text("$label ${row.count}개 · ${bytesLabel(row.bytes)}", Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleSmall, color = Ink)
-                        GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))
-                    }
-                }
+        Text("갤러리 사용량", style = MaterialTheme.typography.titleMedium, color = Ink,
+            modifier = Modifier.semantics { heading() })
+        val volumes = remember(overview.usage) { overview.usage.groupBy { it.volume } }
+        for ((volume, rows) in volumes) {
+            if (volume != "external_primary" || volumes.size > 1) {
+                Text(storageVolumeLabel(volume), style = MaterialTheme.typography.bodySmall, color = Muted)
             }
-            if (overview.review.isNotEmpty() || overview.scanCopies.isNotEmpty()) {
-                Text("전체 정리 후보 ${overview.review.size}개 · ${bytesLabel(overview.reviewBytes)} · 중복 집계 제외",
-                    style = MaterialTheme.typography.bodyMedium, color = Muted)
-            }
-            overview.largest?.let { top ->
-                val bytes = remember(top) { FolderStoragePolicy.sumSizes(top.items) }
-                TextAction("${top.title} · 후보 ${bytesLabel(bytes)} · 전체 보기", { browse(top.filter) })
+            rows.forEach { row ->
+                val label = if (row.kind == MediaKind.VIDEO) "동영상" else "사진"
+                Row(Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+                    .semantics { role = Role.Button }.plainClick {
+                        browse(MediaFilter(kind = row.kind, volume = volume, deviceOnly = true, sortField = SortField.SIZE))
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("$label ${row.count}개 · ${bytesLabel(row.bytes)}", Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall, color = Ink)
+                    GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))
+                }
             }
         }
-        if (cloudUsage != null || cloudStorage.checking) {
-            if (hasUsage) HorizontalDivider(color = Line)
-            val checkingLabel = "클라우드 저장공간 확인 중"
-            if (cloudUsage == null) {
-                HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", checkingLabel)
-            } else {
-                val context = LocalContext.current
-                val cloudUsed = Formatter.formatShortFileSize(context, cloudUsage.usedBytes)
-                val cloudQuota = Formatter.formatShortFileSize(context, cloudUsage.quotaBytes)
-                val cloudPercent = (cloudUsage.usedBytes.toDouble() * 100 / cloudUsage.quotaBytes).toLong()
-                val cloudFraction = (cloudUsage.usedBytes.toDouble() / cloudUsage.quotaBytes).toFloat()
-                HomeStorageHeading(Icons.Outlined.Cloud, "클라우드 저장공간", "$cloudUsed / $cloudQuota ($cloudPercent%)")
-                HomeStorageGauge("클라우드 저장공간 사용률", cloudFraction)
-                when {
-                    cloudStorage.checking -> CloudStatusMessage(checkingLabel)
-                    cloudStorage.showingLastKnownUsage ->
-                        CloudStatusMessage("사용량을 다시 확인하지 못했습니다. 마지막으로 확인한 값입니다.")
-                }
-            }
+        if (overview.review.isNotEmpty() || overview.scanCopies.isNotEmpty()) {
+            Text("전체 정리 후보 ${overview.review.size}개 · ${bytesLabel(overview.reviewBytes)} · 중복 집계 제외",
+                style = MaterialTheme.typography.bodyMedium, color = Muted)
+        }
+        overview.largest?.let { top ->
+            val bytes = remember(top) { FolderStoragePolicy.sumSizes(top.items) }
+            TextAction("${top.title} · 후보 ${bytesLabel(bytes)} · 전체 보기", { browse(top.filter) })
         }
     }
 }
@@ -435,25 +436,6 @@ private fun HomeStorageGauge(description: String, fraction: Float?) {
     ) {
         if (fill != null && fill > 0f) {
             Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(Primary, CircleShape))
-        }
-    }
-}
-
-@Composable
-private fun HomeStorageHeading(icon: ImageVector, title: String, usage: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            Modifier.size(46.dp).background(Panel, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            GalliIcon(icon, null, Modifier.size(24.dp), tint = Primary)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(usage, style = MaterialTheme.typography.bodyMedium, color = Muted)
         }
     }
 }
