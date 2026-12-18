@@ -59,6 +59,12 @@ class DuplicateDesignTest {
             }
         }
 
+        val keeperPin = compose.onNode(
+            hasTestTag("duplicate-keeper-badge") and
+                hasAnyAncestor(hasContentDescription("${copies.first().displayName} 비교 대상")),
+            useUnmergedTree = true,
+        )
+        keeperPin.assertIsDisplayed()
         compose.onNodeWithContentDescription("${candidate.displayName} 비교 대상").performClick()
         compose.waitUntil(15_000) {
             compose.onAllNodesWithContentDescription("사진 미리보기: ${candidate.displayName}")
@@ -72,6 +78,12 @@ class DuplicateDesignTest {
         compose.onNodeWithText("이 묶음에 남는 파일 2개").assertIsDisplayed()
         compose.onNodeWithText("선택 1개 (${bytesLabel(candidate.sizeBytes)})").assertIsDisplayed()
         compose.onNodeWithContentDescription("사진 미리보기: ${candidate.displayName}").assertIsDisplayed()
+        keeperPin.assertIsDisplayed()
+        compose.onAllNodesWithTag("duplicate-keeper-badge", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNode(
+            hasText("미리보기") and hasAnyAncestor(hasContentDescription("${candidate.displayName} 비교 대상")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
         compose.runOnIdle { assertEquals(setOf(candidate.uri), selected) }
         compose.captureDesignEvidence("04-compare", dark, dialog = true)
 
