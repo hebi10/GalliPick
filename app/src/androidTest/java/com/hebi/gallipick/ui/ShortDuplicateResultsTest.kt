@@ -143,17 +143,20 @@ class ShortDuplicateResultsTest {
         groupButton.assertIsNotEnabled()
         val first = "next-502.mp4, Download/ 정리 후보 선택"
         val second = "next-503.mp4, Download/ 정리 후보 선택"
-        list.performScrollToNode(hasContentDescription(second))
-        compose.onNodeWithContentDescription(second).assertIsOff().assertIsNotEnabled()
-        compose.onNodeWithContentDescription(first).performScrollTo().assertIsDisplayed()
-            .assertIsOn().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        // A composed LazyRow can sit below the clipped grid viewport. Scroll both axes before tapping.
+        val strip = compose.onNodeWithContentDescription("중복 묶음 2 파일 가로 목록")
+        list.performScrollToKey("group:${next.hash}")
+        strip.performScrollToKey(next.items[2].uri)
+        compose.onNodeWithContentDescription(second).assertIsDisplayed().assertIsOff().assertIsNotEnabled()
+        strip.performScrollToKey(next.items[1].uri)
+        compose.onNodeWithContentDescription(first).assertIsDisplayed().assertIsOn().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(existing, selected.value) }
-        list.performScrollToNode(hasContentDescription(second))
-        compose.onNodeWithContentDescription(second).performScrollTo().assertIsDisplayed()
-            .assertIsOff().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        list.performScrollToKey("group:${next.hash}")
+        strip.performScrollToKey(next.items[2].uri)
+        compose.onNodeWithContentDescription(second).assertIsDisplayed().assertIsOff().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(existing + next.items[2].uri, selected.value) }
         val notice = "앞 500개로 바꾸면 현재 선택한 파일 중 1개가 해제됩니다."
-        list.performScrollToNode(hasText(notice))
+        list.performScrollToKey("intro")
         compose.onNodeWithText(notice).assertIsDisplayed()
         compose.onNodeWithContentDescription("중복 정리 후보 선택").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(existing + next.items[1].uri, selected.value) }
