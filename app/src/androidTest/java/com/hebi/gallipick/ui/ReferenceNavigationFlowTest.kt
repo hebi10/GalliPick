@@ -92,6 +92,50 @@ class ReferenceNavigationFlowTest {
     private fun tab(label: String) = compose.onNode(tabMatcher and hasText(label))
     private fun screenTitle(label: String) = compose.onNode(hasText(label) and !tabMatcher)
 
+    @Test fun storageGoalRequiresExplicitSelectionAndDropsStaleFiles() {
+        val video = MediaItem("content://fixture/goal", 17, "external_primary", "trip.mp4", MediaKind.VIDEO,
+            "video/mp4", "Movies/", 2L shl 30, 1920, 1080, 30000, 1, 2, 3, volumeVersion = "A")
+        val state = mutableStateOf(AppUiState(access = MediaAccess.PARTIAL, catalogReady = true, items = listOf(video)))
+        var submitted = emptyList<MediaItem>()
+        compose.setContent { GalliPickTheme {
+            StorageGoalScreen(state.value, {}, { submitted = it }, {}, {}, {})
+        } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("1 GB").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("3 GB").performClick()
+        compose.onNodeWithText("목표까지 1.0 GB 부족").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("이동 검토", substring = true).assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("trip.mp4 이동 후보 선택"))
+        compose.onNodeWithContentDescription("trip.mp4 이동 후보 선택").performClick()
+        compose.runOnIdle { assertTrue(submitted.isEmpty()) }
+        compose.onNodeWithText("선택 1개 · 2.0 GB 이동 검토").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(video), submitted)
+            state.value = state.value.copy(items = listOf(video.copy(volumeVersion = "B")))
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("이동 검토", substring = true).fetchSemanticsNodes().isEmpty() }
+        compose.runOnIdle { state.value = state.value.copy(access = MediaAccess.NONE) }
+        compose.onNodeWithText("trip.mp4").assertDoesNotExist()
+    }
+
+    @Test fun cleanupRoutesOpenVideoReviewWithoutSelectingAnything() {
+        val clip = MediaItem("content://fixture/local-video", 16, "external_primary", "short.mp4",
+            MediaKind.VIDEO, "video/mp4", "Movies/", 8L shl 20, 640, 480, 6000, 1, 2, 3)
+        val state = AppUiState(access = MediaAccess.FULL, catalogReady = true, items = listOf(clip))
+        val videos = mutableStateOf(false)
+        compose.setContent { GalliPickTheme {
+            if (videos.value) LargeVideoReviewScreen(state, { videos.value = false }, { error("Unrequested move") }, {})
+            else CleanupScreen(state, onLargeVideos = { videos.value = true }, browse = {})
+        } }
+        compose.onNodeWithContentDescription("큰 동영상 검토 열기").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("이동 후보를 지정해 주세요").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
+        compose.onNodeWithText("용량 상위 1개 · 8.0 MB").assertExists()
+        compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
+        compose.onNodeWithContentDescription("큰 동영상 검토 열기").assertExists()
+    }
+
     private fun saveRefreshHeaderScreenshot(name: String, refreshLabel: String) {
         val path = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
         val directory = File(path)

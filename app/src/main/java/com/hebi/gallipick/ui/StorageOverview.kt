@@ -10,16 +10,28 @@ internal data class StorageOverview(
     val review: List<MediaItem>,
     val largest: CleanupSuggestion?,
     val duplicateCopies: List<MediaItem>,
+    val eligible: List<MediaItem>,
 )
 
 /** Usage includes protected files. Review lists never include them or a designated keeper. */
-internal fun storageOverview(state: AppUiState): StorageOverview {
+internal fun storageOverview(
+    state: AppUiState, videoNotes: Map<String, PhotoReviewDecision> = emptyMap(),
+): StorageOverview {
     val items = state.items.filterNot { it.isTrashed }.distinctBy { it.uri }
     val usage = items.groupBy { it.volume to it.kind }.map { (key, files) ->
         MediaUsage(key.first, key.second, files.size, FolderStoragePolicy.sumSizes(files))
     }.sortedByDescending { it.bytes }
     val kept = state.duplicateKeepers.values.toMutableSet()
-    state.reviewEntries.filter { it.decision == PhotoReviewDecision.KEEP }.mapTo(kept) { it.uri }
+    if (videoNotes.isNotEmpty()) items.forEach { file ->
+        if (file.kind == MediaKind.VIDEO) {
+            val decision = videoNotes[videoReviewKey(file)]
+            if (decision == PhotoReviewDecision.KEEP || decision == PhotoReviewDecision.DEFER) kept += file.uri
+        }
+    }
+    state.reviewEntries.filter { it.decision != PhotoReviewDecision.CANDIDATE }.mapTo(kept) { it.uri }
+    (state.similarGroups + state.burstGroups).forEach { group ->
+        group.photos.firstOrNull()?.let { kept += it.item.uri }
+    }
     val groups = DuplicateReviewPolicy.rankedGroups(state.duplicates, items, state.duplicateKeepers, state.protectedFolders)
     for (ranked in groups) {
         val group = ranked.group
@@ -34,5 +46,23 @@ internal fun storageOverview(state: AppUiState): StorageOverview {
     } else emptyList()
     val categories = cleanupSuggestions(eligible).filter { it.items.isNotEmpty() }
     val review = (copies + categories.flatMap { it.items }.sortedByDescending { it.sizeBytes }).distinctBy { it.uri }
-    return StorageOverview(usage, review, categories.maxByOrNull { FolderStoragePolicy.sumSizes(it.items) }, copies)
+    return StorageOverview(usage, review, categories.maxByOrNull { FolderStoragePolicy.sumSizes(it.items) }, copies, eligible)
+}
+
+internal data class GoalReview(val files: List<MediaItem>, val bytes: Long, val difference: Long)
+
+internal fun parseGoalBytes(input: String): Long? = input.toLongOrNull()
+    ?.takeIf { it in 1..(Long.MAX_VALUE shr 30) }?.shl(30)
+
+internal fun goalReview(review: List<MediaItem>, target: Long): GoalReview {
+    require(target > 0)
+    var bytes = 0L
+    val files = buildList {
+        for (file in review) {
+            if (bytes >= target) break
+            add(file)
+            bytes += file.sizeBytes.coerceIn(0, Long.MAX_VALUE - bytes)
+        }
+    }
+    return GoalReview(files, bytes, bytes - target)
 }

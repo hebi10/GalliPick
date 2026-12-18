@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -87,8 +88,15 @@ class MediaRepository(context: Context) {
             )
         }
     }
+    private val receipts by lazy {
+        CleanupReceiptStore(appContext.getSharedPreferences("cleanup-recovery", Context.MODE_PRIVATE))
+    }
     val cleanupHistory: Flow<List<CleanupHistoryEntry>> =
-        dao.observeCleanupHistory().map { rows -> rows.map(CachedCleanupHistory::entry) }
+        dao.observeCleanupHistory().map { rows ->
+            Coordinator.historyMutex.withLock {
+                receipts.attach(rows.map(CachedCleanupHistory::entry), System.currentTimeMillis())
+            }
+        }.flowOn(Dispatchers.IO)
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         Coordinator.refreshMutex.withLock {
@@ -408,28 +416,41 @@ class MediaRepository(context: Context) {
      * A unique request ID guarantees callback replay cannot duplicate a record.
      */
     suspend fun recordConfirmedCleanup(
-        operationId: String, restore: Boolean, requestedCount: Int, outcome: TrashOutcome
+        operationId: String, restore: Boolean, requestedCount: Int, outcome: TrashOutcome,
+        restoreKeys: Set<String> = emptySet(),
     ): Boolean = withContext(Dispatchers.IO) {
         val event = CleanupHistoryPolicy.confirmed(
             operationId, System.currentTimeMillis(), requestedCount, restore, outcome
         ) ?: return@withContext false
-        dao.insertCleanupHistory(CachedCleanupHistory.from(event))
+        Coordinator.historyMutex.withLock {
+            if (dao.insertCleanupHistory(CachedCleanupHistory.from(event)) != -1L && !restore) {
+                receipts.save(event.copy(restoreKeys = restoreKeys))
+            }
+        }
         true
     }
 
     suspend fun deleteCleanupHistory(id: String) = withContext(Dispatchers.IO) {
-        dao.deleteCleanupHistory(id)
-        Unit
+        Coordinator.historyMutex.withLock {
+            receipts.remove(id)
+            dao.deleteCleanupHistory(id)
+            Unit
+        }
     }
 
     suspend fun clearCleanupHistory() = withContext(Dispatchers.IO) {
-        dao.clearCleanupHistory()
-        Unit
+        Coordinator.historyMutex.withLock {
+            receipts.clear()
+            dao.clearCleanupHistory()
+            Unit
+        }
     }
 
-    suspend fun inspectTrashOutcome(requested: List<TrashIdentity>, restore: Boolean): TrashOutcome = withContext(Dispatchers.IO) {
+    suspend fun inspectTrashOutcome(
+        requested: List<TrashIdentity>, restore: Boolean, onConfirmedMove: (MediaItem) -> Unit = {},
+    ): TrashOutcome = withContext(Dispatchers.IO) {
         val current = requested.distinctBy { it.uri }.associate { it.uri to reader.current(it.uri) }
-        TrashOutcomePolicy.classify(requested, current, restore)
+        TrashOutcomePolicy.classify(requested, current, restore, onConfirmedMove)
     }
 
     private suspend fun freshUnchanged(items: List<MediaItem>): List<MediaItem> =
@@ -528,6 +549,7 @@ class MediaRepository(context: Context) {
 }
 
 internal object Coordinator {
+    val historyMutex = Mutex()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val controlMutex = Mutex()
     val refreshMutex = Mutex()

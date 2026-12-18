@@ -9,6 +9,7 @@ class AppSubscreenTest {
             AppSubscreen.Main, AppSubscreen.Trash(), AppSubscreen.Trash(fromHistory = true),
             AppSubscreen.Duplicates, AppSubscreen.FolderStorage, AppSubscreen.CleanupHistory,
             AppSubscreen.PhotoAnalysis, AppSubscreen.ReviewInbox,
+            AppSubscreen.StorageGoal, AppSubscreen.LargeVideoReview,
         ) + PhotoReviewMode.entries.flatMap { mode ->
             listOf(AppSubscreen.PhotoResults(mode)) + PhotoCompareSource.entries.map { source ->
                 AppSubscreen.PhotoCompare(mode, "group/id:ä", source)

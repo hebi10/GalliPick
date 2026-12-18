@@ -6,6 +6,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import androidx.lifecycle.SavedStateHandle
+import com.hebi.gallipick.domain.CleanupRecovery
 import com.hebi.gallipick.domain.DuplicateGroup
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.SelectionPolicy
@@ -237,7 +238,10 @@ internal class TrashReviewCoordinator(
         vm.showMessage("Android 승인을 받았습니다. 실제 파일 상태를 확인하고 있습니다.")
         scope.launch {
             try {
-                val outcome = repository.inspectTrashOutcome(request.identities, request.restore)
+                val restoreKeys = mutableSetOf<String>()
+                val outcome = repository.inspectTrashOutcome(request.identities, request.restore) { moved ->
+                    CleanupRecovery.key(moved)?.let(restoreKeys::add)
+                }
                 val result = CleanupOperationResult.verified(outcome, request.restore, request.identities.size, request.sizeBytes)
                 val internalFreeAfter = if (outcome.completed > 0 && request.internalFreeBefore != null) {
                     internalAvailableBytes()
@@ -245,7 +249,7 @@ internal class TrashReviewCoordinator(
                 if (outcome.completed > 0) {
                     try {
                         val saved = repository.recordConfirmedCleanup(
-                            request.operationId, request.restore, request.identities.size, outcome,
+                            request.operationId, request.restore, request.identities.size, outcome, restoreKeys,
                         )
                         if (saved) vm.dismissMessage()
                         else vm.showMessage("파일 처리는 확인되었지만 정리 기록을 저장하지 못했습니다.")

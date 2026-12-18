@@ -48,8 +48,6 @@ import com.hebi.gallipick.domain.FolderStoragePolicy
 import com.hebi.gallipick.domain.storageVolumeLabel
 import com.hebi.gallipick.domain.ScanPhase
 import com.hebi.gallipick.domain.MediaFilter
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoReviewInboxPolicy
 import com.hebi.gallipick.domain.SortDirection
@@ -76,12 +74,7 @@ internal fun HomeScreen(
         val wide = maxWidth >= 720.dp * fontScale
         val twoColumns = maxWidth >= 330.dp * fontScale
         val recent = remember(state.cleanupHistory) { state.cleanupHistory.maxByOrNull { it.occurredAtMs } }
-        val ready = state.catalogAvailability == MediaCatalogAvailability.READY
-        val storage = remember(ready, state.items, state.duplicates, state.duplicateKeepers,
-            state.protectedFolders, state.reviewEntries, state.scan.phase) { mutableStateOf<StorageOverview?>(null) }
-        LaunchedEffect(storage) {
-            if (ready) storage.value = withContext(Dispatchers.Default) { storageOverview(state) }
-        }
+        val storage = rememberStorageOverview(state)
         val permissionNotice: @Composable () -> Unit = {
             if (state.access == MediaAccess.NONE) HomePermissionNotice(requestAccess, openPermissionSettings)
         }
@@ -102,9 +95,9 @@ internal fun HomeScreen(
                         Modifier.weight(1.1f),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        HomeWelcome(state, storage.value, cleanup, duplicates)
+                        HomeWelcome(state, storage, cleanup, duplicates)
                         permissionNotice()
-                        HomeStorageSummary(state, storage.value, browse, cloudStorage)
+                        HomeStorageSummary(state, storage, browse, cloudStorage)
                     }
                     HomeQuickActions(
                         browse, duplicates, Modifier.weight(1f),
@@ -112,7 +105,7 @@ internal fun HomeScreen(
                     )
                 }
             } else {
-                HomeWelcome(state, storage.value, cleanup, duplicates)
+                HomeWelcome(state, storage, cleanup, duplicates)
                 permissionNotice()
                 if (wide) {
                     Row(
@@ -120,11 +113,11 @@ internal fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        HomeStorageSummary(state, storage.value, browse, cloudStorage, Modifier.weight(1f))
+                        HomeStorageSummary(state, storage, browse, cloudStorage, Modifier.weight(1f))
                         HomeQuickActions(browse, duplicates, Modifier.weight(1f), twoColumns = true)
                     }
                 } else {
-                    HomeStorageSummary(state, storage.value, browse, cloudStorage)
+                    HomeStorageSummary(state, storage, browse, cloudStorage)
                     HomeQuickActions(browse, duplicates, twoColumns = twoColumns)
                 }
             }
@@ -171,8 +164,10 @@ private fun HomePermissionNotice(requestAccess: () -> Unit, openPermissionSettin
 
 @Composable
 private fun HomeWelcome(state: AppUiState, overview: StorageOverview?, cleanup: () -> Unit, duplicates: () -> Unit) {
-    val result = overview?.duplicateCopies?.takeIf { state.scan.phase == ScanPhase.COMPLETE }
-        ?.let { it.size to FolderStoragePolicy.sumSizes(it) }
+    val result = remember(overview, state.scan.phase) {
+        overview?.duplicateCopies?.takeIf { state.scan.phase == ScanPhase.COMPLETE }
+            ?.let { it.size to FolderStoragePolicy.sumSizes(it) }
+    }
     val headingText = when {
         result == null -> "사진과 영상을\n깔끔하게 정리"
         result.first == 0 -> "중복 정리 후보 없음"

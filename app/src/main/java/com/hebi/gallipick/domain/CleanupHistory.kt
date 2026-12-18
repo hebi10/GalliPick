@@ -9,6 +9,7 @@ data class CleanupHistoryEntry(
     val requestedCount: Int,
     val confirmedCount: Int,
     val confirmedBytes: Long,
+    val restoreKeys: Set<String> = emptySet(),
 )
 
 object CleanupHistoryPolicy {

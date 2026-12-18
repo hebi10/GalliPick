@@ -153,7 +153,8 @@ internal fun GalliPickApp(
     }
     fun closeSubscreen() {
         val current = subscreen
-        if (current is AppSubscreen.PhotoResults) vm.clearSelection()
+        if (current is AppSubscreen.PhotoResults || current == AppSubscreen.StorageGoal ||
+            current == AppSubscreen.LargeVideoReview) vm.clearSelection()
         if (current == AppSubscreen.PhotoAnalysis ||
             current == AppSubscreen.PhotoResults(PhotoReviewMode.SOFT_FOCUS)
         ) vm.rewardedAnalysis.close()
@@ -167,7 +168,8 @@ internal fun GalliPickApp(
         }
         if ((destination == Destination.FILES && destinationValue != Destination.FILES) ||
             subscreen is AppSubscreen.PhotoResults || subscreen is AppSubscreen.PhotoCompare ||
-            subscreen == AppSubscreen.ReviewInbox) {
+            subscreen == AppSubscreen.ReviewInbox || subscreen == AppSubscreen.StorageGoal ||
+            subscreen == AppSubscreen.LargeVideoReview) {
             vm.clearSelection()
         }
         subscreen = AppSubscreen.Main
@@ -214,6 +216,15 @@ internal fun GalliPickApp(
     fun openFolderStorage() {
         selectedDestination = Destination.CLEANUP
         subscreen = AppSubscreen.FolderStorage
+    }
+    fun reviewStorageFiles(files: List<MediaItem>) {
+        vm.clearSelection()
+        vm.selectVisibleFiles(files)
+        val verified = vm.selectedItemsForReview(files)
+        if (verified.isEmpty() || verified.size != files.size) {
+            vm.clearSelection()
+            vm.showMessage("파일 상태가 변경됐습니다. 다시 확인해 주세요.")
+        } else onTrash(verified)
     }
     fun openCleanupHistory(origin: Destination) {
         selectedDestination = origin
@@ -461,7 +472,17 @@ internal fun GalliPickApp(
                                         },
                                         onOpenSoftFocusResults = rewardedAnalysis.requestResults,
                                     )
+                                    AppSubscreen.StorageGoal -> StorageGoalScreen(
+                                        state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
+                                        onDuplicates = ::openDuplicates, onFolders = ::openFolderStorage,
+                                    )
+                                    AppSubscreen.LargeVideoReview -> LargeVideoReviewScreen(
+                                        state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
+                                    )
                                     AppSubscreen.CleanupHistory -> CleanupHistoryScreen(
+                                        state = state, onRestore = onRestore, onRequestPermission = onRequestPermission,
+                                        onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
+                                        onRetry = vm::refresh,
                                         entries = state.cleanupHistory,
                                         onBack = ::closeSubscreen,
                                         onDelete = vm::deleteCleanupHistory,
@@ -517,6 +538,8 @@ internal fun GalliPickApp(
                                             onRequestAccess = onRequestPermission,
                                             onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
                                             onRetryCatalog = vm::refresh,
+                                            onStorageGoal = { vm.clearSelection(); subscreen = AppSubscreen.StorageGoal },
+                                            onLargeVideos = { vm.clearSelection(); subscreen = AppSubscreen.LargeVideoReview },
                                             browse = navigateFiles,
                                         )
                                         Destination.CLOUD -> if (cloudContent != null && cloudConnection != null) {
