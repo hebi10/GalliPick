@@ -158,23 +158,26 @@ internal fun SwipeCleanupScreen(
                             lastChoice = null
                         }, Modifier.fillMaxWidth())
                     }
-                    ActionButton("직전 취소", ::undo, Modifier.fillMaxWidth(), enabled = canUndo)
+                    ActionButton("직전 취소", { undo() }, Modifier.fillMaxWidth(), enabled = canUndo)
                 }
             }
             if (current == null) {
                 controls(Modifier.fillMaxWidth())
             } else {
                 val open = { preview = videoReviewKey(current) }
+                // Local callable references compare equal even when they capture a different
+                // photo and cursor. A lambda lets the gesture read the current decision.
+                val onDecision: (SwipeChoice) -> Unit = { choice -> decide(choice) }
                 if (maxWidth >= 560.dp && maxWidth > maxHeight) {
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SwipePreview(current, canAdd, Modifier.weight(1f).fillMaxHeight(), open, ::decide)
+                        SwipePreview(current, canAdd, Modifier.weight(1f).fillMaxHeight(), open, onDecision)
                         controls(Modifier.weight(1f))
                     }
                 } else {
                     val reserve = 254.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
                     val imageHeight = (maxHeight - reserve).coerceIn(maxHeight * 0.38f, maxHeight * 0.65f)
                     Column(Modifier.fillMaxSize()) {
-                        SwipePreview(current, canAdd, Modifier.height(imageHeight).fillMaxWidth(), open, ::decide)
+                        SwipePreview(current, canAdd, Modifier.height(imageHeight).fillMaxWidth(), open, onDecision)
                         controls(Modifier.weight(1f).fillMaxWidth())
                     }
                 }

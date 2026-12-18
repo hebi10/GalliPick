@@ -35,6 +35,7 @@ class SwipeCleanupScreenTest {
         compose.onNodeWithText("2.jpg").assertExists()
         compose.onNodeWithText("직전 취소").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(files.first()), undone) }
+        compose.onNodeWithText("1.jpg").assertExists()
         card.performTouchInput { swipeRight() }
         compose.onNodeWithText("2.jpg").assertExists()
         compose.onNodeWithText("검토 1 / 3개 · 보류 0개").assertExists()
@@ -48,6 +49,27 @@ class SwipeCleanupScreenTest {
         compose.onNodeWithText("2.jpg").assertExists()
         compose.onNodeWithText("검토 0 / 1개", substring = true).assertExists()
         compose.runOnIdle { assertEquals(listOf(files.first()), added) }
+    }
+
+    @Test fun consecutiveSwipesActOnTheVisiblePhotoAndUndoOnlyTheLastOne() {
+        val added = mutableListOf<MediaItem>()
+        val undone = mutableListOf<MediaItem>()
+        compose.setContent { GalliPickTheme {
+            SwipeCleanupScreen(files, {}, { added.add(it) }, { undone.add(it) }, {}, {})
+        } }
+        val card = compose.onNodeWithTag("swipe-cleanup-preview")
+        card.performTouchInput { swipeRight() }
+        compose.onNodeWithText("2.jpg").assertExists()
+        card.performTouchInput { swipeLeft() }
+        compose.onNodeWithText("3.jpg").assertExists()
+        card.performTouchInput { swipeLeft() }
+        compose.onNodeWithText("검토를 마쳤습니다").assertExists()
+        compose.onNodeWithText("직전 취소").performScrollTo().performClick()
+        compose.onNodeWithText("3.jpg").assertExists()
+        compose.runOnIdle {
+            assertEquals(files.drop(1), added)
+            assertEquals(listOf(files.last()), undone)
+        }
     }
 
     @Test fun deferredButtonUndoAndRepeatKeepOnlyCurrentVersionsAfterRecreation() {
