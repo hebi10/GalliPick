@@ -2,6 +2,7 @@ name: GP-R8 native capture navigation regression
 on:
   pull_request:
     paths:
+      - 'app/src/main/java/com/hebi/gallipick/ui/HomeScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/CleanupScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/AppUi.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/BrandAssets.kt'
@@ -39,6 +40,25 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUSED_TESTS: >-
+        com.hebi.gallipick.MediaIntegrationTest#protectionSurvivesRefreshAndCacheClear,
+        com.hebi.gallipick.ui.AdPlacementPreviewTest,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#homeFourReferenceTilesUseExistingFeaturesAndHonestFilters,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#storageSummaryUsesDeviceUsageRatherThanMediaEstimate,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#partialAccessOpensOnlyTheShownVideoVolume,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#noMediaPermissionKeepsSelectionActionReachable,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#permissionSettingsAreExclusiveAndFailedMeasurementsAreNeverReportedAsZero,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#loadingErrorsAndEmptyAccessHideOldResultsAndOfferOnlyRelevantRecovery,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#queueProgressPauseAndFailureOpenExistingScanWithoutStartingWork,
+        com.hebi.gallipick.ui.ReferenceHomeScreenTest#completedScanDistinguishesSkippedProtectedAndEmptyResultsBeforeChoosingNextTool,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#homeShortcutAssetsAreVectorDrawablesAndOldFilesFilterIsPreserved,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#shortHomeWindowShowsPrimaryCtaAndKeepsShortcutsReachable,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#compactHomeAtLargeFontKeepsHeroAndFourShortcutsOperable,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#homeReflowsWithTheWindowRatherThanDeviceConfiguration,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#tabletHomeBalancesDashboardPanelsAndShowsAccessibleMediaCounts,
+        com.hebi.gallipick.ui.AdaptiveOverviewTest#mediumLandscapeWindowKeepsOriginalHomeHierarchy,
+        com.hebi.gallipick.MediaIntegrationTest#oldCacheNoticesAreHiddenWithoutChangingAnalysisStatusOrResults,
+        com.hebi.gallipick.MediaIntegrationTest#failedCacheClearDoesNotReportSuccess,
+        com.hebi.gallipick.ui.HomeDesignTest,
         com.hebi.gallipick.ui.DesignEvidenceTest,
         com.hebi.gallipick.ui.AdaptiveOverviewTest#cleanupOpensWithOnlyRealActionCardsAboveCategories,
         com.hebi.gallipick.ui.AdaptiveOverviewTest#cleanupOnlyShowsEmptyCandidatesAfterAReadableCatalogIsReady,

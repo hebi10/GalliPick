@@ -148,7 +148,7 @@ class CloudCheckoutUiTest {
         billingCta().assertDoesNotExist()
         capture("04-verified-purchase")
         compose.onNodeWithText("홈으로").performClick()
-        compose.onNodeWithText("정리 도구 보기").assertIsDisplayed()
+        compose.onNodeWithText("내부 저장공간", substring = true).assertIsDisplayed()
         compose.onNodeWithText("광고 제거").assertDoesNotExist()
         compose.onNodeWithText("광고").assertDoesNotExist()
         compose.onNodeWithTag("home-admob-banner").assertDoesNotExist()
@@ -164,7 +164,7 @@ class CloudCheckoutUiTest {
         val billing = FakeBillingSession().apply { purchaseWaitingForRecovery = true }
         showJourney(billing, signedIn = true)
         compose.waitUntil(5_000L) { compose.runOnIdle { billing.recoverCalls > 0 } }
-        compose.onNodeWithText("정리 도구 보기").assertIsDisplayed()
+        compose.onNodeWithText("내부 저장공간", substring = true).assertIsDisplayed()
         compose.onNodeWithText("광고 제거").assertDoesNotExist()
         compose.onNodeWithText("광고").assertDoesNotExist()
         compose.runOnIdle {

@@ -61,10 +61,21 @@ class MediaRepository(context: Context) {
     val media: Flow<List<MediaItem>> = catalog.media
     val trashed: Flow<List<MediaItem>> = catalog.trashed
     val protectedFolders: Flow<Set<String>> = catalog.protectedFolders
-    val scan: Flow<ScanState> = dao.observeScan().map { it?.state() ?: ScanState() }
+    // Older versions stored one-off cache confirmations in both idle sessions.
+    val scan: Flow<ScanState> = dao.observeScan().map {
+        val state = it?.state() ?: ScanState()
+        if (state.phase == ScanPhase.IDLE && state.message == "분석 캐시를 비웠습니다.") {
+            state.copy(message = "")
+        } else state
+    }
     val duplicates: Flow<List<DuplicateGroup>> = catalog.duplicates
     internal val photoHashes: Flow<List<CachedPhotoHash>> = dao.observePhotoHashes()
-    val photoAnalysis: Flow<PhotoAnalysisState> = dao.observePhotoAnalysis().map { it?.state() ?: PhotoAnalysisState() }
+    val photoAnalysis: Flow<PhotoAnalysisState> = dao.observePhotoAnalysis().map {
+        val state = it?.state() ?: PhotoAnalysisState()
+        if (state.phase == PhotoAnalysisPhase.IDLE && state.message == "사진 분석 캐시를 비웠습니다.") {
+            state.copy(message = "")
+        } else state
+    }
     val ocrScan: Flow<OcrScanState> = dao.observeOcrSession().map { it?.state() ?: OcrScanState() }
     val ocrEntryCount: Flow<Int> = dao.observeOcrCount()
     internal val ocrSource = PhotoOcrSource(dao.observeOcrMetadata()) { uris ->
@@ -355,12 +366,12 @@ class MediaRepository(context: Context) {
             val old = dao.session() ?: ScanSession()
             dao.setSession(old.copy(token = UUID.randomUUID().toString(),
                 phase = ScanPhase.IDLE.name, completed = 0, total = 0, skipped = 0,
-                currentUri = "", currentAttempts = 0, message = "분석 캐시를 비웠습니다."))
+                currentUri = "", currentAttempts = 0, message = ""))
             workManager.cancelUniqueWork(WORK_NAME).result.get()
             val photoSession = dao.photoAnalysisSession() ?: PhotoAnalysisSession()
             dao.setPhotoAnalysisSession(photoSession.copy(
                 token = UUID.randomUUID().toString(), phase = PhotoAnalysisPhase.IDLE.name,
-                completed = 0, total = 0, skipped = 0, message = "사진 분석 캐시를 비웠습니다."
+                completed = 0, total = 0, skipped = 0, message = ""
             ))
             workManager.cancelUniqueWork(PHOTO_WORK_NAME).result.get()
             dao.clearPhotoHashes()

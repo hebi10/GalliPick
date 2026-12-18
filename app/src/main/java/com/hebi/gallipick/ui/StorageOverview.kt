@@ -11,7 +11,13 @@ internal data class StorageOverview(
     val largest: CleanupSuggestion?,
     val duplicateCopies: List<MediaItem>,
     val eligible: List<MediaItem>,
-)
+    val scanCopies: List<MediaItem>,
+    val hasDuplicateGroups: Boolean,
+) {
+    val hasLargeVideo = eligible.any { it.kind == MediaKind.VIDEO }
+    val scanBytes = FolderStoragePolicy.sumSizes(scanCopies)
+    val reviewBytes = FolderStoragePolicy.sumSizes(review)
+}
 
 /** Usage includes protected files. Review lists never include them or a designated keeper. */
 internal fun storageOverview(
@@ -41,12 +47,14 @@ internal fun storageOverview(
     val eligible = items.filter {
         it.uri !in kept && it.sizeBytes > 0 && SimilarPhotoReviewPolicy.allowed(it, state.protectedFolders)
     }
-    val copies = if (state.scan.phase == ScanPhase.COMPLETE) {
-        groups.flatMap { it.candidates }.filterNot { it.uri in kept }.distinctBy { it.uri }
-    } else emptyList()
+    // Match the existing result list, then respect other review decisions for space goals.
+    val complete = state.scan.phase == ScanPhase.COMPLETE
+    val scanCopies = if (complete) groups.flatMap { it.candidates }.distinctBy { it.uri } else emptyList()
+    val copies = scanCopies.filterNot { it.uri in kept }
     val categories = cleanupSuggestions(eligible).filter { it.items.isNotEmpty() }
     val review = (copies + categories.flatMap { it.items }.sortedByDescending { it.sizeBytes }).distinctBy { it.uri }
-    return StorageOverview(usage, review, categories.maxByOrNull { FolderStoragePolicy.sumSizes(it.items) }, copies, eligible)
+    return StorageOverview(usage, review, categories.maxByOrNull { FolderStoragePolicy.sumSizes(it.items) },
+        copies, eligible, scanCopies, complete && groups.isNotEmpty())
 }
 
 internal data class GoalReview(val files: List<MediaItem>, val bytes: Long, val difference: Long)

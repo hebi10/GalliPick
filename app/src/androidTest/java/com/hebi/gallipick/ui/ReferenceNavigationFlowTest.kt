@@ -326,7 +326,7 @@ class ReferenceNavigationFlowTest {
                     refreshCloudAccessInAppUi = false)
             }
         }
-        compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("내부 저장공간", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
 
         tab("파일").performClick()
@@ -396,7 +396,7 @@ class ReferenceNavigationFlowTest {
         }
         checking.assertDoesNotExist()
         compose.runOnIdle { cloudAccess.endPlanLookup("other") }
-        compose.onNodeWithText("기기 저장공간").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("내부 저장공간", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun cloudGaugeCapsTheFillWhileShowingTheActualUsagePercentage() {

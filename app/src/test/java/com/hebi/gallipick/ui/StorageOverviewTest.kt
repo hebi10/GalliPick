@@ -9,6 +9,29 @@ class StorageOverviewTest {
     private val movie = MediaItem("one", 1, "external_primary", "ScreenRecording.mp4",
         MediaKind.VIDEO, "video/mp4", "Movies/", 700L * 1024 * 1024, 100, 200, 4000, 1, 1, 1)
 
+    @Test fun scanCountsMatchResultsWithoutReofferingDeferredVideosForAGoal() {
+        val copy = movie.copy(id = 2, uri = "copy")
+        val group = DuplicateGroup("h", listOf(movie, copy))
+        val state = AppUiState(
+            items = listOf(movie, copy), duplicates = listOf(group, group), duplicateKeepers = mapOf("h" to movie.uri),
+            scan = ScanState(ScanPhase.COMPLETE),
+        )
+        val summary = storageOverview(state, mapOf(videoReviewKey(copy) to PhotoReviewDecision.DEFER))
+        assertEquals(listOf(copy), summary.scanCopies)
+        assertEquals(copy.sizeBytes, summary.scanBytes)
+        assertEquals(true, summary.hasDuplicateGroups)
+        assertEquals(false, summary.hasLargeVideo)
+        assertEquals(0L, summary.reviewBytes)
+        assertEquals(emptyList<MediaItem>(), summary.duplicateCopies)
+        val pending = storageOverview(state.copy(scan = ScanState(ScanPhase.RUNNING)))
+        assertEquals(emptyList<MediaItem>(), pending.scanCopies)
+        assertEquals(false, pending.hasDuplicateGroups)
+        val protected = storageOverview(state.copy(protectedFolders = setOf("Movies/")))
+        assertEquals(true, protected.hasDuplicateGroups)
+        assertEquals(emptyList<MediaItem>(), protected.scanCopies)
+        assertEquals(false, protected.hasLargeVideo)
+    }
+
     @Test fun goalsUseWholeFilesAndDoNotClaimFreeSpace() {
         val more = movie.copy(uri = "other", id = 2)
         val review = listOf(movie, more)
