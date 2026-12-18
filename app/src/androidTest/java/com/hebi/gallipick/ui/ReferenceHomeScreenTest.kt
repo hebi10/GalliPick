@@ -1,12 +1,23 @@
 package com.hebi.gallipick.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.AppUiState
+import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.data.cloud.CloudSubscriptionStorageUsage
 import com.hebi.gallipick.domain.DuplicateGroup
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
@@ -33,6 +44,96 @@ class ReferenceHomeScreenTest {
         totalStorageBytes = 128L * 1024 * 1024 * 1024,
         freeStorageBytes = 32L * 1024 * 1024 * 1024,
     )
+
+    @Test fun firstShortcutKeepsItsBoundsWhileUsageLoadsAndRevalidates() {
+        val loading = AppUiState(access = MediaAccess.FULL, loading = true)
+        val video = photo.copy(uri = "content://media/2", id = 2, displayName = "two.mp4",
+            kind = MediaKind.VIDEO, mimeType = "video/mp4", durationMs = 5000)
+        val loaded = exampleState.copy(items = listOf(photo, video))
+        val state = mutableStateOf(loading)
+        val window = mutableStateOf(360 to 1f)
+        compose.setContent { GalliPickTheme {
+            val (width, scale) = window.value
+            CompositionLocalProvider(LocalDensity provides Density(.6f, fontScale = scale)) {
+                Surface(Modifier.requiredSize(width.dp, 640.dp)) {
+                    HomeScreen(state.value, {}, {}, {}, {})
+                }
+            }
+        } }
+        val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
+        for (size in listOf(360 to 1f, 800 to 1f, 320 to 1.6f)) {
+            compose.runOnIdle { window.value = size; state.value = loading }
+            val initial = shortcut.getUnclippedBoundsInRoot()
+            compose.onNodeWithText("중복 검사 시작하기").assertDoesNotExist()
+            compose.onNodeWithText("0 B", substring = true).assertDoesNotExist()
+            compose.runOnIdle { state.value = loaded }
+            waitFor("동영상 1개 · 4 KB")
+            assertEquals("Initial load at $size", initial, shortcut.getUnclippedBoundsInRoot())
+            compose.runOnIdle { state.value = loaded.copy(loading = true) }
+            compose.onNodeWithText("동영상 1개 · 4 KB").assertDoesNotExist()
+            compose.onNodeWithText("8 KB").assertDoesNotExist()
+            assertEquals("Revalidation at $size", initial, shortcut.getUnclippedBoundsInRoot())
+        }
+    }
+
+    @Test fun cloudCheckAndRefreshKeepShortcutStillAndRemoveUsageWhenIneligible() {
+        val usage = CloudSubscriptionStorageUsage(2_400_000_000L, 10_000_000_000L, Long.MAX_VALUE)
+        val cloud = mutableStateOf(HomeCloudStorage(checking = true))
+        compose.setContent { GalliPickTheme {
+            Surface(Modifier.requiredSize(360.dp, 640.dp)) {
+                HomeScreen(exampleState, {}, {}, {}, {}, cloudStorage = cloud.value)
+            }
+        } }
+        waitFor("사진 1개 · 4 KB")
+        val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
+        val before = shortcut.getUnclippedBoundsInRoot()
+        compose.onNodeWithText("클라우드 저장공간 확인 중").assertExists()
+        compose.onNodeWithContentDescription("클라우드 저장공간 사용률").assertDoesNotExist()
+        for (checking in listOf(false, true, false)) {
+            compose.runOnIdle { cloud.value = HomeCloudStorage(usage, checking) }
+            compose.onNodeWithText("(24%)", substring = true).assertExists()
+            assertEquals(before, shortcut.getUnclippedBoundsInRoot())
+        }
+        compose.runOnIdle { cloud.value = HomeCloudStorage() }
+        compose.onNodeWithText("(24%)", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("클라우드 저장공간", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("클라우드 저장공간 사용률").assertDoesNotExist()
+        assertTrue(shortcut.getUnclippedBoundsInRoot().top < before.top)
+    }
+
+    @Test fun accessRevocationRemovesMediaAndTrashCountsEvenWithPreviousItemsInState() {
+        val state = mutableStateOf(exampleState.copy(trashed = listOf(photo.copy(isTrashed = true))))
+        compose.setContent { GalliPickTheme { HomeScreen(state.value, {}, {}, {}, {}, openTrash = {}) } }
+        waitFor("사진 1개 · 4 KB")
+        compose.onNodeWithText("접근 가능한 파일 1개").assertExists()
+        compose.runOnIdle { state.value = state.value.copy(access = MediaAccess.NONE) }
+        compose.onNodeWithText("사진·동영상 접근이 필요합니다").assertExists()
+        compose.onNodeWithText("4 KB", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("접근 가능한 파일 1개").assertDoesNotExist()
+        compose.onNodeWithContentDescription("홈에서 휴지통 열기").assertDoesNotExist()
+        compose.onNodeWithText("갤러리 사용량").assertDoesNotExist()
+    }
+
+    @Test fun homeKeepsScrolledShortcutInPlaceAcrossFileAndArchiveTabs() {
+        val vm = AppViewModel(compose.activity.application)
+        compose.setContent { GalliPickTheme {
+            Surface(Modifier.requiredSize(360.dp, 480.dp)) {
+                GalliPickApp(vm, {}, {}, {}, {}, cloudContent = { _, _ -> })
+            }
+        } }
+        val role = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        val shortcut = compose.onNode(hasText("오래된 파일") and hasClickAction())
+        val initial = shortcut.getUnclippedBoundsInRoot()
+        val scrolled = shortcut.performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("The fixture must scroll", scrolled.top < initial.top)
+        repeat(5) {
+            for (tab in listOf("파일", "보관")) {
+                compose.onNode(role and hasText(tab)).performClick().assertIsSelected()
+                compose.onNode(role and hasText("홈")).performClick().assertIsSelected()
+                assertEquals("After $tab visit $it", scrolled, shortcut.getUnclippedBoundsInRoot())
+            }
+        }
+    }
 
     @Test fun homeFourReferenceTilesUseExistingFeaturesAndHonestFilters() {
         val filters = mutableListOf<MediaFilter>()

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -278,7 +279,12 @@ internal fun GalliPickApp(
     val mainTabVisible = !secondaryScreenVisible && !showFilesGallery && result == null &&
         (destination != Destination.CLOUD || (cloudOverviewVisible && !dedicatedBilling && billingOrigin == null))
     val storageConnection = cloudConnection.takeIf { cloudEnabled }
-    val homeCloudStorage = rememberHomeCloudStorage(storageConnection)
+    val homeCloudStorage = key(storageConnection) { rememberHomeCloudStorage(storageConnection) }
+    val homeVisible = destination == Destination.HOME && !secondaryScreenVisible
+    // Only the video review screen writes the per-video notes outside AppUiState.
+    val homeOverview = key(subscreen == AppSubscreen.LargeVideoReview) {
+        rememberOverviewResult(state, active = homeVisible, project = ::HomeOverview)
+    }
     RefreshPendingCloudStorage(storageConnection)
     val showAdPreviews = adPreviewEnabled && adRemoval == AdRemovalStatus.NOT_PURCHASED
     var openingAdPending by rememberSaveable { mutableStateOf(true) }
@@ -330,12 +336,12 @@ internal fun GalliPickApp(
                         if (filesSearchVisible) closeFilesSearch() else filesSearchVisible = true
                     }
                 }
-                ScrollAwayHeaderLayout(
+                AppScreenLayout(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    homeVisible = homeVisible,
+                    homeLoading = state.loading,
+                    screenState = screenState,
                     resetKey = Triple(destination, subscreen, state.filter),
-                    header = {
-                        if (destination == Destination.HOME && !secondaryScreenVisible) GalliAppHeader(state.loading)
-                    },
                 ) {
                     Column(Modifier.fillMaxSize()) {
                         val screenOwnsCatalogState = subscreen is AppSubscreen.Trash || subscreen == AppSubscreen.Duplicates ||
@@ -536,6 +542,7 @@ internal fun GalliPickApp(
                                             openTrash = { openTrash(Destination.HOME) },
                                             openPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
                                             cloudStorage = homeCloudStorage,
+                                            storageLoad = homeOverview,
                                             onRefresh = vm::refresh,
                                             onLargeVideos = {
                                                 navigate(Destination.CLEANUP)
@@ -772,6 +779,26 @@ internal fun GalliTabRefreshAction(label: String, checking: Boolean = false, onR
         } else {
             GalliIcon(Icons.Outlined.Refresh, null, Modifier.size(23.dp))
         }
+    }
+}
+
+// Save both the collapsed header and the home scroll offset. The file filter belongs to
+// the Files tab and should not reset either position when navigating back to Home.
+@Composable
+private fun AppScreenLayout(
+    modifier: Modifier,
+    homeVisible: Boolean,
+    homeLoading: Boolean,
+    screenState: SaveableStateHolder,
+    resetKey: Any,
+    content: @Composable () -> Unit,
+) {
+    if (homeVisible) {
+        screenState.SaveableStateProvider(Destination.HOME.name) {
+            ScrollAwayHeaderLayout(modifier, header = { GalliAppHeader(homeLoading) }, content = content)
+        }
+    } else {
+        ScrollAwayHeaderLayout(modifier, resetKey, header = {}, content = content)
     }
 }
 
