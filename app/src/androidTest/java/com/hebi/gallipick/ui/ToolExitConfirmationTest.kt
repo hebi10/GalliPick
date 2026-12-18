@@ -1,6 +1,7 @@
 package com.hebi.gallipick.ui
 
 import android.view.KeyEvent
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -101,6 +102,13 @@ class ToolExitConfirmationTest {
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("작업을 중지하고 나갈까요?").assertIsDisplayed()
         compose.onNodeWithText("파일이 일부 남을 수 있습니다", substring = true).assertIsDisplayed()
+        // A visible Compose dialog may not own Android's Back key yet.
+        compose.waitUntil(5_000) {
+            compose.runOnIdle {
+                val activityWindow = compose.activity.window.decorView
+                WindowInspector.getGlobalWindowViews().any { it !== activityWindow && it.hasWindowFocus() }
+            }
+        }
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("백업 중 · 3 / 8").assertIsDisplayed()
