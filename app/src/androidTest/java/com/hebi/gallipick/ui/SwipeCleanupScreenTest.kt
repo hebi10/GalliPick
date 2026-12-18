@@ -1,0 +1,66 @@
+package com.hebi.gallipick.ui
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hebi.gallipick.domain.MediaItem
+import com.hebi.gallipick.domain.MediaKind
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SwipeCleanupScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val files = (1L..3L).map { id ->
+        MediaItem("content://fixture/$id", id, "external_primary", "$id.jpg", MediaKind.PHOTO,
+            "image/jpeg", "DCIM/", 1024, 1200, 800, 0, 1, 2, 3, volumeVersion = "first")
+    }
+
+    @Test fun swipesAndButtonsRequireAnExplicitCartActionAndUndoSurvivesRecreation() {
+        val added = mutableListOf<MediaItem>()
+        val undone = mutableListOf<MediaItem>()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { GalliPickTheme {
+            SwipeCleanupScreen(files, {}, { added.add(it) }, { undone.add(it) }, {}, {})
+        } }
+        val card = compose.onNodeWithTag("swipe-cleanup-preview")
+        card.performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertEquals(listOf(files.first()), added) }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("2.jpg").assertExists()
+        compose.onNodeWithText("직전 취소").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(files.first()), undone) }
+        card.performTouchInput { swipeRight() }
+        card.performTouchInput { swipeUp() }
+        compose.onNodeWithText("3.jpg").assertExists()
+        compose.onNodeWithText("남김").performScrollTo().performClick()
+        compose.onNodeWithText("검토를 마쳤습니다").assertExists()
+        compose.onNodeWithText("보류한 파일 다시 보기").performScrollTo().performClick()
+        compose.onNodeWithText("2.jpg").assertExists()
+        compose.onNodeWithText("검토 0 / 1개", substring = true).assertExists()
+        compose.runOnIdle { assertEquals(listOf(files.first()), added) }
+    }
+
+    @Test fun aReplacedFileCannotUndoAFormerVersionAndFullCartBlocksLeftSwipe() {
+        val current = mutableStateOf(files)
+        val remaining = mutableStateOf(1)
+        var adds = 0
+        compose.setContent { GalliPickTheme {
+            SwipeCleanupScreen(current.value, {}, { adds++ }, { fail("stale undo") }, {}, {}, remaining.value)
+        } }
+        compose.onNodeWithText("후보").performScrollTo().performClick()
+        compose.runOnIdle {
+            remaining.value = 0
+            current.value = listOf(files.first().copy(generationModified = 4)) + files.drop(1)
+        }
+        compose.onNodeWithText("직전 취소").assertIsNotEnabled()
+        compose.onNodeWithText("후보").assertIsNotEnabled()
+        compose.onNodeWithTag("swipe-cleanup-preview").performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertEquals(1, adds) }
+    }
+}

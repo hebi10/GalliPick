@@ -153,7 +153,7 @@ internal fun GalliPickApp(
     }
     fun closeSubscreen() {
         val current = subscreen
-        if (current is AppSubscreen.PhotoResults || current == AppSubscreen.StorageGoal ||
+        if (current is AppSubscreen.PhotoResults || current is AppSubscreen.Tool || current == AppSubscreen.StorageGoal ||
             current == AppSubscreen.LargeVideoReview) vm.clearSelection()
         if (current == AppSubscreen.PhotoAnalysis ||
             current == AppSubscreen.PhotoResults(PhotoReviewMode.SOFT_FOCUS)
@@ -168,7 +168,7 @@ internal fun GalliPickApp(
         }
         if ((destination == Destination.FILES && destinationValue != Destination.FILES) ||
             subscreen is AppSubscreen.PhotoResults || subscreen is AppSubscreen.PhotoCompare ||
-            subscreen == AppSubscreen.ReviewInbox || subscreen == AppSubscreen.StorageGoal ||
+            subscreen == AppSubscreen.ReviewInbox || subscreen is AppSubscreen.Tool || subscreen == AppSubscreen.StorageGoal ||
             subscreen == AppSubscreen.LargeVideoReview) {
             vm.clearSelection()
         }
@@ -472,6 +472,10 @@ internal fun GalliPickApp(
                                         },
                                         onOpenSoftFocusResults = rewardedAnalysis.requestResults,
                                     )
+                                    is AppSubscreen.Tool -> GalleryToolScreen(
+                                        route.tool, state, vm, ::closeSubscreen, ::reviewStorageFiles,
+                                        onOpenMedia, { subscreen = AppSubscreen.Tool(it) },
+                                    )
                                     AppSubscreen.StorageGoal -> StorageGoalScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
                                         onDuplicates = ::openDuplicates, onFolders = ::openFolderStorage,
@@ -539,6 +543,7 @@ internal fun GalliPickApp(
                                             onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
                                             onRetryCatalog = vm::refresh,
                                             onStorageGoal = { vm.clearSelection(); subscreen = AppSubscreen.StorageGoal },
+                                            onTool = { vm.clearSelection(); subscreen = AppSubscreen.Tool(it) },
                                             onLargeVideos = { vm.clearSelection(); subscreen = AppSubscreen.LargeVideoReview },
                                             browse = navigateFiles,
                                         )
@@ -938,7 +943,6 @@ internal fun durationLabel(ms: Long): String {
 }
 
 internal fun dateLabel(ms: Long): String = if (ms <= 0) "정보 없음" else SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA).format(Date(ms))
-internal fun MediaItem.canTrash(): Boolean = !isFavorite && !isProtected
 internal fun normalizeUiFolder(path: String): String = path.trim('/').let { if (it.isEmpty()) "" else "$it/" }
 internal fun MediaItem.hasFolderProtection(folders: Set<String>): Boolean {
     val path = normalizeUiFolder(relativePath)

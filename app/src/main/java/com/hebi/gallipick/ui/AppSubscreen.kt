@@ -11,6 +11,7 @@ internal sealed interface AppSubscreen {
     data object FolderStorage : AppSubscreen
     data object StorageGoal : AppSubscreen
     data object LargeVideoReview : AppSubscreen
+    data class Tool(val tool: GalleryTool) : AppSubscreen
     data object CleanupHistory : AppSubscreen
     data object PhotoAnalysis : AppSubscreen
     data object ReviewInbox : AppSubscreen
@@ -45,6 +46,7 @@ internal fun AppSubscreen.save(): List<String> = when (this) {
     AppSubscreen.FolderStorage -> listOf("folder-storage")
     AppSubscreen.StorageGoal -> listOf("storage-goal")
     AppSubscreen.LargeVideoReview -> listOf("large-video-review")
+    is AppSubscreen.Tool -> listOf("gallery-tool", tool.name)
     AppSubscreen.CleanupHistory -> listOf("cleanup-history")
     AppSubscreen.PhotoAnalysis -> listOf("photo-analysis")
     AppSubscreen.ReviewInbox -> listOf("review-inbox")
@@ -61,6 +63,8 @@ internal fun restoreAppSubscreen(saved: List<String>): AppSubscreen {
         "folder-storage" -> AppSubscreen.FolderStorage
         "storage-goal" -> AppSubscreen.StorageGoal
         "large-video-review" -> AppSubscreen.LargeVideoReview
+        "gallery-tool" -> GalleryTool.entries.firstOrNull { it.name == saved.getOrNull(1) }
+            ?.let { AppSubscreen.Tool(it) } ?: AppSubscreen.Main
         "cleanup-history" -> AppSubscreen.CleanupHistory
         "photo-analysis" -> AppSubscreen.PhotoAnalysis
         "review-inbox" -> AppSubscreen.ReviewInbox

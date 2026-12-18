@@ -74,6 +74,7 @@ class AppViewModel(
         secretCloudVisible = settings.loadSecretCloudVisible(),
     ))
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
+    internal val galleryCart = com.hebi.gallipick.ui.GalleryCart()
     private var filterJob: Job? = null
     private var refreshJob: Job? = null
     private var refreshGeneration = 0L
@@ -151,6 +152,7 @@ class AppViewModel(
     }
 
     private fun publishCatalog(catalog: VerifiedCatalog, storage: StatFs? = null) {
+        galleryCart.reconcile(catalog.items)
         val current = _ui.value
         val itemsChanged = !current.catalogReady || current.items != catalog.items
         val reviewingPhotos = selectedSimilarGroups.isNotEmpty()
@@ -614,6 +616,10 @@ class AppViewModel(
     }
 
     fun setProtected(item: MediaItem, protected: Boolean) = task {
+        if (!protected && com.hebi.gallipick.ui.loadExclusions(getApplication()).excludes(item)) {
+            showMessage("정리 제외 규칙에서 해당 규칙을 먼저 해제해 주세요.")
+            return@task
+        }
         repository.setProtected(item.uri, protected)
         if (protected && selectedVersions.remove(item.uri) != null) {
             if (selectedVersions.isEmpty()) selectedSimilarGroups.clear()

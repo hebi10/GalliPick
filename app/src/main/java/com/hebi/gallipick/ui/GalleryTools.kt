@@ -1,0 +1,138 @@
+package com.hebi.gallipick.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.hebi.gallipick.AppUiState
+import com.hebi.gallipick.AppViewModel
+import com.hebi.gallipick.MediaAccess
+import com.hebi.gallipick.domain.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+import com.hebi.gallipick.data.MediaCachePolicy
+
+internal enum class GalleryTool(val label: String) {
+    SWIPE("스와이프 정리"), CART("정리 장바구니"), RULES("정리 제외 규칙"),
+}
+
+internal fun retainedCart(previous: List<MediaItem>, current: List<MediaItem>): List<MediaItem> {
+    if (previous.isEmpty()) return emptyList()
+    val index = current.associateBy { it.uri }
+    return SelectionPolicy.candidates(previous.mapNotNull { old ->
+        index[old.uri]?.takeIf { MediaCachePolicy.sameVersion(old, it) }
+    })
+}
+
+/** Deliberately session-only. Reopening the app cannot recreate an old move request. */
+internal class GalleryCart {
+    var files by mutableStateOf(emptyList<MediaItem>())
+        private set
+
+    fun add(items: List<MediaItem>): Int {
+        val before = files.size
+        files = SelectionPolicy.candidates(files + items)
+        return files.size - before
+    }
+
+    fun remove(file: MediaItem) { files = files.filterNot { it.uri == file.uri } }
+    fun reconcile(current: List<MediaItem>) { files = retainedCart(files, current) }
+}
+
+@Composable
+internal fun GalleryToolMenu(open: (GalleryTool) -> Unit) {
+    Text("용량 관리 도구", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    GalleryTool.entries.chunked(2).forEach { tools ->
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            tools.forEach { tool -> ActionButton(tool.label, { open(tool) }, Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+internal fun ToolHeader(label: String, back: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = back)
+        Text(label, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+internal fun GalleryToolScreen(
+    tool: GalleryTool, state: AppUiState, vm: AppViewModel, back: () -> Unit,
+    review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, navigate: (GalleryTool) -> Unit,
+) {
+    val cart = vm.galleryCart
+    if (tool == GalleryTool.RULES) {
+        CleanupExclusionScreen(state, back) { vm.clearSelection(); vm.refresh() }
+        return
+    }
+    if (state.catalogAvailability != MediaCatalogAvailability.READY) {
+        Column {
+            ToolHeader(tool.label, back)
+            Text(if (state.access == MediaAccess.NONE) "정리 화면에서 접근을 허용해 주세요." else "파일 목록을 확인 중입니다.")
+        }
+        return
+    }
+    when (tool) {
+        GalleryTool.SWIPE -> {
+            val initialCart = androidx.compose.runtime.saveable.rememberSaveable { ArrayList(cart.files.map { it.uri }) }
+            val snapshot = rememberStorageOverview(state)
+            if (snapshot == null) Text("사진을 확인하고 있습니다.") else {
+                val files = remember(snapshot) {
+                    val existing = initialCart.toHashSet()
+                    snapshot.eligible.filter { it.kind == MediaKind.PHOTO && it.uri !in existing }
+                }
+                SwipeCleanupScreen(files, back, { cart.add(listOf(it)) }, cart::remove,
+                    { navigate(GalleryTool.CART) }, openMedia, SelectionPolicy.MAX_SELECTION_SIZE - cart.files.size)
+            }
+        }
+        GalleryTool.CART -> CartScreen(cart, state, back, review, openMedia)
+        GalleryTool.RULES -> Unit
+    }
+}
+
+@Composable
+private fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
+                       review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit) {
+    val overview = rememberStorageOverview(state)
+    val files = remember(overview, cart.files) { retainedCart(cart.files, overview?.eligible.orEmpty()) }
+    var preview by remember(files) { mutableStateOf<MediaItem?>(null) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        ToolHeader("정리 장바구니", back)
+        Text("이번 실행 동안 모아 둔 파일입니다. 목록에서 빼도 원본은 유지됩니다.",
+            style = MaterialTheme.typography.bodySmall, color = Muted)
+        if (overview == null) Text("후보 확인 중")
+        else if (cart.files.isEmpty()) Text("파일 탭이나 스와이프 정리에서 파일을 담아 주세요.")
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(cart.files, key = { it.uri }) { file ->
+                val allowed = file in files
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).plainClick { preview = file }, verticalAlignment = Alignment.CenterVertically) {
+                        MediaThumbnail(file, Modifier.size(62.dp))
+                        Column(Modifier.padding(8.dp)) {
+                            Text(file.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (allowed) bytesLabel(file.sizeBytes) else "검토 제외", color = Muted)
+                        }
+                    }
+                    TextAction("빼기", { cart.remove(file) })
+                }
+            }
+        }
+        if (files.isNotEmpty()) ActionButton("${files.size}개 · ${bytesLabel(FolderStoragePolicy.sumSizes(files))} 이동 검토",
+            { review(files) }, Modifier.fillMaxWidth().padding(vertical = 8.dp), filled = true)
+    }
+    preview?.let { MediaPreviewDialog(it, { preview = null }, openMedia) }
+}
