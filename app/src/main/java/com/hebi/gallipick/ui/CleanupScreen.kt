@@ -174,45 +174,47 @@ internal fun CleanupScreen(
                     }
                 }
                 CleanupHeading("더 많은 도구")
-                CleanupGroup("직접 고르기", "최근 파일이나 종류별 목록에서 선택합니다.", Icons.Outlined.TouchApp) {
-                    if (onTool != null) GalleryToolMenuItem(GalleryTool.SWIPE, onTool)
-                    if (catalogIssue == null) {
-                        CleanupMenuRow("최근 파일", "기기에 최근 추가한 파일부터 봅니다.",
-                            Icons.Outlined.Schedule) { browse(recentDeviceFilesFilter()) }
+                Column(Modifier.fillMaxWidth().galliCardSurface()) {
+                    CleanupGroup("직접 고르기", "최근 파일이나 종류별 목록에서 선택합니다.", Icons.Outlined.TouchApp) {
+                        if (onTool != null) GalleryToolMenuItem(GalleryTool.SWIPE, onTool)
+                        if (catalogIssue == null) {
+                            CleanupMenuRow("최근 파일", "기기에 최근 추가한 파일부터 봅니다.",
+                                Icons.Outlined.Schedule) { browse(recentDeviceFilesFilter()) }
+                        }
+                        CleanupCategories(
+                            state, catalogIssue == null, days, minimumMb,
+                            onDaysChange = { days = it }, onMinimumChange = { minimumMb = it }, browse = browse,
+                        )
                     }
-                    CleanupCategories(
-                        state, catalogIssue == null, days, minimumMb,
-                        onDaysChange = { days = it }, onMinimumChange = { minimumMb = it }, browse = browse,
-                    )
-                }
-                if (onTool != null || onOpenPhotoAnalysis != null || onOpenReviewInbox != null || onOpenFolderStorage != null) {
-                    CleanupGroup("분석", "사진과 영상을 분류하고 용량을 확인합니다.", Icons.Outlined.Analytics) {
-                        if (onTool != null) GalleryToolMenuItem(GalleryTool.CLASSIFY, onTool)
-                        onOpenPhotoAnalysis?.let {
-                            CleanupMenuRow("사진 분석", "유사 사진·연사·흐린 사진을 찾습니다.",
-                                Icons.Outlined.Collections, "유사 사진 분석 열기", open = it)
+                    if (onTool != null || onOpenPhotoAnalysis != null || onOpenReviewInbox != null || onOpenFolderStorage != null) {
+                        CleanupGroup("분석", "사진과 영상을 분류하고 용량을 확인합니다.", Icons.Outlined.Analytics) {
+                            if (onTool != null) GalleryToolMenuItem(GalleryTool.CLASSIFY, onTool)
+                            onOpenPhotoAnalysis?.let {
+                                CleanupMenuRow("사진 분석", "유사 사진·연사·흐린 사진을 찾습니다.",
+                                    Icons.Outlined.Collections, "유사 사진 분석 열기", open = it)
+                            }
+                            if (onTool != null) GalleryToolMenuItem(GalleryTool.RELATED, onTool)
+                            onOpenReviewInbox?.let {
+                                CleanupMenuRow("사진 검토함", "검토하던 사진을 이어서 확인합니다.",
+                                    Icons.Outlined.FactCheck, "스마트 사진 검토함 열기", open = it)
+                            }
+                            onOpenFolderStorage?.let {
+                                CleanupMenuRow("폴더별 용량 분석", "폴더별로 사진과 영상의 용량을 봅니다.",
+                                    Icons.Outlined.Folder, "폴더별 용량 분석 열기", open = it)
+                            }
+                            if (onTool != null) GalleryToolMenuItem(GalleryTool.REPORT, onTool)
                         }
-                        if (onTool != null) GalleryToolMenuItem(GalleryTool.RELATED, onTool)
-                        onOpenReviewInbox?.let {
-                            CleanupMenuRow("사진 검토함", "검토하던 사진을 이어서 확인합니다.",
-                                Icons.Outlined.FactCheck, "스마트 사진 검토함 열기", open = it)
-                        }
-                        onOpenFolderStorage?.let {
-                            CleanupMenuRow("폴더별 용량 분석", "폴더별로 사진과 영상의 용량을 봅니다.",
-                                Icons.Outlined.Folder, "폴더별 용량 분석 열기", open = it)
-                        }
-                        if (onTool != null) GalleryToolMenuItem(GalleryTool.REPORT, onTool)
                     }
-                }
-                if (onTool != null || onOpenArchive != null) {
-                    CleanupGroup("보관", "사본을 만들거나 원본을 백업합니다.", Icons.Outlined.Archive) {
-                        if (onTool != null) {
-                            GalleryToolMenuItem(GalleryTool.COMPRESS, onTool)
-                            GalleryToolMenuItem(GalleryTool.BACKUP, onTool)
-                        }
-                        onOpenArchive?.let {
-                            CleanupMenuRow("클라우드 보관함", "클라우드 백업과 보관함을 확인합니다.",
-                                Icons.Outlined.Cloud, open = it)
+                    if (onTool != null || onOpenArchive != null) {
+                        CleanupGroup("보관", "사본을 만들거나 원본을 백업합니다.", Icons.Outlined.Archive) {
+                            if (onTool != null) {
+                                GalleryToolMenuItem(GalleryTool.COMPRESS, onTool)
+                                GalleryToolMenuItem(GalleryTool.BACKUP, onTool)
+                            }
+                            onOpenArchive?.let {
+                                CleanupMenuRow("클라우드 보관함", "클라우드 백업과 보관함을 확인합니다.",
+                                    Icons.Outlined.Cloud, open = it)
+                            }
                         }
                     }
                 }
@@ -243,12 +245,10 @@ private fun CleanupHeading(label: String) {
 @Composable
 private fun CleanupGroup(title: String, subtitle: String, icon: ImageVector, content: @Composable () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().galliCardSurface()) {
-        CleanupMenuRow(title, subtitle, icon, expanded = expanded) { expanded = !expanded }
-        if (expanded) {
-            HorizontalDivider(color = Line)
-            content()
-        }
+    CleanupMenuRow(title, subtitle, icon, expanded = expanded) { expanded = !expanded }
+    if (expanded) {
+        HorizontalDivider(color = Line)
+        content()
     }
 }
 
