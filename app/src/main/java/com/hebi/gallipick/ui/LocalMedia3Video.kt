@@ -5,6 +5,7 @@ import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.view.SurfaceView
 import android.view.TextureView
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,8 @@ import androidx.media3.common.MediaItem as PlaybackItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.hebi.gallipick.domain.MediaItem
 import kotlinx.coroutines.delay
@@ -95,8 +98,10 @@ private class LocalVideoSession(val player: ExoPlayer, private val listener: Pla
     }
 }
 
-private fun createLocalVideoPlayer(context: Context): ExoPlayer =
-    ExoPlayer.Builder(context)
+@OptIn(UnstableApi::class)
+internal fun createLocalVideoPlayer(context: Context): ExoPlayer =
+    // A neighboring page may hold the last hardware decoder. Try the next supported decoder on init failure.
+    ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             true,
