@@ -45,6 +45,45 @@ class SmartClassificationTest {
         assertFalse(SmartCategory.EXPIRED in classify("만료일 2024-01-01"))
     }
 
+    @Test fun explicitPaymentHintsStillWorkWithoutAnItemTable() {
+        for (text in listOf("결제", "영 수 증", "승인 금액", "승인\n번호", "이체 완료")) {
+            assertEquals(text, setOf(SmartCategory.PAYMENT), classify(text))
+        }
+    }
+
+    // On-device OCR read each column separately and dropped the currency suffix on both totals.
+    @Test fun cafeReceiptWithOrderDetailsAndDetachedTotal() {
+        val text = "구름콩 카페\n상품명\n아메리카노\n카페라떼\n합계\n주문 내역\n주문 수량\n수량\n" +
+            "1\n2\n금액\n감사합니다\n4,000\n9,000\n13,000\n3"
+        assertEquals(setOf(SmartCategory.PAYMENT), classify(text))
+    }
+
+    @Test fun marketReceiptWithPurchaseDetailsAndNoisyColumns() {
+        val text = "달빛동네마트\n상품명\n구매 내역\n2026-12-18 17:42\n햇살우유 900mL\n고소한 두부 300g\n" +
+            "푸른 사과 4입\n우리쌀 크래커\n합계\n맑은 샘물 500mL\n상품수량\n수량\n1\nHNN\n2\n금액\n" +
+            "3,200\n3,600\n4,900\n2, 100\n1,200\n7\n15,000\n이용해 주셔서 감사합니다."
+        assertEquals(setOf(SmartCategory.PAYMENT), classify(text))
+    }
+
+    @Test fun itemizedOrderAlsoAcceptsSpacedLabelsAndWonWithoutThousandsSeparator() {
+        val text = "배송 완료\n주 문 내 역\n상 품 명 수 량 금 액\n볼펜 1\n합 계 ８００ 원"
+        assertEquals(setOf(SmartCategory.DELIVERY, SmartCategory.PAYMENT), classify(text))
+    }
+
+    @Test fun filenamesPricesAndIncompleteOrderTablesAreNotPaymentEvidence() {
+        val namedReceipt = photo.copy(displayName = "카페_영수증.png")
+        assertTrue(smartCategories(namedReceipt, entry("카페 메뉴"), today).isEmpty())
+        for (text in listOf(
+            "메뉴판\n아메리카노 4,000원\n카페라떼 4,500원",
+            "장바구니\n상품명 수량 금액\n우유 1 2,500\n합계 2,500원",
+            "구매 내역\n이번 달 합계 80,000원",
+            "주문 내역\n상품명 수량 금액\n커피 1 4,000원",
+            "구매 내역\n상품명 수량 금액\n합계 미정",
+            "주문 내역\n상품명 수량 금액\n2026-12-18\n합계 2개",
+            "주문 내역\n상품명 수량 금액\n합계 12,34",
+        )) assertFalse(text, SmartCategory.PAYMENT in classify(text))
+    }
+
     @Test fun onlyASingleValidPastCouponDeadlineIsMarked() {
         for (text in listOf(
             "기프티콘 유효 기간 : 2024.02.29까지",

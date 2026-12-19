@@ -30,6 +30,35 @@ class ClassificationRetryTest {
         access = MediaAccess.FULL, catalogReady = true, items = listOf(photo), ocrEntryCount = 1,
     )
 
+    @Test fun savedOcrListsBothReceiptsAndKeepsProtectedPhotosOutOfTheCart() {
+        val cafe = photo.copy(displayName = "cafe.png")
+        val mart = photo.copy(id = 2, uri = "content://test/photo/2", displayName = "mart.png")
+        val protectedPhoto = photo.copy(id = 3, uri = "content://test/photo/3", displayName = "private.png", isProtected = true)
+        val items = listOf(cafe, mart, protectedPhoto)
+        val state = initial.copy(items = items, ocrEntryCount = items.size, ocrScan = OcrScanState(OcrPhase.COMPLETE))
+        val source = sampleOcrSource(items.map {
+            val text = if (it == mart) "구매 내역\n상품명 수량 금액\n합계 15,000"
+                else "상품명\n합계\n주문 내역\n수량\n금액\n13,000"
+            PhotoOcrEntry(it.uri, it.fingerprint, it.volumeVersion, text, OcrResultStatus.SUCCESS)
+        })
+        val cart = GalleryCart()
+        compose.setContent { GalliPickTheme {
+            SmartClassificationResults(state, storageOverview(state), source, cart,
+                latest = { state }, openMedia = {}, showMessage = {}, ocrPanel = {})
+        } }
+        waitFor("메신저  ▾")
+        compose.onNodeWithText("메신저", substring = true).performClick()
+        compose.onNodeWithText("결제·영수증 · 2개").performScrollTo().performClick()
+        compose.onNodeWithText("새로 담을 파일이 없습니다.").assertDoesNotExist()
+        compose.onNodeWithText(protectedPhoto.displayName).assertDoesNotExist()
+        for (file in listOf(cafe, mart)) {
+            compose.onNodeWithContentDescription("${file.displayName} 선택").performScrollTo().performClick()
+        }
+        compose.onNodeWithText("담기", substring = true).assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(cafe, mart), cart.files) }
+        waitFor("새로 담을 파일이 없습니다.")
+    }
+
     @Test fun classificationWaitsForRetryAndDropsSelectionAndPreviewOnReplacement() {
         val loads = AtomicInteger()
         val resume = CompletableDeferred<Unit>()
