@@ -17,7 +17,14 @@ private val whitespace = Regex("""\s+""")
 private val delivery = Regex("배달|배송|운송장|택배|요기요|쿠팡이츠|배민")
 private val reservation = Regex("예약|예매|탑승권|승차권|바우처")
 private val payment = Regex("결제|영수증|승인금액|승인번호|이체완료")
+private val receiptPrice = Regex("""[0-9][ \t]*원|(?<![0-9,])[0-9]{1,3}(?:,[ \t]*[0-9]{3}){1,4}(?=\s|$)""")
 private val coupon = Regex("쿠폰|기프티콘|기프티쇼|상품권|교환권|금액권|coupon")
+
+// OCR can read the table column by column and omit 원. Keep number boundaries when checking prices.
+private fun isItemizedReceipt(compact: String, normalized: String): Boolean =
+    ("주문내역" in compact || "구매내역" in compact) &&
+        "상품명" in compact && "수량" in compact && "금액" in compact && "합계" in compact &&
+        receiptPrice.containsMatchIn(normalized)
 
 /** Local hints for review only. A category never grants permission to move a file. */
 internal fun smartCategories(file: MediaItem, ocr: PhotoOcrEntry?, today: LocalDate): Set<SmartCategory> = buildSet {
@@ -34,7 +41,7 @@ internal fun smartCategories(file: MediaItem, ocr: PhotoOcrEntry?, today: LocalD
     val compact = normalized.replace(whitespace, "")
     if (delivery.containsMatchIn(compact)) add(SmartCategory.DELIVERY)
     if (reservation.containsMatchIn(compact)) add(SmartCategory.RESERVATION)
-    if (payment.containsMatchIn(compact)) add(SmartCategory.PAYMENT)
+    if (payment.containsMatchIn(compact) || isItemizedReceipt(compact, normalized)) add(SmartCategory.PAYMENT)
     if (coupon.containsMatchIn(compact)) {
         add(SmartCategory.COUPON)
         // The worker caps stored OCR at 20,000 characters. A second date could have been truncated.
