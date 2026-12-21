@@ -145,9 +145,6 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CloudStatusMessage("삭제 요청 상태를 확인하지 못했습니다. 네트워크 연결을 확인해 주세요.")
                 ActionButton("상태 다시 확인", { refresh++ }, Modifier.fillMaxWidth())
-                TextAction("이메일로 문의", {
-                    mailUnavailable = !requestCloudExitByEmail(context, actionLabel)
-                })
             }
         else -> {
             if (scope == CloudExitScope.CLOUD && finished?.state == CloudExitState.RESUMED) {
@@ -166,7 +163,9 @@ private fun CloudAccountExitAction(connection: CloudAccountConnection, scope: Cl
     if (pending == null && !statusChecking) {
         operationFailed?.let { CloudStatusMessage(it) }
         if (statusFailed || operationFailed != null) {
-            TextAction("이메일로 문의", { mailUnavailable = !requestCloudExitByEmail(context, actionLabel) })
+            ActionButton("이메일로 문의", {
+                mailUnavailable = !requestCloudExitByEmail(context, actionLabel)
+            }, Modifier.fillMaxWidth())
         }
     }
     if (mailUnavailable && pending == null) {
