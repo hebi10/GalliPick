@@ -69,23 +69,31 @@ class HomeDesignTest {
         val ready = AppUiState(access = MediaAccess.FULL, catalogReady = true,
             totalStorageBytes = 128L shl 30, freeStorageBytes = 32L shl 30, items = listOf(photo))
         val state = mutableStateOf(ready.copy(loading = true))
-        compose.setContent { GalliPickTheme {
-            Surface(Modifier.requiredSize(360.dp, 640.dp)) {
+        compose.setContent { GalliPickTheme(AppThemeMode.LIGHT) {
+            Surface(Modifier.requiredSize(360.dp, 640.dp), color = AppBackground) {
                 HomeScreen(state.value, {}, {}, {}, {})
             }
         } }
         val shortcut = compose.onNodeWithText("파일 둘러보기")
+        val device = compose.onNodeWithText("기기 사용량")
+        val gallery = compose.onNodeWithText("갤러리 사용량")
+        val deviceHeight = device.fetchSemanticsNode().size.height
+        val galleryTop = gallery.getUnclippedBoundsInRoot().top
         val initial = shortcut.getUnclippedBoundsInRoot()
         val share = compose.onNodeWithContentDescription("갤러리 용량 비율, 동영상 0%, 사진 100%")
         share.assertDoesNotExist()
+        compose.captureDesignEvidence("01-home-loading", dark = false)
         compose.runOnIdle { state.value = ready }
         waitForUsage("6.0 MB")
         share.assertExists()
         compose.onNodeWithText("동영상 없음").assertHasNoClickAction()
-        assertEquals(initial, shortcut.getUnclippedBoundsInRoot())
+        compose.captureDesignEvidence("01-home-photo-only", dark = false)
+        assertEquals("Device usage height", deviceHeight, device.fetchSemanticsNode().size.height)
+        assertEquals("Gallery heading position", galleryTop, gallery.getUnclippedBoundsInRoot().top)
+        assertEquals("Initial load", initial, shortcut.getUnclippedBoundsInRoot())
         compose.runOnIdle { state.value = ready.copy(loading = true) }
         share.assertDoesNotExist()
-        assertEquals(initial, shortcut.getUnclippedBoundsInRoot())
+        assertEquals("Refresh", initial, shortcut.getUnclippedBoundsInRoot())
         compose.runOnIdle { state.value = ready.copy(items = listOf(photo.copy(sizeBytes = 0))) }
         waitForUsage("0 B")
         compose.onNodeWithContentDescription("갤러리 용량 비율", substring = true).assertDoesNotExist()

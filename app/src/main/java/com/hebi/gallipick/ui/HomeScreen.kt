@@ -506,7 +506,8 @@ private fun HomeStorageValue(
             } else Modifier
         val amount: @Composable () -> Unit = {
             val style = MaterialTheme.typography.titleSmall
-            val size = Modifier.reserveHomeText("888.8 GB / 888.8 GB (100%)", style).revealHomeValue(value == null)
+            // Hangul in the loading message can be taller than the numeric value at the same font size.
+            val size = Modifier.reserveHomeText("888.8 GB / 888.8 GB 사용 중", style).revealHomeValue(value == null)
             if (value == null) {
                 Spacer(size.width(126.dp).height(8.dp).background(Panel, CircleShape))
             } else {
