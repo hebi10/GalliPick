@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -133,10 +132,8 @@ class CloudAccountExitUiTest {
         compose.captureDesignEvidence("account-exit-status-error", dark = false)
 
         val emailActions = compose.onAllNodesWithText("이메일로 문의").assertCountEquals(1)
-        val emailBounds = emailActions[0].assertIsDisplayed().getUnclippedBoundsInRoot()
-        val retryBounds = retry.getUnclippedBoundsInRoot()
-        assertEquals(retryBounds.width, emailBounds.width)
-        assertEquals(retryBounds.height, emailBounds.height)
+        val email = emailActions[0].assertIsDisplayed()
+        assertEquals(retry.fetchSemanticsNode().size, email.fetchSemanticsNode().size)
     }
 
     private fun show(scope: CloudExitScope, api: FakeExitApi, theme: AppThemeMode = AppThemeMode.SYSTEM) {
