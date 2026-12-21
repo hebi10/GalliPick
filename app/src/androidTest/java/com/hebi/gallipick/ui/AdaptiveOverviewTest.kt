@@ -86,7 +86,7 @@ class AdaptiveOverviewTest {
             }
         }
         compose.onNodeWithText("중복 검사 시작하기").assertIsDisplayed()
-        val welcomeTop = compose.onNodeWithText("중복 검사를 시작해 보세요").fetchSemanticsNode().positionInRoot.y
+        val welcomeTop = compose.onNodeWithText("같은 사진과 동영상을 찾아요").fetchSemanticsNode().positionInRoot.y
         val storageTop = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().positionInRoot.y
         val shortcut = compose.onNodeWithText("사진·동영상 중복 찾기")
         val shortcutTop = shortcut.fetchSemanticsNode().positionInRoot.y
@@ -112,7 +112,7 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        compose.onNodeWithText("중복 검사를 시작해 보세요").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("같은 사진과 동영상을 찾아요").performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("중복 검사 시작하기") and hasClickAction())
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         for (title in listOf("파일 둘러보기", "사진·동영상 중복 찾기", "용량 큰 파일", "오래된 파일")) {
@@ -159,7 +159,7 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val welcome = compose.onNodeWithText("중복 검사를 시작해 보세요").fetchSemanticsNode().boundsInRoot
+        val welcome = compose.onNodeWithText("같은 사진과 동영상을 찾아요").fetchSemanticsNode().boundsInRoot
         val storage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
         val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot
@@ -185,7 +185,7 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val welcome = compose.onNodeWithText("중복 검사를 시작해 보세요").fetchSemanticsNode().boundsInRoot
+        val welcome = compose.onNodeWithText("같은 사진과 동영상을 찾아요").fetchSemanticsNode().boundsInRoot
         val storage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
         val shortcut = compose.onNode(hasText("사진·동영상 중복 찾기") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot

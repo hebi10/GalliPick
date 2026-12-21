@@ -323,9 +323,10 @@ class ReferenceHomeScreenTest {
             state.value = completed.copy(items = listOf(photo.copy(kind = MediaKind.VIDEO, mimeType = "video/mp4",
                 displayName = "large.mp4", durationMs = 8_000, sizeBytes = 1L shl 30)))
         }
-        waitFor("큰 동영상 보기")
+        waitFor("큰 동영상 검토")
         compose.onNodeWithText("중복 파일이 없어요").assertExists()
-        compose.onNodeWithText("큰 동영상 보기").performScrollTo().performClick()
+        compose.onNodeWithText("큰 동영상 보기").assertHasClickAction()
+        compose.onNodeWithText("큰 동영상 검토").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(1, results)
             assertEquals(1, videos)
