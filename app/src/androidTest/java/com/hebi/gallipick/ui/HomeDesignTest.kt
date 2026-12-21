@@ -23,6 +23,7 @@ import com.hebi.gallipick.domain.CleanupHistoryEntry
 import com.hebi.gallipick.domain.MediaFilter
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.MediaQuery
 import com.hebi.gallipick.domain.PhotoReviewDecision
 import com.hebi.gallipick.domain.PhotoReviewEntry
 import com.hebi.gallipick.domain.ScanPhase
@@ -96,6 +97,30 @@ class HomeDesignTest {
         }
     }
 
+    @Test fun homeFiltersIncludeFilesAtTheDisplayedSizeAndAgeBoundaries() {
+        val files = listOf(99L, 100L, 499L, 500L).map { mb ->
+            video.copy(id = mb, uri = "content://media/$mb", sizeBytes = mb shl 20)
+        }
+        val state = AppUiState(access = MediaAccess.FULL, catalogReady = true, items = files)
+        val opened = mutableListOf<MediaFilter>()
+        val year = 365L * 86_400_000L
+        val earliest = System.currentTimeMillis() - year
+        compose.setContent { GalliPickTheme { HomeScreen(state, {}, { opened.add(it) }, {}, {}) } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("큰 동영상 보기").fetchSemanticsNodes().isNotEmpty() }
+        for (label in listOf("큰 동영상 보기", "100 MB 이상", "365일 이전")) {
+            compose.onNodeWithText(label).assertHasClickAction().performScrollTo().performClick()
+        }
+        compose.runOnIdle {
+            assertEquals(3, opened.size)
+            assertEquals(listOf(500L), MediaQuery.apply(files, opened[0]).map { it.sizeBytes shr 20 })
+            assertEquals(listOf(500L, 499L, 100L), MediaQuery.apply(files, opened[1]).map { it.sizeBytes shr 20 })
+            val cutoff = requireNotNull(opened[2].toDateMs)
+            assertTrue(cutoff in earliest..(System.currentTimeMillis() - year))
+            val dated = files.take(3).mapIndexed { index, file -> file.copy(dateTakenMs = cutoff + index - 1) }
+            assertEquals(dated.take(2), MediaQuery.apply(dated, opened[2]))
+        }
+    }
+
     @Test fun lastManagementRowAndOfferClearTheFixedBannerAndNavigation() {
         val other = photo.copy(id = 3, uri = "content://media/3")
         val group = SimilarPhotoGroup("sample", listOf(photo, other).map { SimilarPhoto(it, "0000000000000000") })
@@ -109,6 +134,7 @@ class HomeDesignTest {
                 photo.volumeVersion, PhotoReviewDecision.DEFER, 1L)))
         val state = mutableStateOf(ready)
         val offer = mutableStateOf(false)
+        val showBanner = mutableStateOf(false)
         var resumed = 0
         var billing = 0
         compose.setContent { GalliPickTheme(AppThemeMode.LIGHT) {
@@ -119,7 +145,7 @@ class HomeDesignTest {
                             HomeScreen(state.value, {}, {}, {}, {}, openHistory = {}, openTrash = {},
                                 resumeReview = { resumed++ }, openAdRemoval = if (offer.value) ({ billing++ }) else null)
                         }
-                        if (offer.value) GalliBottomAdPreview()
+                        if (showBanner.value) GalliBottomAdPreview()
                         AppBottomNavigation(Destination.HOME, {}, visibleDestinations(cloudEnabled = true), compact = false)
                     }
                 }
@@ -143,8 +169,12 @@ class HomeDesignTest {
         review.performClick()
         compose.runOnIdle {
             assertEquals(1, resumed)
-            offer.value = true
+            showBanner.value = true
         }
+        payment.assertDoesNotExist()
+        review.performScrollTo().assertIsDisplayed()
+        assertTrue(review.getUnclippedBoundsInRoot().bottom <= banner.assertIsDisplayed().getUnclippedBoundsInRoot().top)
+        compose.runOnIdle { offer.value = true }
         payment.performScrollTo()
         body.performTouchInput { swipeUp() }
         val bounds = banner.assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -154,8 +184,27 @@ class HomeDesignTest {
         payment.performClick()
         compose.runOnIdle {
             assertEquals(1, billing)
-            state.value = ready.copy(access = MediaAccess.NONE)
+            showBanner.value = false
         }
+        banner.assertDoesNotExist()
+        payment.performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { offer.value = false }
+        val empty = ready.copy(cleanupHistory = emptyList(), trashed = emptyList(),
+            similarGroups = emptyList(), reviewEntries = emptyList())
+        val singles = mapOf(
+            "최근 정리 내역" to empty.copy(cleanupHistory = ready.cleanupHistory),
+            "휴지통·복원" to empty.copy(trashed = ready.trashed),
+            "사진 검토 이어서" to empty.copy(similarGroups = ready.similarGroups, reviewEntries = ready.reviewEntries),
+        )
+        for ((title, single) in singles) {
+            compose.runOnIdle { state.value = single }
+            compose.onNodeWithText("정리 관리").assertExists()
+            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed().assertHasClickAction()
+            for (otherTitle in singles.keys - title) compose.onNodeWithText(otherTitle).assertDoesNotExist()
+        }
+        compose.runOnIdle { state.value = empty }
+        compose.onNodeWithText("정리 관리").assertDoesNotExist()
+        compose.runOnIdle { state.value = ready.copy(access = MediaAccess.NONE) }
         compose.onNodeWithText("정리 관리").assertDoesNotExist()
         compose.onNodeWithText("최근 정리 내역").assertDoesNotExist()
         compose.onNodeWithText("휴지통·복원").assertDoesNotExist()
