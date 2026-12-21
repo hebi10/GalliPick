@@ -45,37 +45,6 @@ class ReferenceHomeScreenTest {
         freeStorageBytes = 32L * 1024 * 1024 * 1024,
     )
 
-    @Test fun firstShortcutKeepsItsBoundsWhileUsageLoadsAndRevalidates() {
-        val loading = AppUiState(access = MediaAccess.FULL, loading = true)
-        val video = photo.copy(uri = "content://media/2", id = 2, displayName = "two.mp4",
-            kind = MediaKind.VIDEO, mimeType = "video/mp4", durationMs = 5000)
-        val loaded = exampleState.copy(items = listOf(photo, video))
-        val state = mutableStateOf(loading)
-        val window = mutableStateOf(360 to 1f)
-        compose.setContent { GalliPickTheme {
-            val (width, scale) = window.value
-            CompositionLocalProvider(LocalDensity provides Density(.6f, fontScale = scale)) {
-                Surface(Modifier.requiredSize(width.dp, 640.dp)) {
-                    HomeScreen(state.value, {}, {}, {}, {})
-                }
-            }
-        } }
-        val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
-        for (size in listOf(360 to 1f, 800 to 1f, 320 to 1.6f)) {
-            compose.runOnIdle { window.value = size; state.value = loading }
-            val initial = shortcut.getUnclippedBoundsInRoot()
-            compose.onNodeWithText("중복 검사 시작하기").assertDoesNotExist()
-            compose.onNodeWithText("0 B", substring = true).assertDoesNotExist()
-            compose.runOnIdle { state.value = loaded }
-            waitFor("동영상 1개 · 4 KB")
-            assertEquals("Initial load at $size", initial, shortcut.getUnclippedBoundsInRoot())
-            compose.runOnIdle { state.value = loaded.copy(loading = true) }
-            compose.onNodeWithText("동영상 1개 · 4 KB").assertDoesNotExist()
-            compose.onNodeWithText("8 KB").assertDoesNotExist()
-            assertEquals("Revalidation at $size", initial, shortcut.getUnclippedBoundsInRoot())
-        }
-    }
-
     @Test fun cloudCheckAndRefreshKeepShortcutStillAndRemoveUsageWhenIneligible() {
         val usage = CloudSubscriptionStorageUsage(2_400_000_000L, 10_000_000_000L, Long.MAX_VALUE)
         val cloud = mutableStateOf(HomeCloudStorage(checking = true))

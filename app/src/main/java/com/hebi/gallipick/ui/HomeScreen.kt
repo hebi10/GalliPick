@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -594,20 +595,44 @@ private fun HomeStorageDetails(
 @Composable
 private fun HomeGalleryHeader(overview: HomeOverview?) {
     val summary: @Composable () -> Unit = {
-        val style = MaterialTheme.typography.titleSmall
-        val size = Modifier.reserveHomeText("888.8 GB · 888개", style).revealHomeValue(overview == null)
-        if (overview == null) {
-            Spacer(size.width(124.dp).height(8.dp).background(Panel, CircleShape))
-        } else {
-            Row(size.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-                Text(bytesLabel(overview.bytes), color = Ink, style = style)
-                Text(" · ${overview.count}개", color = Muted, style = MaterialTheme.typography.bodyMedium)
+        HomeGalleryValueHeight(sample = { HomeGalleryTotal("888.8 GB", 888) },
+            modifier = Modifier.revealHomeValue(overview == null)) {
+            if (overview == null) {
+                Spacer(Modifier.width(124.dp).height(8.dp).background(Panel, CircleShape))
+            } else {
+                HomeGalleryTotal(bytesLabel(overview.bytes), overview.count)
             }
         }
     }
     HomeGalleryPair(280.dp, trailing = summary) {
         Text("갤러리 사용량", style = MaterialTheme.typography.titleMedium, color = Ink,
             modifier = Modifier.semantics { heading() })
+    }
+}
+
+@Composable
+private fun HomeGalleryTotal(amount: String, count: Int) {
+    Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Text(amount, color = Ink, style = MaterialTheme.typography.titleSmall)
+        Text(" · ${count}개", color = Muted, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+// Measure the reference with the same Text and layout as the visible value, and only place the visible content.
+@Composable
+private fun HomeGalleryValueHeight(
+    sample: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(modifier = modifier, content = {
+        Box { content() }
+        Box(Modifier.clearAndSetSemantics {}, propagateMinConstraints = true) { sample() }
+    }) { measurables, constraints ->
+        val visible = measurables[0].measure(constraints)
+        val reference = measurables[1].measure(constraints)
+        val height = maxOf(visible.height, reference.height)
+        layout(visible.width, height) { visible.placeRelative(0, (height - visible.height) / 2) }
     }
 }
 
@@ -691,13 +716,15 @@ private fun HomeMediaButton(
         Box(Modifier.weight(1f).then(content)) {
             val value: @Composable () -> Unit = {
                 val style = MaterialTheme.typography.bodyMedium
-                val size = Modifier.reserveHomeText("888.8 MB · 100%", style).revealHomeValue(waiting)
-                if (amount != null) {
-                    Text(if (share == null) amount else "$amount · $share", size, style = style, color = tint)
-                } else if (waiting) {
-                    Spacer(size.width(96.dp).height(8.dp).background(Panel, CircleShape))
-                } else {
-                    Spacer(size)
+                HomeGalleryValueHeight(sample = { Text("888.8 MB · 100%", style = style) },
+                    modifier = Modifier.revealHomeValue(waiting)) {
+                    if (amount != null) {
+                        Text(if (share == null) amount else "$amount · $share", style = style, color = tint)
+                    } else if (waiting) {
+                        Spacer(Modifier.width(96.dp).height(8.dp).background(Panel, CircleShape))
+                    } else {
+                        Spacer(Modifier)
+                    }
                 }
             }
             HomeGalleryPair(222.dp, trailing = value) {
@@ -706,7 +733,10 @@ private fun HomeMediaButton(
                     waiting -> label
                     else -> "$label 없음"
                 }
-                Text(title, style = MaterialTheme.typography.titleSmall, color = if (row == null) Muted else Ink)
+                val style = MaterialTheme.typography.titleSmall
+                HomeGalleryValueHeight(sample = { Text("$label 888개", style = style) }) {
+                    Text(title, style = style, color = if (row == null) Muted else Ink)
+                }
             }
         }
         if (row != null) GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
