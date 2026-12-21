@@ -49,7 +49,6 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -783,7 +782,6 @@ private fun HomeQuickActions(
 @Composable
 private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifier, compact: Boolean = false, tabletTiles: Boolean = false) {
     val surface = AppSurface
-    val titleStyle = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading)
     if (compact) {
         Row(
             modifier.heightIn(min = 76.dp).galliCardSurface(surface)
@@ -794,7 +792,7 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
         ) {
             HomeShortcutIcon(shortcut, Modifier.size(36.dp))
             Column(Modifier.weight(1f)) {
-                Text(shortcut.title, style = titleStyle, color = Ink)
+                HomeShortcutTitle(shortcut.title, centered = false)
                 shortcut.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted) }
             }
             GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Muted)
@@ -808,12 +806,26 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             HomeShortcutIcon(shortcut, Modifier.size(if (tabletTiles) 56.dp else 36.dp))
-            Text(
-                shortcut.title, style = titleStyle, color = Ink,
-                textAlign = TextAlign.Center,
-            )
+            HomeShortcutTitle(shortcut.title, centered = true)
             shortcut.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
         }
+    }
+}
+
+@Composable
+private fun HomeShortcutTitle(title: String, centered: Boolean) {
+    val style = MaterialTheme.typography.titleSmall
+    if (title != DUPLICATE_MEDIA_SEARCH_TITLE) {
+        Text(title, style = style, color = Ink, textAlign = if (centered) TextAlign.Center else TextAlign.Start)
+        return
+    }
+    // Keep each phrase intact when a narrow tile needs two lines.
+    FlowRow(
+        modifier = Modifier.clearAndSetSemantics { text = AnnotatedString(title) },
+        horizontalArrangement = Arrangement.spacedBy(4.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
+    ) {
+        Text(title.substringBefore(' '), style = style, color = Ink)
+        Text(title.substringAfter(' '), style = style, color = Ink)
     }
 }
 
