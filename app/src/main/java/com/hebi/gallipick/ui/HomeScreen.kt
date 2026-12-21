@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -782,6 +783,7 @@ private fun HomeQuickActions(
 @Composable
 private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifier, compact: Boolean = false, tabletTiles: Boolean = false) {
     val surface = AppSurface
+    val titleStyle = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading)
     if (compact) {
         Row(
             modifier.heightIn(min = 76.dp).galliCardSurface(surface)
@@ -792,7 +794,7 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
         ) {
             HomeShortcutIcon(shortcut, Modifier.size(36.dp))
             Column(Modifier.weight(1f)) {
-                Text(shortcut.title, style = MaterialTheme.typography.titleSmall, color = Ink)
+                Text(shortcut.title, style = titleStyle, color = Ink)
                 shortcut.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted) }
             }
             GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Muted)
@@ -807,7 +809,7 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
         ) {
             HomeShortcutIcon(shortcut, Modifier.size(if (tabletTiles) 56.dp else 36.dp))
             Text(
-                shortcut.title, style = MaterialTheme.typography.titleSmall, color = Ink,
+                shortcut.title, style = titleStyle, color = Ink,
                 textAlign = TextAlign.Center,
             )
             shortcut.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
