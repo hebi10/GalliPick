@@ -2,6 +2,9 @@ package com.hebi.gallipick.ui
 
 import android.app.Activity
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -10,7 +13,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hebi.gallipick.AppThemeMode
 import com.hebi.gallipick.data.cloud.CloudAccountBackend
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudAccountExit
@@ -19,6 +24,7 @@ import com.hebi.gallipick.data.cloud.CloudAccountSession
 import com.hebi.gallipick.data.cloud.CloudExitScope
 import com.hebi.gallipick.data.cloud.CloudExitSnapshot
 import com.hebi.gallipick.data.cloud.CloudExitState
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
@@ -38,11 +44,12 @@ class CloudAccountExitUiTest {
         override suspend fun clearGoogleState() = Unit
     }
 
-    private class FakeExitApi : CloudAccountExit {
+    private class FakeExitApi(private val statusUnavailable: Boolean = false) : CloudAccountExit {
         val requests = mutableListOf<CloudExitScope>()
         var current = CloudExitSnapshot(CloudExitState.NONE)
         override suspend fun status(uid: String): CloudExitSnapshot {
             assertEquals("exit-ui-test-user", uid)
+            if (statusUnavailable) throw IOException("Deletion status unavailable")
             return current
         }
         override suspend fun request(activity: Activity, uid: String, scope: CloudExitScope): CloudExitSnapshot {
@@ -117,16 +124,30 @@ class CloudAccountExitUiTest {
         compose.runOnIdle { assertEquals(listOf(CloudExitScope.CLOUD), api.requests) }
     }
 
-    private fun show(scope: CloudExitScope, api: FakeExitApi) {
+    @Test
+    fun unavailableAccountStatusShowsOneEmailButtonMatchingRetrySize() {
+        show(CloudExitScope.ACCOUNT, FakeExitApi(statusUnavailable = true), AppThemeMode.LIGHT)
+
+        val retry = compose.onNodeWithText("상태 다시 확인").assertIsDisplayed()
+        compose.captureDesignEvidence("account-exit-status-error", dark = false)
+
+        val emailActions = compose.onAllNodesWithText("이메일로 문의").assertCountEquals(1)
+        val email = emailActions[0].assertIsDisplayed()
+        assertEquals(retry.fetchSemanticsNode().size, email.fetchSemanticsNode().size)
+    }
+
+    private fun show(scope: CloudExitScope, api: FakeExitApi, theme: AppThemeMode = AppThemeMode.SYSTEM) {
         val connection = CloudAccountConnection(
             session = CloudAccountSession(AccountBackend()),
             accountExit = api,
             getGoogleIdToken = { "" },
         )
         compose.setContent {
-            GalliPickTheme {
-                if (scope == CloudExitScope.ACCOUNT) CloudAccountDeletionButton(connection)
-                else CloudOnlyDeletionButton(connection)
+            GalliPickTheme(theme) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (scope == CloudExitScope.ACCOUNT) CloudAccountDeletionButton(connection)
+                    else CloudOnlyDeletionButton(connection)
+                }
             }
         }
     }
