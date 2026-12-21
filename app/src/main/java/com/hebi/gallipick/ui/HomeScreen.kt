@@ -25,6 +25,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -36,6 +37,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -43,6 +45,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -65,12 +69,20 @@ import com.hebi.gallipick.domain.PhotoReviewInboxPolicy
 import com.hebi.gallipick.domain.SortDirection
 import com.hebi.gallipick.domain.SortField
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 // The home tab only needs aggregates and a shortcut filter. Never retain the review
 // lists, item paths, or the StorageOverview itself in the tab's saved state.
 internal class HomeOverview(source: StorageOverview) {
     val usage = source.usage
     val bytes = usage.fold(0L) { sum, row -> sum + row.bytes.coerceAtMost(Long.MAX_VALUE - sum) }
+    val count = usage.sumOf { it.count }
+    // Use the same visible files for the bar and each volume's share, even if the Long total saturated.
+    private val total = usage.sumOf { it.bytes.toDouble() }
+    val videoFraction = if (total > 0) usage.sumOf {
+        if (it.kind == MediaKind.VIDEO) it.bytes.toDouble() else 0.0
+    } / total else null
+    fun share(row: MediaUsage): String? = if (total > 0) galleryPercent(row.bytes / total) else null
     val hasLargeVideo = source.hasLargeVideo
     val hasDuplicateGroups = source.hasDuplicateGroups
     val scanCount = source.scanCopies.size
@@ -115,7 +127,7 @@ internal fun HomeScreen(
         } else homeAction(state, storage, requestAccess, openPermissionSettings, onRefresh,
             duplicates, onLargeVideos, browse)
         val mainCards: @Composable () -> Unit = {
-            HomeStorageSummary(state, storage, waiting, storageLoad.failed, cloudStorage, requestAccess)
+            HomeStorageSummary(state, storage, cloudStorage, requestAccess)
             HomeWelcome(nextAction, compact, windowWidth)
         }
         val details: @Composable (Modifier) -> Unit = { modifier ->
@@ -342,24 +354,33 @@ private fun homeAction(
 
 @Composable
 private fun HomeWelcome(action: HomeAction, compact: Boolean, windowWidth: Dp) {
-    val headingStyle = MaterialTheme.typography.headlineSmall
-    val labelStyle = MaterialTheme.typography.titleSmall
+    val headingStyle = MaterialTheme.typography.titleSmall
     GalliCard(Modifier.fillMaxWidth().keepHomeHeight(action.label == null, windowWidth)) {
-        GalliIllustration(action.scene, Modifier.align(Alignment.CenterHorizontally).size(if (compact) 52.dp else 104.dp))
-        Text(action.title, style = headingStyle, color = Ink,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
-                .reserveHomeText("중복 검사를 시작해 보세요", headingStyle).semantics { heading() })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            GalliIllustration(action.scene, Modifier.size(if (compact) 48.dp else 72.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(action.title, style = headingStyle, color = Ink, modifier = Modifier.fillMaxWidth()
+                    .reserveHomeText("중복 검사를 시작해 보세요", headingStyle).semantics { heading() })
+                if (!compact) HomeActionButton(action)
+            }
+        }
         action.detail?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted,
-                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.fillMaxWidth())
         }
-        if (action.label != null) {
-            ActionButton(action.label, action.open, Modifier.fillMaxWidth(), filled = true, labelStyle = labelStyle)
-        } else {
-            Spacer(Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
-                .background(Panel, MaterialTheme.shapes.small).padding(horizontal = 15.dp, vertical = 11.dp)
-                .reserveHomeText("중복 검사 시작하기", labelStyle))
-        }
+        if (compact) HomeActionButton(action)
+    }
+}
+
+@Composable
+private fun HomeActionButton(action: HomeAction) {
+    val labelStyle = MaterialTheme.typography.titleSmall
+    if (action.label != null) {
+        ActionButton(action.label, action.open, Modifier.fillMaxWidth(), filled = true, labelStyle = labelStyle)
+    } else {
+        Spacer(Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+            .background(Panel, MaterialTheme.shapes.small).padding(horizontal = 15.dp, vertical = 11.dp)
+            .reserveHomeText("중복 검사 시작하기", labelStyle))
     }
 }
 
@@ -404,8 +425,6 @@ internal fun rememberHomeCloudStorage(connection: CloudAccountConnection?): Home
 private fun HomeStorageSummary(
     state: AppUiState,
     overview: HomeOverview?,
-    waiting: Boolean,
-    failed: Boolean,
     cloudStorage: HomeCloudStorage,
     requestAccess: () -> Unit,
 ) {
@@ -418,16 +437,6 @@ private fun HomeStorageSummary(
         checkingDevice -> "내부 저장공간 확인 중"
         else -> "내부 저장공간 확인 불가"
     }
-    val gallery = when (state.catalogAvailability) {
-        MediaCatalogAvailability.PERMISSION_REQUIRED -> "접근 필요"
-        MediaCatalogAvailability.LOADING -> "확인 중"
-        MediaCatalogAvailability.ERROR -> "확인 불가"
-        MediaCatalogAvailability.READY -> when {
-            failed -> "확인 불가"
-            overview == null -> "확인 중"
-            else -> bytesLabel(overview.bytes)
-        }
-    }
     GalliCard(Modifier.fillMaxWidth()) {
         val headingStyle = MaterialTheme.typography.headlineSmall
         Text(title, style = headingStyle, color = Ink, modifier = Modifier.fillMaxWidth()
@@ -438,28 +447,21 @@ private fun HomeStorageSummary(
             checkingDevice -> "확인 중"
             else -> "확인 불가"
         }
-        HomeStorageGauge("기기 저장공간 사용률", fraction?.toFloat())
-        HorizontalDivider(color = Line)
-        HomeStorageValue("기기 사용량", device, "888.8 GB / 888.8 GB (100%)")
-        HomeStorageValue("갤러리 합계", gallery)
+        val gaugeColor = if (fraction != null && fraction >= 0.90) GalliTone.Caution.colors.accent else Primary
+        HomeStorageGauge("기기 저장공간 사용률", fraction?.toFloat(), gaugeColor)
+        HomeStorageValue("기기 사용량", device)
+        HomeCloudUsage(cloudStorage)
         if (state.access == MediaAccess.PARTIAL) {
-            Text("허용한 사진·동영상만 집계", style = MaterialTheme.typography.bodyMedium, color = Muted)
-            if (state.catalogAvailability == MediaCatalogAvailability.LOADING) {
-                Spacer(Modifier.heightIn(min = GalliUiMetrics.touchTarget).padding(10.dp)
-                    .reserveHomeText("접근 변경", MaterialTheme.typography.labelLarge))
-            } else if (!state.hasEmptyGallery(overview)) {
-                TextAction("접근 변경", requestAccess, Modifier.align(Alignment.End))
-            }
-        } else if (waiting || !overview?.usage.isNullOrEmpty()) {
-            val style = MaterialTheme.typography.bodyMedium
-            val size = Modifier.reserveHomeText("접근 가능한 미디어 888개", style)
-            if (overview == null) {
-                Spacer(size.width(120.dp).height(8.dp).background(Panel, CircleShape))
-            } else {
-                Text("접근 가능한 미디어 ${overview.usage.sumOf { it.count }}개", size, style = style, color = Muted)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("허용한 사진·동영상만 집계", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Muted)
+                if (state.catalogAvailability == MediaCatalogAvailability.LOADING) {
+                    Spacer(Modifier.heightIn(min = GalliUiMetrics.touchTarget).padding(10.dp)
+                        .reserveHomeText("접근 변경", MaterialTheme.typography.labelLarge))
+                } else if (!state.hasEmptyGallery(overview)) {
+                    TextAction("접근 변경", requestAccess)
+                }
             }
         }
-        HomeCloudUsage(cloudStorage)
     }
 }
 
@@ -484,7 +486,7 @@ private fun HomeCloudUsage(cloudStorage: HomeCloudStorage) {
         lastKnown -> "클라우드 갱신 실패 · 이전 값"
         else -> "클라우드 저장공간"
     }
-    HomeStorageValue(label, value, "888.8 GB / 888.8 GB (100%)", cloud = true, lastKnown = lastKnown)
+    HomeStorageValue(label, value, cloud = true, lastKnown = lastKnown)
     HomeStorageGauge("클라우드 저장공간 사용률", cloudUsage?.let { (it.usedBytes.toDouble() / it.quotaBytes).toFloat() })
 }
 
@@ -492,7 +494,6 @@ private fun HomeCloudUsage(cloudStorage: HomeCloudStorage) {
 private fun HomeStorageValue(
     label: String,
     value: String?,
-    sample: String = "888.8 GB",
     cloud: Boolean = false,
     lastKnown: Boolean = false,
 ) {
@@ -505,14 +506,14 @@ private fun HomeStorageValue(
             } else Modifier
         val amount: @Composable () -> Unit = {
             val style = MaterialTheme.typography.titleSmall
-            val size = Modifier.reserveHomeText(sample, style).revealHomeValue(value == null)
+            val size = Modifier.reserveHomeText("888.8 GB / 888.8 GB (100%)", style).revealHomeValue(value == null)
             if (value == null) {
                 Spacer(size.width(126.dp).height(8.dp).background(Panel, CircleShape))
             } else {
                 Text(value, size, color = Ink, style = style)
             }
         }
-        if (maxWidth < (if (cloud) 390.dp else 290.dp) * LocalDensity.current.fontScale) {
+        if (maxWidth < (if (cloud) 330.dp else 290.dp) * LocalDensity.current.fontScale) {
             Column {
                 Text(label, labelModifier, color = Muted, style = labelStyle)
                 amount()
@@ -537,16 +538,11 @@ private fun HomeStorageDetails(
 ) {
     if (!waiting && overview?.usage.isNullOrEmpty()) return
     GalliCard(modifier.fillMaxWidth().keepHomeHeight(waiting, windowWidth)) {
-        Text("갤러리 사용량", style = MaterialTheme.typography.titleMedium, color = Ink,
-            modifier = Modifier.semantics { heading() })
-        val rowModifier = Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget).revealHomeValue(waiting)
+        HomeGalleryHeader(overview)
+        HomeGalleryBar(overview?.videoFraction)
         if (overview == null) {
-            for (kind in listOf("사진", "동영상")) {
-                Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
-                    Text(kind, style = MaterialTheme.typography.titleSmall, color = Muted)
-                    Spacer(Modifier.padding(start = 12.dp).width(88.dp).height(8.dp).background(Panel, CircleShape))
-                }
-            }
+            HomeMediaButton(MediaKind.VIDEO, null, null, true, browse)
+            HomeMediaButton(MediaKind.PHOTO, null, null, true, browse)
             return@GalliCard
         }
         val volumes = remember(overview.usage) { overview.usage.groupBy { it.volume } }
@@ -554,36 +550,171 @@ private fun HomeStorageDetails(
             if (volume != "external_primary" || volumes.size > 1) {
                 Text(storageVolumeLabel(volume), style = MaterialTheme.typography.bodySmall, color = Muted)
             }
-            rows.forEach { row ->
-                val label = if (row.kind == MediaKind.VIDEO) "동영상" else "사진"
-                Row(rowModifier
-                    .semantics { role = Role.Button }.plainClick {
-                        browse(MediaFilter(kind = row.kind, volume = volume, deviceOnly = true, sortField = SortField.SIZE))
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("$label ${row.count}개 · ${bytesLabel(row.bytes)}", Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleSmall, color = Ink)
-                    GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))
-                }
-            }
-            if (volumes.size == 1 && rows.size == 1) {
-                val missing = if (rows.first().kind == MediaKind.VIDEO) "사진" else "동영상"
-                Box(rowModifier, contentAlignment = Alignment.CenterStart) {
-                    Text("$missing 없음", style = MaterialTheme.typography.titleSmall, color = Muted)
-                }
+            for (kind in listOf(MediaKind.VIDEO, MediaKind.PHOTO)) {
+                val row = rows.firstOrNull { it.kind == kind }
+                if (row == null && volumes.size > 1) continue
+                HomeMediaButton(kind, row, row?.let(overview::share), false, browse)
             }
         }
         if (overview.reviewCount > 0 || overview.scanCount > 0) {
-            Text("전체 정리 후보 ${overview.reviewCount}개 · ${bytesLabel(overview.reviewBytes)} · 중복 집계 제외",
-                style = MaterialTheme.typography.bodyMedium, color = Muted)
-        }
-        overview.largest?.let { top ->
-            TextAction("${top.title} · 후보 ${bytesLabel(top.bytes)} · 전체 보기", { browse(top.filter) })
+            HomeReviewSummary(overview, browse)
         }
     }
 }
 
 @Composable
-private fun HomeStorageGauge(description: String, fraction: Float?) {
+private fun HomeGalleryHeader(overview: HomeOverview?) {
+    val summary: @Composable () -> Unit = {
+        val style = MaterialTheme.typography.titleSmall
+        val size = Modifier.reserveHomeText("888.8 GB · 888개", style).revealHomeValue(overview == null)
+        if (overview == null) {
+            Spacer(size.width(124.dp).height(8.dp).background(Panel, CircleShape))
+        } else {
+            Row(size.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+                Text(bytesLabel(overview.bytes), color = Ink, style = style)
+                Text(" · ${overview.count}개", color = Muted, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    HomeGalleryPair(280.dp, trailing = summary) {
+        Text("갤러리 사용량", style = MaterialTheme.typography.titleMedium, color = Ink,
+            modifier = Modifier.semantics { heading() })
+    }
+}
+
+@Composable
+private fun HomeGalleryPair(
+    inlineWidth: Dp,
+    trailing: @Composable () -> Unit,
+    leading: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < inlineWidth * LocalDensity.current.fontScale) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                leading()
+                trailing()
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { leading() }
+                trailing()
+            }
+        }
+    }
+}
+
+private fun galleryPercent(fraction: Double): String {
+    val tenths = (fraction * 1000).roundToInt()
+    return when {
+        tenths == 0 && fraction > 0 -> "0.1% 미만"
+        tenths == 1000 && fraction < 1 -> "99.9% 초과"
+        tenths % 10 == 0 -> "${tenths / 10}%"
+        else -> "${tenths / 10}.${tenths % 10}%"
+    }
+}
+
+@Composable
+private fun HomeGalleryBar(videoFraction: Double?) {
+    val track = Modifier.fillMaxWidth().height(12.dp).clip(CircleShape)
+    if (videoFraction == null) {
+        Spacer(track.background(Panel))
+        return
+    }
+    val photoFraction = 1.0 - videoFraction
+    Row(track.semantics {
+        contentDescription = "갤러리 용량 비율, 동영상 ${galleryPercent(videoFraction)}, 사진 ${galleryPercent(photoFraction)}"
+    }, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+        if (videoFraction > 0) Spacer(Modifier.weight(videoFraction.toFloat()).fillMaxHeight().background(Primary))
+        if (photoFraction > 0) Spacer(Modifier.weight(photoFraction.toFloat()).fillMaxHeight().background(Muted))
+    }
+}
+
+@Composable
+private fun HomeMediaButton(
+    kind: MediaKind,
+    row: MediaUsage?,
+    share: String?,
+    waiting: Boolean,
+    browse: (MediaFilter) -> Unit,
+) {
+    val video = kind == MediaKind.VIDEO
+    val label = if (video) "동영상" else "사진"
+    val tint = if (video && row != null) Primary else Muted
+    val amount = row?.let { bytesLabel(it.bytes) }
+    val action = if (row == null) Modifier else Modifier.semantics {
+        role = Role.Button
+        text = AnnotatedString("$label ${row.count}개 · $amount")
+        if (share != null) stateDescription = "갤러리의 $share"
+    }.plainClick {
+        browse(MediaFilter(kind = kind, volume = row.volume, deviceOnly = true, sortField = SortField.SIZE))
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+            .galliCardSurface(cornerRadius = GalliUiMetrics.buttonCorner).then(action)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GalliIcon(if (video) Icons.Outlined.Videocam else Icons.Outlined.Image, null, Modifier.size(22.dp), tint = tint)
+        // Keep one spoken file summary when the visible values reflow onto a second line.
+        val content = if (row == null) Modifier else Modifier.clearAndSetSemantics {}
+        Box(Modifier.weight(1f).then(content)) {
+            val value: @Composable () -> Unit = {
+                val style = MaterialTheme.typography.bodyMedium
+                val size = Modifier.reserveHomeText("888.8 MB · 100%", style).revealHomeValue(waiting)
+                if (amount != null) {
+                    Text(if (share == null) amount else "$amount · $share", size, style = style, color = tint)
+                } else if (waiting) {
+                    Spacer(size.width(96.dp).height(8.dp).background(Panel, CircleShape))
+                } else {
+                    Spacer(size)
+                }
+            }
+            HomeGalleryPair(222.dp, trailing = value) {
+                val title = when {
+                    row != null -> "$label ${row.count}개"
+                    waiting -> label
+                    else -> "$label 없음"
+                }
+                Text(title, style = MaterialTheme.typography.titleSmall, color = if (row == null) Muted else Ink)
+            }
+        }
+        if (row != null) GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+        else Spacer(Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun HomeReviewSummary(overview: HomeOverview, browse: (MediaFilter) -> Unit) {
+    val top = overview.largest
+    val shortcut: @Composable () -> Unit = {
+        if (top != null) {
+            Row(Modifier.heightIn(min = GalliUiMetrics.touchTarget)
+                .galliCardSurface(cornerRadius = GalliUiMetrics.buttonCorner)
+                .semantics { role = Role.Button }.plainClick { browse(top.filter) }.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(top.title, style = MaterialTheme.typography.labelLarge, color = Primary)
+                    if (top.bytes != overview.reviewBytes) {
+                        Text(bytesLabel(top.bytes), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    }
+                }
+                GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = Primary)
+            }
+        }
+    }
+    HomeGalleryPair(298.dp, trailing = shortcut) {
+        Column {
+            Text("전체 정리 후보 ${overview.reviewCount}개 · ${bytesLabel(overview.reviewBytes)}",
+                style = MaterialTheme.typography.labelLarge, color = Ink)
+            Text("중복 집계 제외", style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+    }
+}
+
+@Composable
+private fun HomeStorageGauge(description: String, fraction: Float?, color: Color = Primary) {
     val fill = fraction?.coerceIn(0f, 1f)
     Box(
         Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Panel).semantics {
@@ -594,7 +725,7 @@ private fun HomeStorageGauge(description: String, fraction: Float?) {
         },
     ) {
         if (fill != null && fill > 0f) {
-            Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(Primary, CircleShape))
+            Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(color, CircleShape))
         }
     }
 }
@@ -658,7 +789,7 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HomeShortcutIcon(shortcut, Modifier.size(48.dp))
+            HomeShortcutIcon(shortcut, Modifier.size(36.dp))
             Column(Modifier.weight(1f)) {
                 Text(shortcut.title, style = MaterialTheme.typography.titleSmall, color = Ink)
                 shortcut.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted) }
@@ -667,13 +798,13 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
         }
     } else {
         Column(
-            modifier.heightIn(min = if (tabletTiles) 158.dp else 124.dp).galliCardSurface(surface)
+            modifier.heightIn(min = if (tabletTiles) 158.dp else 112.dp).galliCardSurface(surface)
                 .semantics { role = Role.Button }.plainClick(action = shortcut.onClick)
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            HomeShortcutIcon(shortcut, Modifier.size(56.dp))
+            HomeShortcutIcon(shortcut, Modifier.size(if (tabletTiles) 56.dp else 36.dp))
             Text(
                 shortcut.title, style = MaterialTheme.typography.titleSmall, color = Ink,
                 textAlign = TextAlign.Center,
