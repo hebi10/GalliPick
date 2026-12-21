@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -276,7 +275,6 @@ private fun HomeRecentActivity(
 }
 
 private const val SCAN_INTRO = "같은 사진과 동영상을 찾아요"
-private const val CATALOG_LOADING_TITLE = "사진·동영상 목록 확인 중"
 
 private data class HomeAction(
     val title: String,
@@ -307,7 +305,7 @@ private fun homeAction(
             "허용한 사진과 동영상만 표시해요. 파일을 옮길 때는 Android에서 다시 확인해요.",
             GalliScene.PROTECT,
         )
-        MediaCatalogAvailability.LOADING -> return HomeAction(CATALOG_LOADING_TITLE, scene = GalliScene.SEARCH)
+        MediaCatalogAvailability.LOADING -> return HomeAction("사진·동영상 목록 확인 중", scene = GalliScene.SEARCH)
         MediaCatalogAvailability.ERROR -> return HomeAction(
             "파일 목록을 확인하지 못했어요", "다시 시도", onRefresh,
             "다시 시도하면 기기에서 목록을 새로 읽어요.", GalliScene.ERROR,
@@ -371,7 +369,8 @@ private fun HomeWelcome(action: HomeAction, compact: Boolean, windowWidth: Dp) {
             verticalAlignment = Alignment.CenterVertically) {
             GalliIllustration(action.scene, Modifier.size(if (compact) 48.dp else 72.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                HomeWelcomeHeading(action.title, headingStyle)
+                Text(action.title, style = headingStyle, color = Ink, modifier = Modifier.fillMaxWidth()
+                    .reserveHomeText(SCAN_INTRO, headingStyle).semantics { heading() })
                 if (!compact) HomeActionButton(action)
             }
         }
@@ -379,33 +378,6 @@ private fun HomeWelcome(action: HomeAction, compact: Boolean, windowWidth: Dp) {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.fillMaxWidth())
         }
         if (compact) HomeActionButton(action)
-    }
-}
-
-@Composable
-private fun HomeWelcomeHeading(title: String, style: TextStyle) {
-    val counterpart = when (title) {
-        CATALOG_LOADING_TITLE -> SCAN_INTRO
-        SCAN_INTRO -> CATALOG_LOADING_TITLE
-        else -> null
-    }
-    val heading = Modifier.semantics { heading() }
-    if (counterpart == null) {
-        Text(title, Modifier.fillMaxWidth().reserveHomeText(SCAN_INTRO, style).then(heading), color = Ink, style = style)
-        return
-    }
-    // Measure both Korean headings with Text so their fallback font metrics match the visible label.
-    Layout(
-        modifier = Modifier.fillMaxWidth(),
-        content = {
-            Text(title, heading, color = Ink, style = style)
-            Text(counterpart, Modifier.clearAndSetSemantics {}, style = style)
-        },
-    ) { measurables, constraints ->
-        val visible = measurables[0].measure(constraints)
-        val alternate = measurables[1].measure(constraints)
-        val height = maxOf(visible.height, alternate.height)
-        layout(visible.width, height) { visible.placeRelative(0, (height - visible.height) / 2) }
     }
 }
 
@@ -734,7 +706,10 @@ private fun HomeMediaButton(
                     waiting -> label
                     else -> "$label 없음"
                 }
-                Text(title, style = MaterialTheme.typography.titleSmall, color = if (row == null) Muted else Ink)
+                val style = MaterialTheme.typography.titleSmall
+                // The count mixes numeric glyphs with Hangul. Use its metrics in the loading row too.
+                Text(title, Modifier.reserveHomeText("$label 888개", style), style = style,
+                    color = if (row == null) Muted else Ink)
             }
         }
         if (row != null) GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
