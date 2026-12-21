@@ -342,16 +342,26 @@ class HomeDesignTest {
         } }
         val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
         val gallery = compose.onNodeWithText("갤러리 사용량")
+        fun mediaTitleBounds(labels: List<String>) = labels.map { label ->
+            compose.onAllNodesWithText(label, useUnmergedTree = true).fetchSemanticsNodes()
+                .singleOrNull()?.let { "y=${it.positionInRoot.y}, height=${it.size.height}" }
+        }
         for (size in listOf(360 to 1f, 800 to 1f, 320 to 1.6f)) {
             compose.runOnIdle { window.value = size; state.value = loading }
             val initial = shortcut.getUnclippedBoundsInRoot()
             val galleryTop = gallery.getUnclippedBoundsInRoot().top
+            val loadingTitles = mediaTitleBounds(listOf("동영상", "사진"))
             compose.onNodeWithText("중복 검사 시작하기").assertDoesNotExist()
             compose.onNodeWithText("0 B", substring = true).assertDoesNotExist()
             compose.runOnIdle { state.value = loaded }
             compose.waitUntil(5_000) { compose.onAllNodesWithText("동영상 1개 · 4 KB").fetchSemanticsNodes().isNotEmpty() }
             assertEquals("Gallery heading after initial load at $size", galleryTop, gallery.getUnclippedBoundsInRoot().top)
-            assertEquals("Initial load at $size", initial, shortcut.getUnclippedBoundsInRoot())
+            val resolved = shortcut.getUnclippedBoundsInRoot()
+            if (initial != resolved) {
+                val loadedTitles = mediaTitleBounds(listOf("동영상 1개", "사진 1개"))
+                assertEquals("Initial load at $size, loading titles $loadingTitles, loaded titles $loadedTitles",
+                    initial, resolved)
+            }
             compose.runOnIdle { state.value = loaded.copy(loading = true) }
             compose.onNodeWithText("동영상 1개 · 4 KB").assertDoesNotExist()
             compose.onNodeWithText("8 KB").assertDoesNotExist()
