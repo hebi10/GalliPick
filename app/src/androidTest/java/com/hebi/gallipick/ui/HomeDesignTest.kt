@@ -7,8 +7,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -183,6 +185,8 @@ class HomeDesignTest {
         assertEquals(5, tabs.size)
         tabs.forEach { compose.onNodeWithText(it.title).assertIsDisplayed().assertHasClickAction() }
         val scan = compose.onNodeWithText("이어서 검사").performScrollTo().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("중복 검사 일시정지").assertIsDisplayed()
+        compose.onNodeWithText("중복 검사가 일시정지됐어요.").assertDoesNotExist()
         compose.captureDesignEvidence("01-home-paused-large-text", dark = true)
         scan.performClick()
         compose.runOnIdle { assertEquals(1, opened) }
@@ -245,6 +249,14 @@ class HomeDesignTest {
         val duplicate = compose.onNodeWithText("사진·동영상 중복 찾기").getUnclippedBoundsInRoot()
         assertEquals("First row top", initial.top, duplicate.top)
         assertEquals("First row bottom", initial.bottom, duplicate.bottom)
+        // The merged accessibility label can still be correct when the second line is clipped.
+        val layouts = mutableListOf<TextLayoutResult>()
+        val label = compose.onNodeWithText("사진·동영상\n중복 찾기", useUnmergedTree = true)
+        label.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertEquals(2, layout.lineCount)
+        assertTrue("Both phrases must fit", !layout.hasVisualOverflow)
+        assertTrue("The second line must stay inside the tile", label.getUnclippedBoundsInRoot().bottom <= duplicate.bottom)
         val large = compose.onNodeWithText("100 MB 이상").getUnclippedBoundsInRoot()
         val old = compose.onNodeWithText("365일 이전").getUnclippedBoundsInRoot()
         assertEquals("Second row top", large.top, old.top)

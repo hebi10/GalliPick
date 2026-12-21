@@ -333,8 +333,8 @@ private fun homeAction(
                 "진행 보기", duplicates, progress, GalliScene.SEARCH,
             )
         }
-        ScanPhase.PAUSED -> HomeAction("중복 검사를 이어갈 수 있어요", "이어서 검사", duplicates,
-            scan.message.ifBlank { "중복 검사가 일시정지됐어요." }, GalliScene.SEARCH)
+        ScanPhase.PAUSED -> HomeAction("중복 검사 일시정지", "이어서 검사", duplicates,
+            scan.message.takeIf { it.isNotBlank() }, GalliScene.SEARCH)
         ScanPhase.FAILED -> HomeAction("중복 검사를 마치지 못했어요", "다시 시도", duplicates,
             scan.message.ifBlank { "검사 화면에서 다시 시도할 수 있어요." }, GalliScene.ERROR)
         ScanPhase.COMPLETE -> {
@@ -762,6 +762,7 @@ private fun HomeStorageGauge(description: String, fraction: Float?, color: Color
     }
 }
 
+private const val BROWSE_TITLE = "파일 둘러보기"
 private const val DUPLICATE_MEDIA_SEARCH_TITLE = "사진·동영상 중복 찾기"
 
 private data class HomeShortcut(
@@ -781,7 +782,7 @@ private fun HomeQuickActions(
 ) {
     val oneYearAgo = System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000
     val shortcuts = listOf(
-        HomeShortcut("파일 둘러보기", painterResource(R.drawable.gp_home_photo), onClick = { browse(MediaFilter(deviceOnly = true)) }),
+        HomeShortcut(BROWSE_TITLE, painterResource(R.drawable.gp_home_photo), onClick = { browse(MediaFilter(deviceOnly = true)) }),
         HomeShortcut(DUPLICATE_MEDIA_SEARCH_TITLE, rememberVectorPainter(Icons.Outlined.CopyAll), onClick = duplicates),
         HomeShortcut("용량 큰 파일", painterResource(R.drawable.gp_home_large_file), detail = "100 MB 이상", onClick = {
             browse(MediaFilter(deviceOnly = true, minSizeBytes = 100L * 1024 * 1024, sortField = SortField.SIZE))
@@ -796,9 +797,9 @@ private fun HomeQuickActions(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (twoColumns) {
             shortcuts.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { shortcut ->
-                        HomeShortcutCard(shortcut, Modifier.weight(1f).fillMaxHeight(), tabletTiles = tabletTiles)
+                        HomeShortcutCard(shortcut, Modifier.weight(1f), tabletTiles = tabletTiles)
                     }
                 }
             }
@@ -848,17 +849,20 @@ private fun HomeShortcutCard(shortcut: HomeShortcut, modifier: Modifier = Modifi
 @Composable
 private fun HomeShortcutTitle(title: String, centered: Boolean) {
     val style = MaterialTheme.typography.titleSmall
-    if (title != DUPLICATE_MEDIA_SEARCH_TITLE) {
-        Text(title, style = style, color = Ink, textAlign = if (centered) TextAlign.Center else TextAlign.Start)
+    val alignment = if (centered) TextAlign.Center else TextAlign.Start
+    if (title != DUPLICATE_MEDIA_SEARCH_TITLE && !(centered && title == BROWSE_TITLE)) {
+        Text(title, style = style, color = Ink, textAlign = alignment)
         return
     }
-    // Keep each phrase intact when a narrow tile needs two lines.
-    FlowRow(
-        modifier = Modifier.clearAndSetSemantics { text = AnnotatedString(title) },
-        horizontalArrangement = Arrangement.spacedBy(4.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
-    ) {
-        Text(title.substringBefore(' '), style = style, color = Ink)
-        Text(title.substringAfter(' '), style = style, color = Ink)
+    // Reserve the same line count in both tiles, without constraining the height of wrapped text.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val naturalWidth = rememberTextMeasurer().measure(DUPLICATE_MEDIA_SEARCH_TITLE, style, softWrap = false).size.width
+        val split = naturalWidth > constraints.maxWidth
+        val label = if (split && title == DUPLICATE_MEDIA_SEARCH_TITLE) title.replaceFirst(' ', '\n') else title
+        Box(if (label == title) Modifier else Modifier.clearAndSetSemantics { text = AnnotatedString(title) }) {
+            Text(label, Modifier.fillMaxWidth(), style = style, color = Ink, textAlign = alignment,
+                minLines = if (split) 2 else 1)
+        }
     }
 }
 
