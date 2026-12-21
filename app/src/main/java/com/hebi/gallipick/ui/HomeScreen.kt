@@ -854,14 +854,18 @@ private fun HomeShortcutTitle(title: String, centered: Boolean) {
         Text(title, style = style, color = Ink, textAlign = alignment)
         return
     }
-    // Reserve the same line count in both tiles, without constraining the height of wrapped text.
+    // Measure the actual Korean label. The generic two-line minimum can be shorter than its glyphs.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val naturalWidth = rememberTextMeasurer().measure(DUPLICATE_MEDIA_SEARCH_TITLE, style, softWrap = false).size.width
-        val split = naturalWidth > constraints.maxWidth
-        val label = if (split && title == DUPLICATE_MEDIA_SEARCH_TITLE) title.replaceFirst(' ', '\n') else title
-        Box(if (label == title) Modifier else Modifier.clearAndSetSemantics { text = AnnotatedString(title) }) {
-            Text(label, Modifier.fillMaxWidth(), style = style, color = Ink, textAlign = alignment,
-                minLines = if (split) 2 else 1)
+        val measurer = rememberTextMeasurer()
+        val naturalWidth = measurer.measure(DUPLICATE_MEDIA_SEARCH_TITLE, style, softWrap = false).size.width
+        val reference = if (naturalWidth > constraints.maxWidth) {
+            DUPLICATE_MEDIA_SEARCH_TITLE.replaceFirst(' ', '\n')
+        } else DUPLICATE_MEDIA_SEARCH_TITLE
+        val height = measurer.measure(reference, style, constraints = constraints).size.height
+        val label = if (title == DUPLICATE_MEDIA_SEARCH_TITLE) reference else title
+        val slot = Modifier.heightIn(min = with(LocalDensity.current) { height.toDp() })
+        Box(if (label == title) slot else slot.clearAndSetSemantics { text = AnnotatedString(title) }) {
+            Text(label, Modifier.fillMaxWidth(), style = style, color = Ink, textAlign = alignment)
         }
     }
 }
