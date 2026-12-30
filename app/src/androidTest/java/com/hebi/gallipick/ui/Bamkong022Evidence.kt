@@ -145,6 +145,16 @@ internal fun capture019Scenes(compose: ComposeTestRule, host: ComponentActivity,
                                             base.copy(reviewEntries = decisions, protectedFolders = setOf("DCIM/Camera/")),
                                             ViewModelProvider(host)[AppViewModel::class.java], {}, {}, {},
                                             onHistory = {}, onInbox = {})
+                                        scene.startsWith("storage") -> FolderStorageScreen(
+                                            base.copy(items = photos.map { it.copy(relativePath = "Pictures/2026/촬영한 사진/강원도 여행/바다와 등대/") }),
+                                            {}, {}, {}, {})
+                                        scene.startsWith("protect") -> ProtectedFolderSettings(
+                                            base.copy(items = photos.take(3).mapIndexed { i,item -> item.copy(
+                                                volume = if (i == 1) "A-B" else item.volume, isProtected = true,
+                                                relativePath = if (i == 2) "Pictures/Family/" else "Pictures/") },
+                                                protectedFolders = setOf("Pictures/")),
+                                            kotlinx.coroutines.flow.flowOf(setOf(photos[0].uri)),
+                                            { _, _ -> error("Preview only") }, {})
                                         scene.startsWith("11") -> Launcher022()
                                         scene.startsWith("04b") -> DuplicateLocationDialog(mirror, roles, copies.drop(1).map { it.uri }.toSet(),
                                             true, {}, {}, { _, _ -> }, { _, _, _ -> true })
@@ -190,6 +200,15 @@ internal fun capture019Scenes(compose: ComposeTestRule, host: ComponentActivity,
     ins.runOnMainSync { host.setContent { page() } }
     fun shot(name: String) {
         compose.waitForIdle()
+        if (name in listOf("01b-pairs", "01b-large", "03a-tight", "09a-resume")) {
+            val expected = if (name == "03a-tight") 1 else 2
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithTag("media-thumbnail-ready", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size >= expected &&
+                    compose.onAllNodesWithContentDescription("미리보기 불러오는 중", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isEmpty()
+            }
+        }
         compose.mainClock.advanceTimeBy(850L)
         Thread.sleep(if (name.startsWith("06") || name.startsWith("03")) 2800 else 1100)
         compose.waitForIdle()
@@ -218,7 +237,10 @@ internal fun capture019Scenes(compose: ComposeTestRule, host: ComponentActivity,
     check(focused)
     shot(scene)
     listOf("01b-pairs", "01b-large", "02a-compare", "02b-picks", "03a-tight",
-        "04a-tools", "04b-copies", "05a-large", "05a-swipe").forEach { go(it) }
+        "04a-tools", "04b-copies", "05a-large").forEach { go(it) }
+    tap("보류")
+    shot("05a-undo-large")
+    go("05a-swipe")
     repeat(6) { tap(if (it % 2 == 0) "남김" else "보류") }
     shot("05a-seven")
     go("05a-repeat")
@@ -250,6 +272,21 @@ internal fun capture019Scenes(compose: ComposeTestRule, host: ComponentActivity,
     compose.onNodeWithText("취소").performClick()
     go("11-launcher")
     ready("03b-scenes", "시작")
+    compose.onNodeWithText("영상 세 장면 보기").assertExists()
+    go("storage-large")
+    compose.onNodeWithContentDescription("바다와 등대 전체 경로 보기").performScrollTo().performClick()
+    compose.onNodeWithText("Pictures/2026/촬영한 사진/강원도 여행/바다와 등대").performScrollTo()
+    shot("storage-path")
+    ready("protect-list", "직접 보호한 폴더 1개")
+    compose.waitUntil(10_000) {
+        compose.onAllNodesWithContentDescription("Pictures 보호 해제").fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithContentDescription("Pictures 보호 해제").performScrollTo().performClick()
+    compose.waitUntil(10_000) {
+        compose.onAllNodesWithText("보호 해제 2개 · 다른 보호 유지 1개").fetchSemanticsNodes().isNotEmpty()
+    }
+    shot("protect-dialog")
+    tap("취소")
 }
 
 @Composable

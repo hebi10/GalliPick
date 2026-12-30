@@ -114,7 +114,11 @@ fun CleanupResultDialog(
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                 val compact = maxHeight < 440.dp * fontScale
                 val wide = maxWidth >= 460.dp * fontScale
-                val illustrationSize = if (maxHeight >= 680.dp * fontScale) 176.dp else 140.dp
+                val illustrationSize = when {
+                    maxHeight >= 760.dp * fontScale -> 216.dp
+                    maxHeight >= 680.dp * fontScale -> 176.dp
+                    else -> 140.dp
+                }
                 Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {

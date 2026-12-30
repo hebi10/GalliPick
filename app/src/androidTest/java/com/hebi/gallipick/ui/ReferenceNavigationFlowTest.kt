@@ -126,14 +126,14 @@ class ReferenceNavigationFlowTest {
             if (videos.value) LargeVideoReviewScreen(state, { videos.value = false }, { error("Unrequested move") }, {})
             else CleanupScreen(state, onLargeVideos = { videos.value = true }, browse = {})
         } }
-        compose.onNodeWithContentDescription("큰 동영상 검토 열기").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("영상 세 장면 검토 열기").performScrollTo().performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("정리 후보에 담기").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("이동 후보를 지정해 주세요").assertDoesNotExist()
         compose.onNodeWithText("용량 상위 1개 · 8.0 MB").assertExists()
         compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
-        compose.onNodeWithContentDescription("큰 동영상 검토 열기").assertExists()
+        compose.onNodeWithContentDescription("영상 세 장면 검토 열기").assertExists()
     }
 
     private fun saveRefreshHeaderScreenshot(name: String, refreshLabel: String) {
