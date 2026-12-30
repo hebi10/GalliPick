@@ -389,6 +389,14 @@ class NativeScreenCaptureTest {
             }
             finish("write-manifest") { writeManifest(testFailure) }
             if (testFailure == null) finalizationFailure?.let { throw it }
+            // Keep these QA-only PNGs separate from the seven canonical listing captures.
+            if (testFailure == null && storeListingProfile) {
+                ActivityScenario.launch(ComponentActivity::class.java).use { qaScenario ->
+                    lateinit var host: ComponentActivity
+                    qaScenario.onActivity { host = it; host.enableEdgeToEdge() }
+                    com.hebi.gallipick.ui.capture019Scenes(compose, host, File(outputDirectory, "bamkong022"), true)
+                }
+            }
         }
     }
 
