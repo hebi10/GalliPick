@@ -214,10 +214,12 @@ internal fun CloudScreen(
     val routeScroll = key(accountUid, route) { rememberScrollState() }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (overview) {
-            GalliTabHeader(route.title) {
-                if (storageUid != null && storageState?.canRefresh == true) {
-                    GalliTabRefreshAction("저장공간 사용량 새로고침", checking = storageState.checking) {
-                        connection.storageUsage.refreshOverview(storageUid)
+            Box(Modifier.widthIn(max = 660.dp).fillMaxWidth()) {
+                GalliTabHeader(route.title) {
+                    if (storageUid != null && storageState?.canRefresh == true) {
+                        GalliTabRefreshAction("저장공간 사용량 새로고침", checking = storageState.checking) {
+                            connection.storageUsage.refreshOverview(storageUid)
+                        }
                     }
                 }
             }
@@ -230,7 +232,8 @@ internal fun CloudScreen(
             if (overview) {
                 Text(
                     "사진과 동영상을 기기와 별도로 보관하고 관리합니다.",
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    // Match the 16dp title inset plus the 32dp mascot and 8dp gap.
+                    modifier = Modifier.padding(start = 44.dp, end = 4.dp),
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
