@@ -124,6 +124,7 @@ internal fun GalliPickApp(
     val cloudEnabled = cloudContent != null
     val destinations = remember(cloudEnabled) { visibleDestinations(cloudEnabled) }
     var selectedDestination by rememberSaveable { mutableStateOf(Destination.HOME) }
+    var openFilesDirectly by rememberSaveable { mutableStateOf(false) }
     var filesSearchVisible by rememberSaveable { mutableStateOf(false) }
     var openedFromCloudLibrary by rememberSaveable { mutableStateOf(false) }
     var cloudLibraryVisit by rememberSaveable { mutableIntStateOf(0) }
@@ -161,6 +162,7 @@ internal fun GalliPickApp(
     var subscreen by rememberSaveable(stateSaver = AppSubscreenSaver) {
         mutableStateOf<AppSubscreen>(AppSubscreen.Main)
     }
+    var historyEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     val toolExit = remember { ToolExitGuard() }
     fun closeSubscreen() = toolExit.request {
         val current = subscreen
@@ -186,6 +188,7 @@ internal fun GalliPickApp(
         subscreen = AppSubscreen.Main
         billingOrigin = null
         openedFromCloudLibrary = false
+        openFilesDirectly = false
         selectedDestination = destinationValue
     }
     fun openBilling(origin: Destination) {
@@ -237,7 +240,8 @@ internal fun GalliPickApp(
             vm.showMessage("파일 상태가 변경됐습니다. 다시 확인해 주세요.")
         } else onTrash(verified)
     }
-    fun openCleanupHistory(origin: Destination) {
+    fun openCleanupHistory(origin: Destination, entry: String? = null) {
+        historyEntryId = entry
         selectedDestination = origin
         subscreen = AppSubscreen.CleanupHistory
     }
@@ -317,6 +321,7 @@ internal fun GalliPickApp(
     val navigateFiles: (com.hebi.gallipick.domain.MediaFilter) -> Unit = {
         vm.setFilter(it)
         navigate(Destination.FILES)
+        openFilesDirectly = true
     }
     Surface(Modifier.fillMaxSize(), color = AppBackground) {
         AppViewport {
@@ -517,6 +522,7 @@ internal fun GalliPickApp(
                                         onOpenPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
                                         onRetry = vm::refresh,
                                         entries = state.cleanupHistory,
+                                        initialEntryId = historyEntryId,
                                         onBack = ::closeSubscreen,
                                         onDelete = vm::deleteCleanupHistory,
                                         onClear = vm::clearCleanupHistory,
@@ -548,6 +554,11 @@ internal fun GalliPickApp(
                                             cloudStorage = homeCloudStorage,
                                             storageLoad = homeOverview,
                                             onAnalyze = ::openPhotoAnalysis,
+                                            onFolders = {
+                                                vm.setFileFolderView(true)
+                                                vm.setFilter(com.hebi.gallipick.domain.MediaFilter())
+                                                navigate(Destination.FILES)
+                                            },
                                             onSettings = { navigate(Destination.SETTINGS) },
                                             onSwipe = {
                                                 navigate(Destination.CLEANUP)
@@ -579,6 +590,7 @@ internal fun GalliPickApp(
                                                 openCloudPlans = {
                                                     if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
                                                 },
+                                                openFilesDirectly = openFilesDirectly,
                                                 showSearch = filesSearchVisible,
                                                 openedFromCloudLibrary = openedFromCloudLibrary,
                                                 resumeDetailVersion = resumeFileDetailVersion,
@@ -681,7 +693,22 @@ internal fun GalliPickApp(
             )
         }
     }
+    val hasNextReview = result != null && !result.restore && state.catalogReady && !state.loading &&
+        state.access != MediaAccess.NONE && state.catalogError == null &&
+        com.hebi.gallipick.domain.PhotoReviewInboxPolicy.pending(
+            state.currentPhotoGroups(), state.reviewEntries, state.protectedFolders)
     if (result != null) CleanupResultDialog(
+        hasNext = hasNextReview,
+        onOpenHistory = { id ->
+            vm.clearSelection()
+            openCleanupHistory(Destination.CLEANUP, id)
+            onDismissResult()
+        },
+        onCheckStatus = {
+            vm.refresh()
+            openTrash(Destination.CLEANUP)
+            onDismissResult()
+        },
         result = result,
         onDismiss = onDismissResult,
         onHome = {
@@ -691,9 +718,9 @@ internal fun GalliPickApp(
         onNext = {
             if (result.restore) {
                 openTrash(if (destination == Destination.SETTINGS) Destination.SETTINGS else Destination.CLEANUP)
-            } else if (destination != Destination.CLEANUP && destination != Destination.FILES) {
-                navigate(Destination.CLEANUP)
-            }
+            } else if (hasNextReview) {
+                openReviewInbox()
+            } else navigate(Destination.HOME)
             onDismissResult()
         },
         onOpenTrash = {

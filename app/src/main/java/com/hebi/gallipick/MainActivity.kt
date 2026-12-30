@@ -308,6 +308,7 @@ class MainActivity : ComponentActivity() {
                     moving = request.items, kept = request.kept, restore = request.restore, excluded = request.excluded,
                     groupCount = request.safetyGroups.size + request.similarSafetyGroups.size,
                     onDismiss = trashReview::dismissReview,
+                    onRemove = if (request.restore || request.cloudCopy != null) null else trashReview::removeCandidate,
                     onProceed = {
                         trashReview.proceed(isResumed) { items, restore ->
                             val sender = MediaStore.createTrashRequest(contentResolver, items.map { Uri.parse(it.uri) }, !restore)

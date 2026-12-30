@@ -18,6 +18,11 @@ class AppSettings(context: Context) {
     fun hasReviewedMedia(): Boolean = prefs.getBoolean("review_started", false)
     fun noteMediaReview() { prefs.edit().putBoolean("review_started", true).apply() }
 
+    fun loadFileFolderView() = prefs.getBoolean("file_folder_view", false)
+    fun saveFileFolderView(enabled: Boolean) {
+        prefs.edit().putBoolean("file_folder_view", enabled).apply()
+    }
+
     fun loadFileListView(): Boolean = prefs.getBoolean("file_list_view", false)
     fun loadSecretCloudVisible(): Boolean = prefs.getBoolean("secret_cloud_visible", false)
 

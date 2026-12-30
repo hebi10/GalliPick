@@ -61,6 +61,10 @@ internal fun FileToolbar(
     onStartSelection: (() -> Unit)? = null,
     onClearConditions: (() -> Unit)? = null,
     selectionMode: Boolean = false,
+    folderView: Boolean = false,
+    onFolderViewChange: ((Boolean) -> Unit)? = null,
+    folderOrder: FileFolderOrder? = null,
+    onFolderOrderChange: (FileFolderOrder) -> Unit = {},
 ) {
     var menu by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
@@ -159,6 +163,14 @@ internal fun FileToolbar(
                         onClick = { menu = null; onGridViewChange(!gridView) },
                         modifier = Modifier.testTag("files-view-toggle"),
                     )
+                    if (!photoTextSearch && onFolderViewChange != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (folderView) "전체 파일 보기" else "기기 폴더 보기") },
+                            leadingIcon = { GalliIcon(Icons.Outlined.Folder, null) },
+                            onClick = { menu = null; onFolderViewChange(!folderView) },
+                            modifier = Modifier.testTag("files-folder-toggle"),
+                        )
+                    }
                     if (onStartSelection != null) {
                         DropdownMenuItem(text = { Text("파일 선택") }, onClick = {
                             menu = null
@@ -283,7 +295,24 @@ internal fun FileToolbar(
                     }
                 }
             }
-            TextButton(
+            if (folderOrder != null) Box {
+                ToolbarChoice(
+                    folderOrder.label, "폴더 정렬 선택", folderOrder.label, true,
+                    Modifier.testTag("files-folder-order"),
+                ) { menu = "folder-order" }
+                DropdownMenu(expanded = menu == "folder-order", onDismissRequest = { menu = null }) {
+                    FileFolderOrder.entries.forEach { order ->
+                        DropdownMenuItem(
+                            text = { Text(order.label) },
+                            onClick = { menu = null; onFolderOrderChange(order) },
+                            modifier = Modifier.semantics { selected = order == folderOrder },
+                            trailingIcon = {
+                                if (order == folderOrder) GalliIcon(Icons.Outlined.Check, null)
+                            },
+                        )
+                    }
+                }
+            } else TextButton(
                 enabled = !selectionMode,
                 onClick = {
                     if (filter.largestFirst) advanced()
@@ -438,7 +467,7 @@ private fun activeFileConditions(filter: MediaFilter, query: String): String = b
     }
     if (query.isNotBlank()) add("검색어 ‘${query.trim()}’")
     if (filter.downloadsOnly) add("다운로드 폴더")
-    if (filter.folder.isNotBlank()) add(filter.folder.trimEnd('/'))
+    if (filter.folder.isNotBlank()) add(filter.folder.trimEnd('/').ifEmpty { "기본 폴더" })
     if (filter.mimeType.isNotBlank()) add(filter.mimeType)
     filter.minSizeBytes?.let { add("${bytesLabel(it).replace(".0 ", " ")} 이상") }
     filter.maxSizeBytes?.let { add("${bytesLabel(it).replace(".0 ", " ")} 이하") }

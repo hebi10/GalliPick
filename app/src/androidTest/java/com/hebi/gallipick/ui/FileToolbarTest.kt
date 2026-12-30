@@ -288,9 +288,11 @@ class FileToolbarTest {
         val sort = compose.onNodeWithTag("files-sort-size-desc")
         sort.assertIsNotSelected().performClick().assertIsSelected()
         compose.runOnIdle { assertEquals(initial.copy(sortDirection = SortDirection.DESCENDING), filter.value) }
-        val largeRow = compose.onNode(galleryFile(large.displayName)).fetchSemanticsNode().boundsInRoot
-        val smallRow = compose.onNode(galleryFile(small.displayName)).fetchSemanticsNode().boundsInRoot
-        assertTrue(largeRow.top < smallRow.top)
+        val largeRow = compose.onNode(galleryFile(large.displayName)).fetchSemanticsNode()
+        val smallRow = compose.onNode(galleryFile(small.displayName)).fetchSemanticsNode()
+        compose.runOnIdle {
+            assertTrue(largeRow.boundsInRoot.top < smallRow.boundsInRoot.top)
+        }
         sort.performClick()
         compose.onNodeWithText("파일 크기  ▾").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("취소").performClick()

@@ -48,6 +48,19 @@ class CleanupRecoveryScreenTest {
         compose.runOnIdle { assertEquals(listOf(photo(1)), submitted) }
     }
 
+    @Test fun operationShortcutDoesNotPickTheMostRecentOrAnUnrelatedReceipt() {
+        val state = AppUiState(access = MediaAccess.FULL, catalogReady = true, trashed = listOf(photo(1), photo(4)))
+        val other = move.copy(id = "other", restoreKeys = setOf(requireNotNull(CleanupRecovery.key(photo(4)))))
+        compose.setContent { GalliPickTheme {
+            CleanupHistoryScreen(listOf(other, move), {}, {}, {}, state = state,
+                onRestore = { error("Opening a receipt must not restore") }, initialEntryId = "move")
+        } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("선택한 0개 복원").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("photo1.jpg").assertExists()
+        compose.onNodeWithText("photo4.jpg").assertDoesNotExist()
+        compose.onNodeWithText("선택한 0개 복원").assertIsNotEnabled()
+    }
+
     @Test fun receiptsAreDiscardedOnRecordDeletionClearAndExpiry() {
         val prefs = InstrumentationRegistry.getInstrumentation().context
             .getSharedPreferences("recovery-test", Context.MODE_PRIVATE)

@@ -175,6 +175,13 @@ internal fun SettingsScreen(
             }
             SettingsGroupTitle("화면")
             SettingsSection("파일 보기") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("파일 탭을 기기 폴더로 열기", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = state.fileFolderView, onCheckedChange = vm::setFileFolderView,
+                        modifier = Modifier.semantics { contentDescription = "파일 탭을 기기 폴더로 열기" })
+                }
+                Text("같은 폴더 이름도 저장소와 전체 경로로 나눠 보여요. 검색 결과는 바로 열려요.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
                 Text("파일 보기 방식", style = MaterialTheme.typography.bodyMedium)
                 FlowRow(
                     Modifier.fillMaxWidth().selectableGroup(),

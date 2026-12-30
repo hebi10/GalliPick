@@ -48,6 +48,7 @@ data class AppUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val fileGridColumns: Int? = null,
     val fileListView: Boolean = false,
+    val fileFolderView: Boolean = false,
     val homePreviewHidden: Boolean = false,
     val hasReviewedMedia: Boolean = false,
     val secretCloudVisible: Boolean = false,
@@ -74,6 +75,7 @@ class AppViewModel(
     internal val storageDays = measurements.asStateFlow()
     private val _ui = MutableStateFlow(AppUiState(
         filter = settings.loadFilter(), presets = settings.loadPresets(), themeMode = settings.loadThemeMode(),
+        fileFolderView = settings.loadFileFolderView(),
         fileGridColumns = settings.loadFileGridColumns(), fileListView = settings.loadFileListView(),
         secretCloudVisible = settings.loadSecretCloudVisible(),
         homePreviewHidden = settings.homePreviewHidden(), hasReviewedMedia = settings.hasReviewedMedia(),
@@ -373,6 +375,11 @@ class AppViewModel(
         if (_ui.value.hasReviewedMedia) return
         settings.noteMediaReview()
         _ui.update { it.copy(hasReviewedMedia = true) }
+    }
+
+    fun setFileFolderView(enabled: Boolean) {
+        settings.saveFileFolderView(enabled)
+        _ui.update { it.copy(fileFolderView = enabled) }
     }
 
     fun setFileListView(listView: Boolean) {
