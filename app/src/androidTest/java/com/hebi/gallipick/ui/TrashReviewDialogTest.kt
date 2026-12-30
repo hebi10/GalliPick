@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
@@ -70,12 +71,44 @@ class TrashReviewDialogTest {
         compose.setContent { GalliPickTheme { CompositionLocalProvider(LocalDensity provides Density(1f, 1.6f)) {
             Box(Modifier.requiredSize(320.dp, 280.dp)) { TrashReviewContent(listOf(item(1, "move.mp4")), listOf(item(2, "keep.mp4")), false, 2, {}, {}) }
         } } }
-        compose.onNodeWithText("취소").assertIsDisplayed()
+        compose.onNodeWithText("돌아가기").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
         compose.onNodeWithContentDescription("이동할 파일 확인 목록").performScrollToNode(hasText("keep.mp4"))
         compose.onNodeWithText("keep.mp4").assertIsDisplayed()
         compose.onNodeWithContentDescription("이동할 파일 확인 목록").performScrollToNode(hasText("move.mp4"))
         compose.onNodeWithText("move.mp4").assertIsDisplayed()
+    }
+
+    @Test fun removingOnlyTheLastItemHidesTheAndroidRequestAndKeepsTheWayBack() {
+        val moving = mutableStateOf(listOf(item(1, "clip.mp4")))
+        var requests = 0
+        var backs = 0
+        compose.setContent { GalliPickTheme {
+            TrashReviewContent(moving.value, emptyList(), false, 0, { backs++ }, { requests++ },
+                onRemove = { uri -> moving.value = moving.value.filterNot { it.uri == uri } })
+        } }
+        compose.onNodeWithContentDescription("Movies · clip.mp4 이동 목록에서 빼기")
+            .performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("휴지통 이동 요청").assertDoesNotExist()
+        compose.onNodeWithText("이동할 파일이 없어요.").assertIsDisplayed()
+        compose.onNodeWithText("돌아가기").performClick()
+        compose.runOnIdle {
+            assertEquals(1, backs)
+            assertEquals(0, requests)
+            assertEquals(emptyList<MediaItem>(), moving.value)
+        }
+    }
+
+    @Test fun aRestoreDoesNotShowCandidateRemovalOrIssueAnEmptyRequest() {
+        val moving = mutableStateOf(listOf(item(1, "clip.mp4")))
+        compose.setContent { GalliPickTheme {
+            TrashReviewContent(moving.value, emptyList(), true, 0, {}, { error("Unexpected request") },
+                onRemove = { error("Unexpected exclusion") })
+        } }
+        compose.onNodeWithContentDescription("이동 목록에서 빼기", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("복원 요청").assertIsDisplayed()
+        compose.runOnIdle { moving.value = emptyList() }
+        compose.onNodeWithText("복원 요청").assertDoesNotExist()
     }
 
     private fun item(id: Long, name: String) = MediaItem("content://fixture/$id", id, "external", name, MediaKind.VIDEO,

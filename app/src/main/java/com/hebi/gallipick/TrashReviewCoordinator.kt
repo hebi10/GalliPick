@@ -57,6 +57,38 @@ internal data class TrashReview(
     val cloudCopy: CloudDeviceCopyCheck?,
 ) {
     val kept = survivors.distinctBy { it.uri }
+
+    // Keep the original witnesses for all remaining groups, in the same order
+    // proceed() checks them. Removing a candidate must not select a new keeper.
+    fun withoutCandidate(uri: String): TrashReview? {
+        if (restore || cloudCopy != null || uri !in selectionSnapshot || items.none { it.uri == uri } ||
+            survivors.size != safetyGroups.size + similarSafetyGroups.size) return null
+        val remaining = items.filterNot { it.uri == uri }
+        val moving = remaining.mapTo(hashSetOf()) { it.uri }
+        val exact = safetyGroups.indices.filter { i -> safetyGroups[i].items.any { it.uri in moving } }
+        val similar = similarSafetyGroups.indices.filter { i ->
+            similarSafetyGroups[i].photos.any { it.item.uri in moving }
+        }
+        val groups = exact.map { safetyGroups[it] }
+        val retainedHashes = groups.mapTo(hashSetOf()) { it.hash }
+        return copy(
+            items = remaining,
+            safetyGroups = groups,
+            similarSafetyGroups = similar.map { similarSafetyGroups[it] },
+            survivors = exact.map { survivors[it] } + similar.map { survivors[safetyGroups.size + it] },
+            keeperChoices = keeperChoices.filterKeys { it in retainedHashes },
+            selectionSnapshot = selectionSnapshot - uri,
+        )
+    }
+}
+
+internal fun uniqueReviewItems(items: List<MediaItem>): List<MediaItem>? {
+    val byUri = linkedMapOf<String, MediaItem>()
+    for (item in items) {
+        val previous = byUri.put(item.uri, item)
+        if (previous != null && previous != item) return null
+    }
+    return byUri.values.toList()
 }
 
 internal class TrashReviewCoordinator(
@@ -92,6 +124,17 @@ internal class TrashReviewCoordinator(
         }
     }
 
+    fun removeCandidate(uri: String) {
+        val current = _pending.value ?: return
+        if (vm.ui.value.selected != current.selectionSnapshot) {
+            onSelectionChanged(vm.ui.value.selected)
+            return
+        }
+        val reduced = current.withoutCandidate(uri) ?: return
+        _pending.value = reduced
+        vm.removeFileSelection(setOf(uri))
+    }
+
     fun dismissReview() {
         _pending.value = null
     }
@@ -115,13 +158,19 @@ internal class TrashReviewCoordinator(
             vm.showMessage("앞선 파일 확인 또는 Android 확인을 먼저 완료해 주세요.")
             return
         }
-        if (items.size > SelectionPolicy.MAX_SELECTION_SIZE) {
+        val unique = uniqueReviewItems(items)
+        if (unique == null) {
+            vm.showMessage("같은 파일의 정보가 달라졌어요. 목록을 다시 확인해 주세요.")
+            vm.refresh()
+            return
+        }
+        if (unique.size > SelectionPolicy.MAX_SELECTION_SIZE) {
             vm.showMessage("한 번에 최대 500개까지 처리할 수 있습니다. 선택 수를 줄여 주세요.")
             return
         }
         setResult(null)
         val requiresSelection = !restore && cloudCopy == null
-        val requested = if (requiresSelection) vm.selectedItemsForReview(items) else items.toList()
+        val requested = if (requiresSelection) vm.selectedItemsForReview(unique) else unique
         val safetyGroups = if (restore) emptyList() else vm.selectionSafetyGroups(requested)
         val similarSafetyGroups = if (restore) emptyList() else vm.selectionSafetySimilarGroups(requested)
         val generation = reviewGeneration
@@ -159,7 +208,7 @@ internal class TrashReviewCoordinator(
                         vm.refresh()
                     }
                     else -> _pending.value = TrashReview(
-                        verified, restore, items.size - verified.size, safetyGroups, similarSafetyGroups,
+                        verified, restore, unique.size - verified.size, safetyGroups, similarSafetyGroups,
                         kept.filterNotNull(), choices, selectionSnapshot, cloudCopy,
                     )
                 }
@@ -175,6 +224,7 @@ internal class TrashReviewCoordinator(
 
     fun proceed(isResumed: () -> Boolean, launchPrompt: (List<MediaItem>, Boolean) -> Unit) {
         val request = _pending.value ?: return
+        if (request.items.isEmpty()) return
         _pending.value = null
         val generation = reviewGeneration
         checking = true
@@ -199,8 +249,12 @@ internal class TrashReviewCoordinator(
                     val retained = repository.confirmedSurvivingCopy(group, selectedUris, expected.uri)
                     retained != null && MediaCachePolicy.sameVersion(expected, retained)
                 } && request.similarSafetyGroups.withIndex().all { (index, group) ->
-                    val retained = repository.confirmedSimilarSurvivor(group, selectedUris)
-                    retained != null && MediaCachePolicy.sameVersion(request.survivors[request.safetyGroups.size + index], retained)
+                    // The removed candidate is now unselected too. Check the exact
+                    // survivor the user reviewed, even if that candidate sorts first.
+                    val expected = request.survivors[request.safetyGroups.size + index]
+                    val ordered = group.copy(photos = group.photos.sortedBy { it.item.uri != expected.uri })
+                    val retained = repository.confirmedSimilarSurvivor(ordered, selectedUris)
+                    retained != null && MediaCachePolicy.sameVersion(expected, retained)
                 } && request.keeperChoices.all { (hash, uri) -> vm.ui.value.duplicateKeepers[hash] == uri }
                 when {
                     !reviewIsCurrent(generation, isResumed) ->
@@ -277,13 +331,16 @@ internal class TrashReviewCoordinator(
                 val internalFreeAfter = if (outcome.completed > 0 && request.internalFreeBefore != null) {
                     internalAvailableBytes()
                 } else null
-                if (outcome.completed > 0) {
+                var historyId: String? = null
+                if (result.completedCount > 0) {
                     try {
                         val saved = repository.recordConfirmedCleanup(
                             request.operationId, request.restore, request.identities.size, outcome, restoreKeys,
                         )
-                        if (saved) vm.dismissMessage()
-                        else vm.showMessage("파일 처리는 확인되었지만 정리 기록을 저장하지 못했습니다.")
+                        if (saved) {
+                            if (!request.restore && restoreKeys.isNotEmpty()) historyId = request.operationId
+                            vm.dismissMessage()
+                        } else vm.showMessage("파일 처리는 확인되었지만 정리 기록을 저장하지 못했습니다.")
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -292,8 +349,9 @@ internal class TrashReviewCoordinator(
                 } else {
                     vm.dismissMessage()
                 }
-                setResult(if (internalFreeAfter == null) result else result.copy(
-                    internalFreeBefore = request.internalFreeBefore,
+                setResult(result.copy(
+                    historyId = historyId,
+                    internalFreeBefore = request.internalFreeBefore.takeIf { internalFreeAfter != null },
                     internalFreeAfter = internalFreeAfter,
                 ))
                 setApproval(null)
@@ -356,6 +414,7 @@ private fun CleanupOperationResult.toSavedBundle() = Bundle().apply {
     putInt("unknown", unknownCount)
     putLong("requestedBytes", requestedBytes)
     putLong("completedBytes", confirmedCompletedBytes)
+    historyId?.let { putString("historyId", it) }
     internalFreeBefore?.let { putLong("internalFreeBefore", it) }
     internalFreeAfter?.let { putLong("internalFreeAfter", it) }
 }
@@ -367,5 +426,6 @@ private fun Bundle.toTrashResult(): CleanupOperationResult? {
         getInt("unchanged"), getInt("unknown"), getLong("requestedBytes"), getLong("completedBytes"),
         internalFreeBefore = getLong("internalFreeBefore", -1L).takeIf { it >= 0L },
         internalFreeAfter = getLong("internalFreeAfter", -1L).takeIf { it >= 0L },
+        historyId = getString("historyId")?.takeIf { it.isNotBlank() },
     )
 }

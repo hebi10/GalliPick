@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -49,9 +50,10 @@ internal fun CleanupHistoryScreen(
     onRequestPermission: () -> Unit = {},
     onOpenPermissionSettings: (() -> Unit)? = null,
     onRetry: () -> Unit = {},
+    initialEntryId: String? = null,
 ) {
-    var reviewing by remember { mutableStateOf<String?>(null) }
-    val operation = entries.firstOrNull { it.id == reviewing }
+    var reviewing by rememberSaveable(initialEntryId) { mutableStateOf(initialEntryId) }
+    val operation = entries.firstOrNull { it.id == reviewing && it.action == CleanupHistoryAction.MOVE_TO_TRASH }
     if (operation != null && state != null && onRestore != null) {
         BackHandler { reviewing = null }
         val ready = state.catalogAvailability == MediaCatalogAvailability.READY
@@ -114,6 +116,12 @@ internal fun CleanupHistoryScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
+                if (reviewing != null && operation == null) {
+                    item("missing-operation") {
+                        Text("이 작업의 기록을 찾지 못했어요. 기기 휴지통을 확인해 주세요.",
+                            style = MaterialTheme.typography.bodyMedium, color = Muted)
+                    }
+                }
                 if (entries.isNotEmpty() || onOpenTrash != null) {
                     item("overview") {
                         FlowRow(

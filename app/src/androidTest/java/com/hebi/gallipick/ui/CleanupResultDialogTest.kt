@@ -27,7 +27,7 @@ class CleanupResultDialogTest {
         compose.setContent { GalliPickTheme {
             CleanupResultDialog(result.value, {}, {}, {}, onOpenTrash = { opened++ })
         } }
-        compose.onNodeWithText("휴지통에서 확인").assertIsDisplayed().performClick()
+        compose.onNodeWithText("휴지통에서 확인").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(1, opened)
             result.value = CleanupOperationResult.cancelled(false, 2, 2_048L)
@@ -41,11 +41,11 @@ class CleanupResultDialogTest {
         val result = CleanupOperationResult.verified(TrashOutcome(2, 1, 0, 3_072L), false, 3, 4_096L)
             .copy(internalFreeBefore = 8_192L, internalFreeAfter = 4_096L)
         compose.setContent { GalliPickTheme {
-            CleanupResultDialog(result, {}, { home++ }, { next++ })
+            CleanupResultDialog(result, {}, { home++ }, { next++ }, hasNext = true)
         } }
         compose.onNodeWithText("일부 파일만 처리 확인").assertIsDisplayed()
         compose.onNodeWithText("요청 3개 · 확인 완료 2개").assertIsDisplayed()
-        compose.onNodeWithText("미이동 1개").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1개 실패", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("내부 여유 공간 8 KB → 4 KB").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("다음 정리 후보 확인").assertIsDisplayed().performClick()
         compose.runOnIdle {
@@ -80,7 +80,7 @@ class CleanupResultDialogTest {
             CleanupResultDialog(result.value, {}, {}, {})
         } }
         compose.onNodeWithText("휴지통 이동 완료").assertIsDisplayed()
-        compose.onNodeWithText("2개", substring = false).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("2개를 휴지통에 옮겼어요", substring = false).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("요청 2개 · 확인 완료 2개").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 확인 파일 크기").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("8 KB").performScrollTo().assertIsDisplayed()
@@ -89,7 +89,7 @@ class CleanupResultDialogTest {
 
         compose.runOnIdle { result.value = CleanupOperationResult.verified(TrashOutcome(1, 1, 0, 4_096L), false, 2, 8_192L) }
         compose.onNodeWithText("일부 파일만 처리 확인").assertIsDisplayed()
-        compose.onNodeWithText("미이동 1개").assertIsDisplayed()
+        compose.onNodeWithText("1개 실패", substring = true).assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
 
         compose.runOnIdle { result.value = CleanupOperationResult.cancelled(false, 2, 8_192L) }
@@ -103,8 +103,27 @@ class CleanupResultDialogTest {
 
         compose.runOnIdle { result.value = CleanupOperationResult.unknown(false, 2, 8_192L) }
         compose.onNodeWithText("파일 상태 확인 불가").assertIsDisplayed()
-        compose.onNodeWithText("확인 불가 2개").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("2개 확인 필요").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
+    }
+
+    @Test fun confirmedHistoryOpensTheExactOperationAndAnEmptyQueueOnlyOffersHome() {
+        val result = CleanupOperationResult.verified(TrashOutcome(1, 1, 1, 4096L), false, 3, 20480L)
+            .copy(historyId = "operation-12")
+        var operation: String? = null
+        var finished = false
+        compose.setContent { GalliPickTheme {
+            CleanupResultDialog(result, {}, { finished = true }, { error("Empty queue") },
+                onOpenTrash = { error("Wrong operation") }, onOpenHistory = { operation = it }, hasNext = false)
+        } }
+        compose.onNodeWithText("1개 이동 · 1개 실패 · 1개 확인 필요").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("정리 기록과 복원").performScrollTo().performClick()
+        compose.onNodeWithText("다음 정리 후보 확인").assertDoesNotExist()
+        compose.onNodeWithText("오늘은 여기까지").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals("operation-12", operation)
+            assertEquals(true, finished)
+        }
     }
 
     @Test fun unknownResultNeverPresentsSuccessMessage() {
@@ -113,6 +132,6 @@ class CleanupResultDialogTest {
         } }
         compose.onNodeWithText("파일 상태 확인 불가").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
-        compose.onNodeWithText("확인 불가 1개").assertIsDisplayed()
+        compose.onNodeWithText("1개 확인 필요").assertIsDisplayed()
     }
 }

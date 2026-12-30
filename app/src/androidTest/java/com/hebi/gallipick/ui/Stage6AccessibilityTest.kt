@@ -191,12 +191,14 @@ class Stage6AccessibilityTest {
             GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.6f)) {
                     Box(Modifier.requiredSize(320.dp, 420.dp)) {
-                        TrashReviewContent(emptyList(), emptyList(), false, 0, { cancelled++ }, { proceeded++ })
+                        val photo = MediaItem("content://fixture/review", 1L, "external_primary",
+                            "review.jpg", MediaKind.PHOTO, "image/jpeg", "Camera/", 1024, 800, 600, 0, 100, 100, 100)
+                        TrashReviewContent(listOf(photo), emptyList(), false, 0, { cancelled++ }, { proceeded++ })
                     }
                 }
             }
         }
-        compose.onNodeWithText("취소").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("돌아가기").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         compose.runOnIdle { assertEquals(0, cancelled); assertEquals(1, proceeded) }
         screenshot("stage6-trash-confirmation-large-text")

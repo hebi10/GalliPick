@@ -75,6 +75,7 @@ internal data class FilesScreenActions(
     val savePresetForFilter: (String, MediaFilter) -> Unit = { name, _ -> savePreset(name) },
     val ocrSource: PhotoOcrSource? = null,
     val removeSelected: (Set<String>) -> Unit = { uris -> uris.forEach(toggleSelection) },
+    val setFileFolderView: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -93,12 +94,14 @@ internal fun FilesScreen(
     openedFromCloudLibrary: Boolean = false,
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
     onOpenCart: () -> Unit = {},
+    openFilesDirectly: Boolean = false,
 ) {
     FilesScreenContent(state, wide, trash, open, requestAccess, FilesScreenActions(
         vm::setFilter, vm::selectVisibleFiles, vm::toggleSelection, vm::clearSelection,
         { vm.savePreset(it) }, vm::deletePreset, { item, protected -> vm.setProtected(item, protected) },
         vm::refresh, vm::startOcrIndex, vm::pauseOcrIndex, vm::resumeOcrIndex,
         setFileListView = vm::setFileListView,
+        setFileFolderView = vm::setFileFolderView,
         addSelected = vm::addFileSelection,
         removeSelected = vm::removeFileSelection,
         savePresetForFilter = vm::savePreset,
@@ -109,7 +112,7 @@ internal fun FilesScreen(
         onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary,
         meteredThumbnailConsent = meteredThumbnailConsent,
         onGalleryVisibilityChange = onGalleryVisibilityChange,
-        cart = vm.galleryCart, onOpenCart = onOpenCart)
+        cart = vm.galleryCart, onOpenCart = onOpenCart, openFilesDirectly = openFilesDirectly)
 }
 
 @Composable
@@ -134,6 +137,7 @@ internal fun FilesScreenContent(
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
     cart: GalleryCart? = null,
     onOpenCart: () -> Unit = {},
+    openFilesDirectly: Boolean = false,
 ) {
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
@@ -141,13 +145,24 @@ internal fun FilesScreenContent(
     var searchMode by rememberSaveable { mutableStateOf(FileSearchMode.FILES) }
     var ocrQuery by rememberSaveable { mutableStateOf("") }
     var ocrFilter by rememberSaveable(stateSaver = fileFilterSaver) { mutableStateOf(MediaFilter()) }
-    var sourceFilter by rememberSaveable(openedFromCloudLibrary) {
+    // Deep links should open their requested files without changing the user's preferred view.
+    var folderView by rememberSaveable(openedFromCloudLibrary, openFilesDirectly) {
+        mutableStateOf(state.fileFolderView && !openFilesDirectly && !openedFromCloudLibrary && resumeDetailVersion == null)
+    }
+    var openedFolder by rememberSaveable(openedFromCloudLibrary, openFilesDirectly, stateSaver = FileFolderKeySaver) {
+        mutableStateOf<FileFolderKey?>(null)
+    }
+    var folderOrder by rememberSaveable { mutableStateOf(FileFolderOrder.RECENT) }
+    val browsingFolders = folderView && searchMode == FileSearchMode.FILES
+    val showFolders = browsingFolders && openedFolder == null
+    var requestedSource by rememberSaveable(openedFromCloudLibrary) {
         mutableStateOf(when {
             openedFromCloudLibrary -> GallerySourceFilter.CLOUD
             state.filter.deviceOnly -> GallerySourceFilter.DEVICE
             else -> GallerySourceFilter.ALL
         })
     }
+    val sourceFilter = if (browsingFolders) GallerySourceFilter.DEVICE else requestedSource
     var libraryFilter by rememberSaveable(openedFromCloudLibrary, cloudFiles.accountUid, stateSaver = fileFilterSaver) {
         mutableStateOf(MediaFilter())
     }
@@ -162,10 +177,13 @@ internal fun FilesScreenContent(
     val updateFilter: (MediaFilter) -> Unit = { filter ->
         if (activeFilter != filter) {
             clearSelection()
+            if (browsingFolders && (filter.folder != filesFilter.folder || filter.volume != filesFilter.volume)) {
+                openedFolder = null
+            }
             when {
                 searchMode == FileSearchMode.OCR -> ocrFilter = filter
                 filter.deviceOnly -> {
-                    sourceFilter = GallerySourceFilter.DEVICE
+                    requestedSource = GallerySourceFilter.DEVICE
                     actions.setFilter(filter)
                 }
                 useLibraryFilter -> libraryFilter = filter
@@ -198,13 +216,28 @@ internal fun FilesScreenContent(
         galleryLocalDetails = null
     }
     var pendingCloudSource by remember(cloudFiles.accountUid) { mutableStateOf(false) }
+    fun openFolder(key: FileFolderKey?) {
+        clearSelection()
+        detailVersion = null
+        closeGallery()
+        openedFolder = key
+    }
+    val changeFolderView: (Boolean) -> Unit = { enabled ->
+        pendingCloudSource = false
+        openFolder(null)
+        folderView = enabled
+        actions.setFileFolderView(enabled)
+    }
     val changeSource: (GallerySourceFilter) -> Unit = { option ->
         pendingCloudSource = false
         if (option == GallerySourceFilter.CLOUD && !cloudFiles.canOpenCatalog) {
             if (cloudFiles.checkingCatalogAccess) pendingCloudSource = true else openCloudPlans()
         } else if (sourceFilter != option) {
             clearSelection()
-            sourceFilter = option
+            if (folderView) actions.setFileFolderView(false)
+            folderView = false
+            openedFolder = null
+            requestedSource = option
             detailVersion = null
             detailCloudId = null
             closeGallery()
@@ -212,7 +245,7 @@ internal fun FilesScreenContent(
     }
     val switchLocation: (GallerySourceFilter) -> Unit = { option ->
         changeSource(option)
-        if (sourceFilter == option && option != GallerySourceFilter.DEVICE && filesFilter.deviceOnly) {
+        if (!folderView && requestedSource == option && option != GallerySourceFilter.DEVICE && filesFilter.deviceOnly) {
             updateFilter(filesFilter.copy(deviceOnly = false, volume = "", category = null, downloadsOnly = false))
         }
     }
@@ -221,19 +254,23 @@ internal fun FilesScreenContent(
     }
     val clearConditions = {
         updateFilter(MediaFilter())
-        if (searchMode == FileSearchMode.OCR) ocrQuery = "" else changeSource(GallerySourceFilter.ALL)
+        if (searchMode == FileSearchMode.OCR) ocrQuery = ""
+        else if (!browsingFolders) changeSource(GallerySourceFilter.ALL)
         clearSelection()
     }
     val clearEmptyResultsAction: (@Composable () -> Unit)? =
-        if (showSearch && (activeFilter != MediaFilter() || sourceFilter != GallerySourceFilter.ALL)) {
+        if ((showSearch || browsingFolders) &&
+            (activeFilter != MediaFilter() || (!browsingFolders && sourceFilter != GallerySourceFilter.ALL))) {
             { ActionButton("조건 지우기", clearConditions) }
         } else null
-    val gridState = rememberLazyGridState()
+    val ordinaryGrid = rememberLazyGridState()
+    val folderGrid = key(folderOrder) { rememberLazyGridState() }
+    val gridState = if (browsingFolders) key(openedFolder) { rememberLazyGridState() } else ordinaryGrid
     var previousSource by remember { mutableStateOf(sourceFilter) }
     LaunchedEffect(sourceFilter) {
         if (previousSource != sourceFilter) {
             previousSource = sourceFilter
-            gridState.scrollToItem(0)
+            if (!showFolders && gridView) gridState.scrollToItem(0)
         }
     }
     var previousFilter by remember { mutableStateOf(activeFilter) }
@@ -241,7 +278,7 @@ internal fun FilesScreenContent(
         if (previousFilter != activeFilter) {
             previousFilter = activeFilter
             startSelection = false
-            gridState.scrollToItem(0)
+            if (showFolders) folderGrid.scrollToItem(0) else if (gridView) gridState.scrollToItem(0)
         }
     }
     val catalogVisible = !state.loading && state.catalogError == null && state.access != MediaAccess.NONE
@@ -259,8 +296,17 @@ internal fun FilesScreenContent(
         rememberPhotoOcrSearch(actions.ocrSource, visibleItems, activeFilter, state.ocrScan.phase, ocrQuery)
     else null
     val ocrRows = ocr?.results?.entries.orEmpty()
+    val folderIndex = if (browsingFolders && catalogVisible && state.catalogReady && !state.filterPending) {
+        rememberFileFolderIndex(visibleItems, state.filtered, state.protectedFolders)
+    } else null
+    val folders = remember(folderIndex, folderOrder) { folderIndex?.ordered(folderOrder).orEmpty() }
+    LaunchedEffect(openedFolder, folderIndex, state.access) {
+        val key = openedFolder ?: return@LaunchedEffect
+        if (state.access == MediaAccess.NONE || (folderIndex != null && !folderIndex.contains(key))) openFolder(null)
+    }
     val filtered = when {
         !catalogVisible -> emptyList()
+        browsingFolders -> openedFolder?.let { folderIndex?.items(it) }.orEmpty()
         searchMode == FileSearchMode.OCR -> ocr?.results?.items.orEmpty()
         else -> state.filtered
     }
@@ -269,7 +315,7 @@ internal fun FilesScreenContent(
         (sourceFilter == GallerySourceFilter.CLOUD ||
             (sourceFilter == GallerySourceFilter.ALL && cloudFiles.mayReadCatalog))
     val resultsPending = if (searchMode == FileSearchMode.OCR) ocr?.pending == true
-        else !useUnified && state.filterPending
+        else !useUnified && (state.filterPending || (browsingFolders && catalogVisible && folderIndex == null))
     val accessLabel = if (onOpenPermissionSettings == null) "접근 허용" else "앱 권한 설정"
     val openAccess = onOpenPermissionSettings ?: requestAccess
     val galleryItems = remember(
@@ -378,7 +424,7 @@ internal fun FilesScreenContent(
     val dragSelectionSession = Triple(
         Triple(activeFilter, searchMode, ocrQuery),
         Triple(sourceFilter, cloudFiles.accountUid, state.access),
-        useUnified,
+        useUnified to (browsingFolders to openedFolder),
     )
     val selectable = remember(visibleDeviceItems) { SelectionPolicy.candidates(visibleDeviceItems) }
     val selected = remember(visibleDeviceItems, state.selected) {
@@ -402,6 +448,11 @@ internal fun FilesScreenContent(
     LaunchedEffect(state.selected, startSelection) {
         if (startSelection || receipt?.remaining != state.selected) receipt = null
     }
+    LaunchedEffect(folderIndex, openedFolder, state.selected) {
+        if (folderIndex != null && selected.size != state.selected.size) clearSelection()
+    }
+    BackHandler(enabled = browsingFolders && openedFolder != null && !showSearch &&
+        !selectionMode && !showGallery && detail == null) { openFolder(null) }
     BackHandler(enabled = selectionMode, onBack = clearSelection)
     LaunchedEffect(selectionMode) {
         if (selectionMode) {
@@ -437,9 +488,13 @@ internal fun FilesScreenContent(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 resetKey = (Triple(activeFilter, searchMode, ocrQuery) to showSearch) to
                     Triple(state.catalogError != null || state.access == MediaAccess.NONE,
-                        sourceFilter, cloudFiles.accountUid),
+                        sourceFilter, cloudFiles.accountUid) to (browsingFolders to openedFolder),
                 header = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (browsingFolders && (showFolders || openedFolder?.let { folderIndex?.contains(it) } == true)) {
+                            FolderLocation(openedFolder, folderIndex?.let { folders.size },
+                                onBack = { openFolder(null) }, onExit = { changeFolderView(false) })
+                        }
                         FileToolbar(activeFilter, state.presets, updateFilter, selectionMode = selectionMode,
                             advanced = { showFilter = true }, save = { showSave = true },
                             deletePreset = actions.deletePreset, gridView = gridView,
@@ -464,6 +519,9 @@ internal fun FilesScreenContent(
                             sourceFilter = sourceFilter, showSourceFilter = cloudFiles.enabled,
                             onSourceFilterChange = switchLocation,
                             onClearConditions = clearConditions,
+                            folderView = browsingFolders, onFolderViewChange = changeFolderView,
+                            folderOrder = folderOrder.takeIf { showFolders },
+                            onFolderOrderChange = { folderOrder = it },
                             onStartSelection = if (selectable.isNotEmpty() && !selectionMode) {
                                 { startSelection = true }
                             } else null,
@@ -697,6 +755,15 @@ internal fun FilesScreenContent(
                                     Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                         EmptyState("검색 결과를 확인하는 중입니다", "현재 적용한 조건으로 기기 파일을 살펴보고 있습니다.")
                                     }
+                                showFolders && folders.isEmpty() ->
+                                    Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                        EmptyState("표시할 기기 폴더가 없습니다",
+                                            "접근이 허용되고 현재 조건에 맞는 사진과 동영상만 폴더별로 표시합니다.",
+                                            action = clearEmptyResultsAction)
+                                    }
+                                showFolders -> FileFolderBrowser(
+                                    folders, gridView, folderGrid, ::openFolder, Modifier.weight(1f),
+                                )
                                 searchMode == FileSearchMode.OCR && ocrQuery.isBlank() ->
                                     Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                         EmptyState("검색어를 입력해 주세요",
@@ -799,22 +866,28 @@ internal fun FilesScreenContent(
                 }
             }
 
-            if (!selectionMode && !resultsPending && receipt == null) {
-                when {
-                    useUnified && visibleGallery.isNotEmpty() -> FilesFooterSummary(
-                        "표시 ${visibleGallery.size}/${orderedGallery.size}개",
-                        visibleDeviceItems,
-                        if (sourceFilter == GallerySourceFilter.CLOUD) 0 else visibleGallery.size - visibleDeviceItems.size,
-                        selectable,
-                        actions.selectAll,
-                    )
-                    !useUnified && filtered.isNotEmpty() -> {
-                        val count = String.format(java.util.Locale.KOREA, "%,d", filtered.size)
-                        FilesFooterSummary(
-                            "총 ${count}개 · ${bytesLabel(filtered.sumOf { it.sizeBytes })}",
-                            visibleDeviceItems, 0, selectable,
+            if (!selectionMode && !resultsPending && receipt == null &&
+                ((useUnified && visibleGallery.isNotEmpty()) || (!useUnified && filtered.isNotEmpty()))) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        if (useUnified) FilesFooterSummary(
+                            "표시 ${visibleGallery.size}/${orderedGallery.size}개",
+                            visibleDeviceItems,
+                            if (sourceFilter == GallerySourceFilter.CLOUD) 0 else visibleGallery.size - visibleDeviceItems.size,
+                            selectable,
                             actions.selectAll,
-                        )
+                        ) else {
+                            val count = String.format(java.util.Locale.KOREA, "%,d", filtered.size)
+                            FilesFooterSummary(
+                                "총 ${count}개 · ${bytesLabel(FolderStoragePolicy.sumSizes(filtered))}",
+                                visibleDeviceItems, 0, selectable,
+                                actions.selectAll,
+                            )
+                        }
+                    }
+                    if (!browsingFolders && searchMode == FileSearchMode.FILES &&
+                        sourceFilter != GallerySourceFilter.CLOUD && visibleDeviceItems.isNotEmpty()) {
+                        IconAction("기기 폴더 보기", Icons.Outlined.Folder) { changeFolderView(true) }
                     }
                 }
             }
@@ -933,7 +1006,14 @@ internal fun FilesScreenContent(
                 }
             })
         if (showSave) SavePresetDialog({ name ->
-            if (useLibraryFilter) actions.savePresetForFilter(name, filesFilter) else actions.savePreset(name)
+            val current = openedFolder?.takeIf { browsingFolders && it.volume.isNotBlank() }
+            when {
+                current != null -> actions.savePresetForFilter(name, filesFilter.copy(
+                    folder = current.path.ifEmpty { "/" }, volume = current.volume, deviceOnly = true,
+                ))
+                useLibraryFilter -> actions.savePresetForFilter(name, filesFilter)
+                else -> actions.savePreset(name)
+            }
             showSave = false
         }, { showSave = false })
         detailCloud?.let { original ->

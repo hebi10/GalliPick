@@ -26,6 +26,37 @@ class CleanupResultUiTest {
         assertFalse(result.title.contains("완료"))
     }
 
+    @Test fun partialOutcomeReportsUnaccountedItemsEvenWhenAllReportedRowsSucceeded() {
+        val result = CleanupOperationResult.verified(TrashOutcome(1, 0, 0, 4_000_000L), false, 3, 20_000_000L)
+        assertEquals(CleanupResultStatus.PARTIAL, result.status)
+        assertEquals(2, result.unknownCount)
+        assertEquals(4_000_000L, result.confirmedCompletedBytes)
+        assertFalse(result.fullyConfirmed)
+    }
+
+    @Test fun impossibleCountsAndBytesNeverProduceSuccessOrAnActionableReceipt() {
+        val excess = CleanupOperationResult.verified(TrashOutcome(2, 0, 0, 3L), false, 1, 4L)
+        val excessBytes = CleanupOperationResult.verified(TrashOutcome(1, 0, 0, 5L), false, 1, 4L)
+        val missing = CleanupOperationResult.verified(TrashOutcome(0, 0, 0), true, 2, 4L)
+        for (result in listOf(excess, excessBytes, missing)) {
+            assertEquals(CleanupResultStatus.UNKNOWN, result.status)
+            assertEquals(0, result.completedCount)
+            assertEquals(result.requestedCount, result.unknownCount)
+            assertFalse(result.fullyConfirmed)
+        }
+    }
+
+    @Test fun aStaleSuccessSnapshotCannotDisplayTheCompletionIllustration() {
+        val stale = CleanupOperationResult(CleanupResultStatus.SUCCESS, false, requestedCount = 3, completedCount = 1)
+        assertFalse(stale.fullyConfirmed)
+        assertFalse(stale.title.contains("완료"))
+        val result = CleanupOperationResult.verified(TrashOutcome(1, 1, 1, 4_000_000L), false, 3, 20_000_000L)
+        assertEquals(CleanupResultStatus.PARTIAL, result.status)
+        assertEquals(1, result.unchangedCount)
+        assertEquals(1, result.unknownCount)
+        assertEquals(4_000_000L, result.confirmedCompletedBytes)
+    }
+
     @Test fun noObservedChangesAreNotSuccess() {
         assertEquals(CleanupResultStatus.FAILED,
             CleanupOperationResult.verified(TrashOutcome(0, 2, 0), false, 2, 2_000L).status)

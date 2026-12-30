@@ -467,7 +467,7 @@ class NativeScreenCaptureTest {
         compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
         awaitStoreThumbnails(minimumReady = 1)
         saveViewport("08-trash")
-        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("돌아가기").performClick()
         assertTrue("Seven store listing scenes must be captured", captures.length() == 7)
     }
 
