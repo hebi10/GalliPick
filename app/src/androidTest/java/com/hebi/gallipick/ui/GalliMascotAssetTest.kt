@@ -41,7 +41,7 @@ class GalliMascotAssetTest {
         val hashes = mutableSetOf<Long>()
         val assets = mascotPairs().map { it.second } +
             listOf(R.drawable.gp_cat_error_mono, R.drawable.gp_cat_backup_mono)
-        assertEquals(GalliScene.entries.size, assets.size)
+        assertEquals(GalliScene.entries.count { it != GalliScene.WELCOME }, assets.size)
         assets.forEach { monoId ->
             val mono = requireNotNull(BitmapFactory.decodeResource(resources, monoId))
             try {
@@ -62,6 +62,25 @@ class GalliMascotAssetTest {
                 assertTrue("The tabby must be visibly grey", grey > opaque / 3)
             } finally {
                 mono.recycle()
+            }
+        }
+    }
+
+    @Test fun bamkongUsesThreeDistinctTransparentIllustrationsAndOnlyCompletionHasAGreenCheck() {
+        val hashes = mutableSetOf<Long>()
+        for (id in listOf(R.drawable.gp_bamkong_hdr, R.drawable.gp_bamkong_hero, R.drawable.gp_bamkong_finish)) {
+            val art = requireNotNull(BitmapFactory.decodeResource(resources, id))
+            try {
+                assertEquals(1254, art.width)
+                assertEquals(1254, art.height)
+                assertTrue(hashes.add(colorSampleHash(art)))
+                assertTrue(countOpaque(art) > 3000)
+                assertEquals(0, Color.alpha(art.getPixel(0, 0)))
+                assertEquals(0, Color.alpha(art.getPixel(1253, 1253)))
+                if (id == R.drawable.gp_bamkong_finish) assertTrue(greenSamples(art) > 100)
+                if (id == R.drawable.gp_bamkong_hdr) assertTrue(greenSamples(art) < 100)
+            } finally {
+                art.recycle()
             }
         }
     }

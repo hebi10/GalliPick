@@ -206,7 +206,27 @@ internal fun HomeScreen(
                 if (expanded) {
                     HomeStorageSummary(state, storage, cloudStorage, requestAccess)
                     HomeStorageDetails(storage, waiting, browse, windowWidth, Modifier)
-                    if (storage != null) HomeQuickActions(browse, duplicates, twoColumns = maxWidth >= 360.dp * fontScale)
+                    if (storage != null) {
+                        when (state.scan.phase) {
+                            ScanPhase.FAILED -> {
+                                Text("중복 검사를 마치지 못했어요", color = Ink)
+                                if (state.scan.message.isNotBlank()) Text(state.scan.message, color = Muted)
+                                TextAction("다시 시도", duplicates)
+                            }
+                            ScanPhase.COMPLETE -> when {
+                                state.scan.skipped > 0 -> {
+                                    Text("읽지 못한 파일 ${state.scan.skipped}개", color = Muted)
+                                    TextAction("결과 확인", duplicates)
+                                }
+                                storage.scanCount > 0 -> Unit
+                                storage.hasDuplicateGroups -> Text("보호된 중복 사본은 제외했어요", color = Muted)
+                                state.access == MediaAccess.PARTIAL -> Text("허용한 파일 중에 중복이 없어요", color = Muted)
+                                else -> Text("중복 파일이 없어요", color = Muted)
+                            }
+                            else -> Unit
+                        }
+                    }
+                    HomeQuickActions(browse, duplicates, twoColumns = windowWidth >= 360.dp * fontScale, tabletTiles = wide)
                 }
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {

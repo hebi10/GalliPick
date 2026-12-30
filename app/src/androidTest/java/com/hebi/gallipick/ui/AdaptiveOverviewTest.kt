@@ -33,6 +33,16 @@ import org.junit.runner.RunWith
 class AdaptiveOverviewTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private fun expandStorage() {
+        val row = compose.onNodeWithContentDescription("저장공간 상세 보기")
+        row.assert(hasStateDescription("접힘")).performScrollTo().assertHasClickAction().performClick()
+        row.assert(hasStateDescription("펼침"))
+    }
+
+    private fun awaitHome(label: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun homeShortcutAssetsAreVectorDrawablesAndOldFilesFilterIsPreserved() {
         val assets = listOf(
             R.drawable.gp_home_photo,
@@ -66,6 +76,8 @@ class AdaptiveOverviewTest {
                 }
             }
         } }
+        compose.onNodeWithText("오래된 파일").assertDoesNotExist()
+        expandStorage()
         compose.onNode(hasText("오래된 파일") and hasClickAction()).performScrollTo().performClick()
         compose.runOnIdle {
             val filter = requireNotNull(applied)
@@ -85,17 +97,24 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        compose.onNodeWithText("중복 검사 시작하기").assertIsDisplayed()
-        val welcomeTop = compose.onNodeWithText("같은 사진과 동영상을 찾아요").fetchSemanticsNode().positionInRoot.y
-        val storageTop = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().positionInRoot.y
-        val shortcut = compose.onNodeWithText("사진·동영상 중복 찾기")
-        val shortcutTop = shortcut.fetchSemanticsNode().positionInRoot.y
+        awaitHome("오늘 1장 고르기")
+        val primary = compose.onNodeWithText("파일 둘러보기").assertIsDisplayed().assertHasClickAction()
+            .getUnclippedBoundsInRoot()
+        val space = compose.onNodeWithText("남은 공간 32.0 GB").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val today = compose.onNodeWithText("오늘 1장 고르기").getUnclippedBoundsInRoot()
+        val tools = compose.onNodeWithText("모든 정리 도구").getUnclippedBoundsInRoot()
         val historyRow = compose.onNodeWithText("최근 정리 내역")
-        assertTrue("Storage should precede the next action even with cleanup history", storageTop < welcomeTop)
-        assertTrue("The next action should precede the shortcuts", welcomeTop < shortcutTop)
-        assertTrue("The shortcuts should precede recent cleanup history",
-            shortcutTop < historyRow.fetchSemanticsNode().positionInRoot.y)
+        assertTrue("Free space precedes the recommended task", space.bottom <= primary.top)
+        assertTrue("A short window keeps the primary task first", primary.bottom <= today.top && today.bottom <= tools.top)
+        assertTrue("The tools precede cleanup history", tools.bottom <= historyRow.getUnclippedBoundsInRoot().top)
         historyRow.performScrollTo().assertIsDisplayed()
+        expandStorage()
+        val shortcut = compose.onNodeWithText("사진·동영상 중복 찾기")
+        val details = compose.onNodeWithText("내부 저장공간 32.0 GB 남음")
+        assertTrue("Expanded details come before the quick grid",
+            details.getUnclippedBoundsInRoot().bottom < shortcut.getUnclippedBoundsInRoot().top)
+        assertTrue("The quick grid precedes recent cleanup history",
+            shortcut.getUnclippedBoundsInRoot().bottom < historyRow.getUnclippedBoundsInRoot().top)
         shortcut.performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("용량 큰 파일").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("오래된 파일").performScrollTo().assertIsDisplayed()
@@ -103,18 +122,22 @@ class AdaptiveOverviewTest {
 
     @Test fun compactHomeAtLargeFontKeepsHeroAndFourShortcutsOperable() {
         var duplicateOpens = 0
+        val photo = homeState().items.single()
+        val pair = homeState().copy(items = listOf(photo, photo.copy(id = 2, uri = "content://fixture/second")))
         compose.setContent {
             GalliPickTheme {
                 CompositionLocalProvider(LocalDensity provides Density(.6f, fontScale = 1.6f)) {
                     Surface(Modifier.requiredSize(320.dp, 540.dp)) {
-                        HomeScreen(homeState(), {}, {}, { duplicateOpens++ }, {})
+                        HomeScreen(pair, {}, {}, { duplicateOpens++ }, {})
                     }
                 }
             }
         }
-        compose.onNodeWithText("같은 사진과 동영상을 찾아요").performScrollTo().assertIsDisplayed()
-        compose.onNode(hasText("중복 검사 시작하기") and hasClickAction())
+        awaitHome("검사 범위 확인")
+        compose.onNodeWithText("같은 크기의 파일이 있어요.\n내용까지 확인할까요?").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("검사 범위 확인") and hasClickAction())
             .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        expandStorage()
         for (title in listOf("파일 둘러보기", "사진·동영상 중복 찾기", "용량 큰 파일", "오래된 파일")) {
             compose.onNode(hasText(title) and hasClickAction())
                 .performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
@@ -133,14 +156,26 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val wideAction = compose.onNodeWithText("사진·동영상 중복 찾기").fetchSemanticsNode().boundsInRoot
-        val wideStorage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
-        assertTrue("A wide home should place storage beside the quick grid", wideStorage.right <= wideAction.left)
+        awaitHome("오늘 1장 고르기")
+        val primary = compose.onNodeWithText("파일 둘러보기")
+        val secondary = compose.onNodeWithText("오늘 1장 고르기")
+        val widePrimary = primary.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val wideTask = secondary.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val wideStorage = compose.onNodeWithText("남은 공간 32.0 GB").getUnclippedBoundsInRoot()
+        assertTrue("A wide home puts the recommended task beside quick actions", widePrimary.right < wideTask.left)
+        assertTrue("The storage row spans both columns", wideStorage.bottom <= wideTask.top &&
+            wideStorage.left <= widePrimary.left && wideStorage.right >= wideTask.right)
 
         compose.runOnIdle { width.value = 360.dp }
-        val narrowAction = compose.onNodeWithText("사진·동영상 중복 찾기").fetchSemanticsNode().boundsInRoot
-        val narrowStorage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
-        assertTrue("A narrow home should show storage before the shortcut grid", narrowStorage.bottom < narrowAction.top)
+        val narrowPrimary = primary.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val narrowTask = secondary.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val narrowStorage = compose.onNodeWithText("남은 공간 32.0 GB").getUnclippedBoundsInRoot()
+        assertTrue("Narrow windows stack tasks below the storage row",
+            narrowStorage.bottom < narrowPrimary.top && narrowPrimary.bottom < narrowTask.top)
+        expandStorage()
+        val narrowAction = compose.onNodeWithText("사진·동영상 중복 찾기").getUnclippedBoundsInRoot()
+        val details = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").getUnclippedBoundsInRoot()
+        assertTrue("Expanded details lead into the shortcuts", details.bottom < narrowAction.top)
     }
 
     @Test fun tabletHomeBalancesDashboardPanelsAndShowsAccessibleMediaCounts() {
@@ -159,19 +194,23 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val welcome = compose.onNodeWithText("같은 사진과 동영상을 찾아요").fetchSemanticsNode().boundsInRoot
-        val storage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
-        val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
-            .fetchSemanticsNode().boundsInRoot
-
+        awaitHome("시작·중간·끝 보기")
+        val welcome = compose.onNodeWithText("큰 영상부터 살펴볼까요?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val storage = compose.onNodeWithText("남은 공간 32.0 GB").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val task = compose.onNodeWithText("오늘 1장 고르기").assertIsDisplayed().assertHasClickAction()
+            .getUnclippedBoundsInRoot()
         assertTrue("Tablet storage should come first", storage.bottom < welcome.top)
-        assertTrue("Tablet shortcuts should form a separate right-hand dashboard column", storage.right < shortcut.left)
-        assertTrue("Tablet quick actions should align beside the storage section", shortcut.top < welcome.top)
-        assertTrue("Tablet shortcut cards need roomy touch targets", shortcut.height >= 150 * .6f)
+        assertTrue("Tablet shortcuts sit in the separate right column", welcome.right < task.left)
+        assertTrue("The two columns start together", task.top == welcome.top)
+        compose.onNodeWithText("모든 정리 도구").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        expandStorage()
+        val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
+            .performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Tablet shortcut cards need roomy touch targets", shortcut.bottom - shortcut.top >= 150.dp)
         compose.waitUntil(5000) { compose.onAllNodesWithText("사진 1개 · 1 KB").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("사진 1개 · 1 KB").assertIsDisplayed()
-        compose.onNodeWithText("동영상 1개 · 2 KB").assertIsDisplayed()
-        compose.onNode(hasText("사진·동영상 중복 찾기") and hasClickAction()).performClick()
+        compose.onNodeWithText("사진 1개 · 1 KB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("동영상 1개 · 2 KB").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("사진·동영상 중복 찾기") and hasClickAction()).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(1, duplicateOpens) }
     }
 
@@ -185,12 +224,16 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        val welcome = compose.onNodeWithText("같은 사진과 동영상을 찾아요").fetchSemanticsNode().boundsInRoot
-        val storage = compose.onNodeWithText("내부 저장공간 32.0 GB 남음").fetchSemanticsNode().boundsInRoot
-        val shortcut = compose.onNode(hasText("사진·동영상 중복 찾기") and hasClickAction())
-            .fetchSemanticsNode().boundsInRoot
-        assertTrue("Medium screens lead with storage", storage.bottom < welcome.top)
-        assertTrue("Medium screens show the next action before the shortcuts", welcome.bottom < shortcut.top)
+        awaitHome("오늘 1장 고르기")
+        val welcome = compose.onNodeWithText("지금 확인할 항목이 없어요.").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val storage = compose.onNodeWithText("남은 공간 32.0 GB").getUnclippedBoundsInRoot()
+        val shortcut = compose.onNode(hasText("오늘 1장 고르기") and hasClickAction())
+            .assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Landscape screens lead with the free space row", storage.bottom < welcome.top)
+        assertTrue("The primary task leads the tools column", welcome.right < shortcut.left && welcome.top == shortcut.top)
+        expandStorage()
+        compose.onNodeWithText("사진 1개 · 1 KB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("사진·동영상 중복 찾기").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("사진 0개").assertDoesNotExist()
     }
 

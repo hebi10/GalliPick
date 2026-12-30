@@ -160,7 +160,8 @@ class GalliDesignSystemTest {
                 .captureToImage().asAndroidBitmap()
             try {
                 var darkStrokes = 0
-                var lightFace = 0
+                var eyeWhites = 0
+                var star = 0
                 for (y in 0 until bitmap.height) {
                     for (x in 0 until bitmap.width) {
                         val pixel = bitmap.getPixel(x, y)
@@ -168,12 +169,13 @@ class GalliDesignSystemTest {
                         val green = android.graphics.Color.green(pixel)
                         val blue = android.graphics.Color.blue(pixel)
                         if (red < 90 && green < 90 && blue < 90) darkStrokes++
-                        if (red in 155..235 && green in 155..235 && blue in 155..235 &&
-                            maxOf(red, green, blue) - minOf(red, green, blue) < 20) lightFace++
+                        if (red > 239 && green > 239 && blue > 239) eyeWhites++
+                        if (red > 200 && green > 140 && blue < 140 && red > blue + 60) star++
                     }
                 }
                 assertTrue("$tag cat face must retain dark outline and details", darkStrokes > 24)
-                assertTrue("$tag cat face must retain silver grey fur", lightFace > 24)
+                assertTrue("$tag the eyes must remain visible", eyeWhites > 24)
+                assertTrue("$tag the yellow star must remain visible", star > 1)
             } finally {
                 bitmap.recycle()
             }
@@ -184,11 +186,11 @@ class GalliDesignSystemTest {
         val resources = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
             .targetContext.resources
         val bitmap = android.graphics.BitmapFactory.decodeResource(
-            resources, com.hebi.gallipick.R.drawable.gp_cat_avatar_header,
+            resources, com.hebi.gallipick.R.drawable.gp_bamkong_hdr,
         )
         try {
-            assertEquals(192, bitmap.width)
-            assertEquals(192, bitmap.height)
+            assertEquals(1254, bitmap.width)
+            assertEquals(1254, bitmap.height)
             assertEquals(0, android.graphics.Color.alpha(bitmap.getPixel(0, 0)))
             assertTrue(
                 "Cat face center must be opaque",
