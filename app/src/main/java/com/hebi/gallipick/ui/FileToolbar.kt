@@ -100,7 +100,8 @@ internal fun FileToolbar(
     var searchFocused by remember(showSearch) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val compactSearchScope = LocalConfiguration.current.screenHeightDp < 520 || fontScale >= 1.5f
+    val configuration = LocalConfiguration.current
+    val compactSearchScope = configuration.screenHeightDp < 520 || fontScale >= 1.5f
     val fileActions: @Composable () -> Unit = {
         Row(
             Modifier.semantics { contentDescription = "파일 도구 모음" },
@@ -200,6 +201,31 @@ internal fun FileToolbar(
                 else change(filter.copy(query = it))
             }
             val searchLabel = if (searchMode == FileSearchMode.OCR) "사진 속 글자 검색" else "파일 이름 또는 폴더 검색"
+            val inlineScope = configuration.screenHeightDp < 520 && configuration.screenWidthDp >= 600 * fontScale
+            val scopeMenu: @Composable () -> Unit = {
+                Box {
+                    ToolbarChoice(
+                        searchMode.label, "검색 범위 변경", searchMode.label,
+                        photoTextSearch, Modifier.testTag("files-search-scope"),
+                    ) { menu = "search-scope" }
+                    DropdownMenu(expanded = menu == "search-scope", onDismissRequest = { menu = null }) {
+                        FileSearchMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(mode.label) },
+                                onClick = {
+                                    onSearchModeChange(mode)
+                                    menu = null
+                                },
+                                modifier = Modifier.testTag("files-search-scope-${mode.name.lowercase()}")
+                                    .semantics { selected = searchMode == mode },
+                                trailingIcon = {
+                                    if (searchMode == mode) GalliIcon(Icons.Outlined.Check, null)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             val finishSearch: () -> Unit = {
                 focusManager.clearFocus()
                 keyboard?.hide()
@@ -230,35 +256,16 @@ internal fun FileToolbar(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { finishSearch() }),
                 )
+                if (inlineScope) scopeMenu()
                 if ((searchFocused || query.isNotBlank()) && !compactSearchScope) {
                     TextAction("검색 완료", finishSearch)
                 }
             }
 
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                if (compactSearchScope || maxWidth < 300.dp * fontScale) {
-                    ToolbarChoice(
-                        searchMode.label, "검색 범위 변경", searchMode.label,
-                        photoTextSearch, Modifier.testTag("files-search-scope"),
-                    ) { menu = "search-scope" }
-                    DropdownMenu(expanded = menu == "search-scope", onDismissRequest = { menu = null }) {
-                        FileSearchMode.entries.forEach { mode ->
-                            DropdownMenuItem(
-                                text = { Text(mode.label) },
-                                onClick = {
-                                    onSearchModeChange(mode)
-                                    menu = null
-                                },
-                                modifier = Modifier.testTag("files-search-scope-${mode.name.lowercase()}")
-                                    .semantics { selected = searchMode == mode },
-                                trailingIcon = {
-                                    if (searchMode == mode) GalliIcon(Icons.Outlined.Check, null)
-                                },
-                            )
-                        }
-                    }
-                } else {
-                    FileSearchScopeChips(searchMode, onSearchModeChange)
+            if (!inlineScope) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (compactSearchScope || maxWidth < 300.dp * fontScale) scopeMenu()
+                    else FileSearchScopeChips(searchMode, onSearchModeChange)
                 }
             }
         }

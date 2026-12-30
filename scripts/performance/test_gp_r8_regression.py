@@ -23,16 +23,17 @@ def baseline():
 
 
 class RegressionEvidenceTest(TestCase):
-    def test_ocr_benchmark_opens_search_and_selects_the_ocr_scope(self):
+    def test_ocr_benchmark_selects_the_ocr_scope_and_confirms_device_analysis(self):
         with patch('gp_r8_regression.tap', side_effect=lambda *labels, **_: labels[0]) as tap, \
                 patch('gp_r8_regression.wait_label') as wait_label, patch('gp_r8_regression.time.sleep'):
             run_ocr()
         self.assertEqual(tap.call_args_list, [
             call('파일'), call('파일 검색'), call('검색 범위 변경', '사진 속 글자'), call('사진 속 글자'),
             call('파일 검색 닫기'), call('사진 글자 분석 시작', '미분석 사진 글자 분석', '미분석·실패 사진 다시 분석', enabled=True),
+            call('기기에서 읽기', enabled=True),
         ])
         self.assertEqual(wait_label.call_args_list, [
-            call('파일 조건 선택'), call('글자 분석 완료', seconds=120),
+            call('파일 조건 선택'), call('기기에서 글자 읽기'), call('글자 분석 완료', seconds=120),
         ])
 
     def test_video_requires_the_full_screen_gallery_and_enabled_playback_with_positive_progress(self):

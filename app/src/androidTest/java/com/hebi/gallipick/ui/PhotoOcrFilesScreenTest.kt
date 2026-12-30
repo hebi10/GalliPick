@@ -15,6 +15,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
@@ -118,7 +120,15 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("사진 속 글자").performClick()
         val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
         search.performTextInput("서울")
+        search.performImeAction()
         awaitPhoto("trip.jpg")
+        // Finish the IME transition before switching to the full-screen gallery.
+        compose.waitUntil(5_000) {
+            compose.runOnUiThread {
+                ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+        }
         compose.onNodeWithText("글자 분석 완료").assertIsNotEnabled()
         compose.onNodeWithText("사진 다시 분석").assertDoesNotExist()
         compose.onNode(hasContentDescription("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()

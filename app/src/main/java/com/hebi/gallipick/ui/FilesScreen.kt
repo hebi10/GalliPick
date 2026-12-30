@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -645,8 +646,11 @@ internal fun FilesScreenContent(
                     val screenWidth = maxWidth
                     val availableBodyHeight = maxHeight
                     val screenFontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                    // On a short landscape display a stacked OCR panel can leave only the
+                    // section heading visible, with the first matching photo off screen.
+                    val shortBody = LocalConfiguration.current.screenHeightDp < 520
                     val ocrSidebar = showOcrIndex && wide &&
-                        screenWidth >= 900.dp * screenFontScale
+                        screenWidth >= (if (shortBody) 600.dp else 900.dp) * screenFontScale
                     val sidebarWidth = (screenWidth * .28f).coerceIn(240.dp, 320.dp)
                     val useSideDetail = !ocrSidebar && wide && screenWidth >= 840.dp && maxHeight >= 420.dp
                     val sideDetail = useSideDetail && detail != null
