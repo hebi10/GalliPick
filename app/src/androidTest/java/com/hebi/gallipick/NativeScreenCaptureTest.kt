@@ -403,6 +403,9 @@ class NativeScreenCaptureTest {
         }
 
         compose.onNodeWithText("갤러리픽").assertIsDisplayed()
+        // The catalog becomes ready before the recommended video thumbnail is decoded.
+        awaitStoreThumbnails(minimumReady = 1)
+        compose.onNodeWithContentDescription("추천 영상 미리보기", useUnmergedTree = true).assertIsDisplayed()
         saveViewport("01-home")
 
         navigate("파일")
