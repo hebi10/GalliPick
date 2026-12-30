@@ -95,6 +95,35 @@ import java.util.Locale
  */
 @RunWith(AndroidJUnit4::class)
 class NativeScreenCaptureTest {
+    // QA-only invocation on the emulator. Keep the original store capture and its checks intact.
+    companion object {
+        @org.junit.AfterClass
+        @JvmStatic
+        fun verifyFolderScopeAndInbox() {
+            if (InstrumentationRegistry.getArguments().getString("captureProfile") != "store-listing") return
+            val folder = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "native-screen-captures")
+            val classes = listOf(
+                com.hebi.gallipick.ui.ProtectedFolderSettingsTest::class.java,
+                com.hebi.gallipick.ui.FileFolderBrowserTest::class.java,
+                com.hebi.gallipick.ui.FolderStorageScreenTest::class.java,
+                com.hebi.gallipick.ui.PhotoReviewInboxScreenTest::class.java
+            )
+            val lines = mutableListOf<String>()
+            val junit = org.junit.runner.JUnitCore()
+            junit.addListener(object : org.junit.runner.notification.RunListener() {
+                override fun testFinished(description: org.junit.runner.Description) {
+                    lines += description.className + "#" + description.methodName
+                }
+            })
+            val result = junit.run(*classes.toTypedArray())
+            check(result.wasSuccessful() && result.runCount == 18 && result.ignoreCount == 0 && lines.distinct().size == 18) {
+                "Folder and inbox cases " + result.runCount + ", ignored " + result.ignoreCount +
+                    "\n" + result.failures.joinToString("\n") { it.description.toString() + "\n" + it.trace.take(1450) }
+            }
+            File(folder, "QA022-18-passed.txt").writeText(lines.joinToString("\n"))
+        }
+    }
+
     @get:Rule val compose = createEmptyComposeRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
