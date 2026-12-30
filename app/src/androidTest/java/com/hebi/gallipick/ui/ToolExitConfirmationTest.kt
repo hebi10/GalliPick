@@ -99,14 +99,21 @@ class ToolExitConfirmationTest {
     @Test fun systemAndHeaderBackCanDismissWithoutStoppingBackup() {
         val job = Job()
         showTool(ToolWorkKind.BACKUP, job)
+        // The activity can be RESUMED while Android is still handing focus over
+        // from the previous test's window. Only a focused activity can receive Back.
+        compose.waitUntil(5_000) {
+            compose.runOnUiThread { compose.activity.hasWindowFocus() }
+        }
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("작업을 중지하고 나갈까요?").assertIsDisplayed()
         compose.onNodeWithText("파일이 일부 남을 수 있습니다", substring = true).assertIsDisplayed()
         // A visible Compose dialog may not own Android's Back key yet.
         compose.waitUntil(5_000) {
-            compose.runOnIdle {
+            compose.runOnUiThread {
                 val activityWindow = compose.activity.window.decorView
-                WindowInspector.getGlobalWindowViews().any { it !== activityWindow && it.hasWindowFocus() }
+                WindowInspector.getGlobalWindowViews().any {
+                    it !== activityWindow && it.isAttachedToWindow && it.hasWindowFocus()
+                }
             }
         }
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
