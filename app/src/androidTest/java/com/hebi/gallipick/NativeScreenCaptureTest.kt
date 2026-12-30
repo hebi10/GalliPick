@@ -463,6 +463,10 @@ class NativeScreenCaptureTest {
         compose.onNodeWithContentDescription("중복 파일 목록").performScrollToNode(selectCandidates)
         compose.onNode(selectCandidates).performClick()
         compose.onNodeWithText("이번에 담은 파일 ${videoSamples.size - 1}개 확인").performClick()
+        // Opening the sheet revalidates both the selected files and the surviving copy on IO.
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithText("휴지통 이동 확인").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("휴지통 이동 확인").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
         awaitStoreThumbnails(minimumReady = 1)
