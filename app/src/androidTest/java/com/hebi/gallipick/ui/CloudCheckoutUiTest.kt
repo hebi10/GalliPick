@@ -1,6 +1,7 @@
 package com.hebi.gallipick.ui
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -17,9 +18,11 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -107,7 +110,7 @@ class CloudCheckoutUiTest {
 
     @Test
     fun homeToGoogleSignInToCheckoutRemovesBannerWithoutManualRecovery() {
-        val billing = showJourney()
+        val billing = showJourney(reviewedHome = true)
 
         if (useSdkBanner) {
             compose.waitUntil(20_000L) {
@@ -148,7 +151,7 @@ class CloudCheckoutUiTest {
         billingCta().assertDoesNotExist()
         capture("04-verified-purchase")
         compose.onNodeWithText("홈으로").performClick()
-        compose.onNodeWithText("내부 저장공간", substring = true).assertIsDisplayed()
+        checkHomeStorageDetails()
         compose.onNodeWithText("광고 제거").assertDoesNotExist()
         compose.onNodeWithText("광고").assertDoesNotExist()
         compose.onNodeWithTag("home-admob-banner").assertDoesNotExist()
@@ -162,9 +165,9 @@ class CloudCheckoutUiTest {
     @Test
     fun firstHomeVisitReconcilesAPlayPurchaseMissingFromTheServer() {
         val billing = FakeBillingSession().apply { purchaseWaitingForRecovery = true }
-        showJourney(billing, signedIn = true)
+        showJourney(billing, signedIn = true, reviewedHome = true)
         compose.waitUntil(5_000L) { compose.runOnIdle { billing.recoverCalls > 0 } }
-        compose.onNodeWithText("내부 저장공간", substring = true).assertIsDisplayed()
+        checkHomeStorageDetails()
         compose.onNodeWithText("광고 제거").assertDoesNotExist()
         compose.onNodeWithText("광고").assertDoesNotExist()
         compose.runOnIdle {
@@ -176,7 +179,7 @@ class CloudCheckoutUiTest {
     @Test
     fun pendingPaymentBlocksNewCheckoutUntilPlayReportsNoPurchase() {
         val billing = FakeBillingSession().apply { returnPendingFromCheckout = true }
-        showJourney(billing)
+        showJourney(billing, reviewedHome = true)
         compose.onNodeWithText("광고 제거").performScrollTo().performClick()
         compose.onNodeWithText("Google로 로그인").performClick()
         selectMonthlyTenGbAndOpenQuote()
@@ -377,7 +380,12 @@ class CloudCheckoutUiTest {
     @Test
     fun newSignedInCloudAccountOpensCheckoutOnlyAfterChoosingTheBillingRoute() {
         val billing = FakeBillingSession(includeAnnualPlan = true, includeExtraPlans = true)
-        showJourney(billing, signedIn = true)
+        showJourney(billing, signedIn = true, reviewedHome = true)
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithText("광고 제거").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("광고 제거").performScrollTo().assertIsDisplayed()
+        checkHomeStorageDetails()
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         compose.onNode(tab and hasText("보관")).performClick()
         compose.onNodeWithText("요금제·결제").performScrollTo().assertIsDisplayed()
@@ -431,6 +439,7 @@ class CloudCheckoutUiTest {
             FakeBillingSession(includeAnnualPlan = true, includeExtraPlans = true),
             signedIn = true,
             adRemovalSalesEnabled = false,
+            reviewedHome = true,
         )
         compose.onNodeWithText("광고 제거").assertDoesNotExist()
         openCloudBilling()
@@ -609,12 +618,20 @@ class CloudCheckoutUiTest {
         compose.onNodeWithText("요금제·결제").performScrollTo().performClick()
     }
 
+    private fun checkHomeStorageDetails() {
+        val storage = compose.onNodeWithContentDescription("저장공간 상세 보기")
+        storage.assert(hasStateDescription("접힘")).performScrollTo().performClick()
+        storage.assert(hasStateDescription("펼침"))
+        compose.onNodeWithText("내부 저장공간", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
     private fun showJourney(
         billing: FakeBillingSession = FakeBillingSession(),
         signedIn: Boolean = false,
         replacementBilling: FakeBillingSession? = null,
         accountChoices: Channel<Result<String>>? = null,
         adRemovalSalesEnabled: Boolean = true,
+        reviewedHome: Boolean = false,
     ): FakeBillingSession {
         val identity = CloudAccountIdentity("checkout-test", "테스트 계정", null)
         val replacement = CloudAccountIdentity("replacement-checkout-test", "새 테스트 계정", null)
@@ -641,6 +658,18 @@ class CloudCheckoutUiTest {
         )
         val activity = compose.activity
         val vm = AppViewModel(activity.application)
+        if (reviewedHome && !vm.ui.value.hasReviewedMedia) {
+            // Seed the real review-completion transition only for this test's view model.
+            val prefs = activity.getSharedPreferences("filters", Context.MODE_PRIVATE)
+            val existed = prefs.contains("review_started")
+            try {
+                vm.noteMediaReview()
+            } finally {
+                val editor = prefs.edit()
+                if (existed) editor.putBoolean("review_started", false) else editor.remove("review_started")
+                editor.apply()
+            }
+        }
         compose.runOnUiThread { activity.enableEdgeToEdge() }
         compose.setContent {
             GalliPickTheme(AppThemeMode.LIGHT) {
@@ -677,6 +706,11 @@ class CloudCheckoutUiTest {
                     onBillingScreenVisible = { billingVisible = it },
                 )
             }
+        }
+        if (reviewedHome) {
+            compose.onNodeWithText("광고 제거").assertDoesNotExist()
+            compose.onNodeWithText("나중에").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription("저장공간 상세 보기").assert(hasStateDescription("접힘"))
         }
         return billing
     }
