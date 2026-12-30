@@ -79,6 +79,9 @@ class PhotoReviewInboxScreenTest {
             }
         }
         compose.onNodeWithTag("review-inbox-groups").assertExists()
+        compose.onNodeWithTag("review-inbox-preview").assertIsDisplayed()
+        compose.onNodeWithTag("review-inbox-detail").assertDoesNotExist()
+        compose.onAllNodesWithContentDescription("정리 후보 상태 선택").assertCountEquals(0)
         compose.onNodeWithContentDescription("유사 사진 3장 검토").performClick()
         compose.onNodeWithTag("review-inbox-detail").assertExists()
         compose.onNodeWithText("사진 A/B 비교").assertExists()
@@ -152,6 +155,39 @@ class PhotoReviewInboxScreenTest {
         compose.onNodeWithText("보류한 사진을 모두 봤어요").assertExists()
         compose.onNodeWithText("전체 보기").performScrollTo().performClick()
         compose.onNodeWithText("첫 묶음 이어보기").assertExists()
+    }
+
+    @Test fun deferredFilterConfirmsOnlyVisibleCandidatesAndHonorsOtherHolds() {
+        val a = SimilarPhotoGroup("A", listOf(photo("a"), photo("held"), photo("aLater")))
+        val b = SimilarPhotoGroup("B", listOf(photo("b"), photo("held")))
+        val c = SimilarPhotoGroup("C", listOf(photo("c"), photo("cLater")))
+        val groups = listOf(a, b, c)
+        val notes = groups.flatMap { source ->
+            source.items.map { item ->
+                val mark = when {
+                    item.uri.endsWith("Later") -> PhotoReviewDecision.DEFER
+                    source.id == "B" && item.uri == "held" -> PhotoReviewDecision.KEEP
+                    else -> PhotoReviewDecision.CANDIDATE
+                }
+                PhotoReviewEntry(source.id, item.uri, item.fingerprint, item.volumeVersion, mark, 1L)
+            }
+        }
+        var selected: Set<String>? = null
+        compose.setContent {
+            GalliPickTheme {
+                PhotoReviewInboxScreen(groups, notes, emptySet(), {}, {}, { _, _, _ -> }, { _, _ -> },
+                    onConfirmCandidates = { selected = it }, onClear = {})
+            }
+        }
+        compose.onNodeWithText("보류").performClick()
+        compose.onNodeWithTag("review-inbox-groups").performScrollToKey("review-foot")
+        compose.onNodeWithText("정리 후보 2장 확인").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(setOf("a", "c"), selected) }
+        compose.onNodeWithTag("review-inbox-groups").performScrollToIndex(0)
+        compose.onNodeWithText("완료").performClick()
+        compose.onNodeWithTag("review-inbox-groups").performScrollToKey("review-foot")
+        compose.onNodeWithText("정리 후보 1장 확인").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(setOf("b"), selected) }
     }
 
     private fun photo(id: String): SimilarPhoto = SimilarPhoto(

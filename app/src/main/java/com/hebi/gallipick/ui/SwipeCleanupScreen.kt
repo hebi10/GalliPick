@@ -2,31 +2,38 @@ package com.hebi.gallipick.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
-import com.hebi.gallipick.domain.PhotoReviewDecision
-import com.hebi.gallipick.domain.ReviewUpdate
-import com.hebi.gallipick.domain.asSingleReview
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.East
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.North
+import androidx.compose.material.icons.outlined.West
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,7 +41,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.PhotoReviewDecision
+import com.hebi.gallipick.domain.ReviewUpdate
 import com.hebi.gallipick.domain.SelectionPolicy
+import com.hebi.gallipick.domain.asSingleReview
 import java.util.UUID
 import kotlin.math.abs
 
@@ -101,9 +111,9 @@ internal class SwipeReviewSession(val id: String) {
     fun undoDefer(file: MediaItem) { later.remove(file.uri) }
 
     fun repeatDeferred() {
+        // Reopening starts a new cursor, not a new set of decisions.
         round = later.toMap()
         last = null
-        later.clear()
     }
 }
 
@@ -134,6 +144,10 @@ internal fun SwipeCleanupScreen(
     var confirmExit by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val changes = deferred.changes(files)
     val pending = changes.sumOf { it.include.size }
+    // The visible file version may change between rounds. Use the exact save payload for counts.
+    val held = changes.count { it.choices.values.single() == PhotoReviewDecision.DEFER }
+    val kept = changes.count { it.choices.values.single() == PhotoReviewDecision.KEEP }
+    val totals = "남김 ${kept}장 · 후보 ${pending}장 · 보류 ${held}장"
     val leave: () -> Unit = {
         if (!saving) {
             if (onApply != null && deferred.changes(files).isNotEmpty()) confirmExit = true else onBack()
@@ -175,84 +189,106 @@ internal fun SwipeCleanupScreen(
         if (undoCart && onApply == null) onUndoAdd(previous)
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = leave)
-            Text("한 장씩 넘기기", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text("한 장씩 넘기기", Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium)
             if (onApply == null) TextAction("담은 파일", onCart)
-            else Text("${minOf(position + 1, deck.size)} / ${deck.size}", color = Muted)
+            else if (deck.isNotEmpty()) Text("${minOf(position + 1, deck.size)} / ${deck.size}",
+                style = MaterialTheme.typography.titleSmall)
         }
         LinearProgressIndicator(
             progress = { position.toFloat() / deck.size.coerceAtLeast(1) },
             modifier = Modifier.fillMaxWidth(), color = Primary, trackColor = Line,
         )
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val controls: @Composable (Modifier) -> Unit = { modifier ->
-                Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("검토 $position / ${deck.size}개 · 보류 ${deferred.count}개", style = MaterialTheme.typography.labelLarge, color = Muted)
-                    if (previousDecision != null) Text(when (previousDecision) {
-                        PhotoReviewDecision.KEEP -> "저장한 검토 · 남김"
-                        PhotoReviewDecision.DEFER -> "저장한 검토 · 보류"
-                        PhotoReviewDecision.CANDIDATE -> "저장한 검토 · 후보"
-                    }, color = Muted)
-                    if (onApply != null) Text("남김 ${changes.count { it.choices.values.first() == PhotoReviewDecision.KEEP }}장 · 후보 ${pending}장", color = Primary)
-                    if (current != null) {
-                        Text(current.displayName, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        val detail = if (current.kind == MediaKind.VIDEO) "동영상 · ${durationLabel(current.durationMs)}" else "사진"
-                        Text("$detail · ${bytesLabel(current.sizeBytes)} · ${current.relativePath}",
-                            style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(if (isProtected) "보호된 사진은 남김과 보류만 선택할 수 있어요."
-                            else if (canAdd) "왼쪽은 후보, 위는 보류, 오른쪽은 남김이에요."
-                            else "담을 수 있는 개수에 도달했어요. 후보를 줄여 주세요.",
-                            style = MaterialTheme.typography.bodySmall, color = Muted)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (choice in SwipeChoice.entries) {
-                                ActionButton(choice.label, { decide(choice) }, Modifier.weight(1f),
-                                    enabled = choice != SwipeChoice.CART || canAdd,
-                                    tone = GalliTone.Safe.takeIf { choice == SwipeChoice.KEEP })
-                            }
+            val horizontal = maxWidth >= 500.dp && maxWidth > maxHeight
+            val compact = maxHeight < 340.dp
+            val captionHeight = maxHeight * .30f
+            val footer: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = { undo() }, enabled = canUndo && !saving,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) {
+                        if (LocalDensity.current.fontScale <= 1.3f) {
+                            GalliIcon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(20.dp),
+                                if (canUndo && !saving) Ink else Muted)
+                            Spacer(Modifier.width(4.dp))
                         }
-                    } else {
-                        Text(if (deck.isEmpty()) "검토할 파일이 없습니다" else "검토를 마쳤습니다",
-                            style = MaterialTheme.typography.titleMedium)
-                        Text("원본은 그대로 있어요. 후보는 이동 전에 다시 확인해요.",
-                            style = MaterialTheme.typography.bodyMedium, color = Muted)
-                        if (deferred.count > 0) ActionButton("보류한 파일 다시 보기", {
-                            deferred.repeatDeferred()
-                            next = 0
-                            previousVersion = null
-                            lastChoice = null
-                        }, Modifier.fillMaxWidth())
+                        Text("되돌리기", color = if (canUndo && !saving) Ink else Muted)
                     }
-                    ActionButton("되돌리기", { undo() }, Modifier.fillMaxWidth(), enabled = canUndo && !saving)
                     if (onApply != null && changes.isNotEmpty()) {
                         ActionButton(if (saving) "저장 중" else "검토함에 반영", { confirmExit = false },
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp), filled = current == null, enabled = !saving)
+                            Modifier.weight(1.6f).heightIn(min = 52.dp), filled = current == null, enabled = !saving)
                     }
                 }
             }
             if (current == null) {
-                controls(Modifier.fillMaxWidth())
+                Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                        Text(if (deck.isEmpty()) "검토할 파일이 없습니다" else "검토를 마쳤습니다",
+                            style = MaterialTheme.typography.titleLarge)
+                        if (changes.isNotEmpty()) {
+                            Text(if (onApply == null) "${position}장 결정 · 보류 ${held}장" else totals,
+                                style = MaterialTheme.typography.bodyLarge)
+                        }
+                        Text("원본은 그대로 있어요. 후보는 이동 전에 다시 확인해요.",
+                            style = MaterialTheme.typography.bodyMedium, color = Muted)
+                        if (held > 0) ActionButton("보류한 파일 다시 보기", {
+                            deferred.repeatDeferred()
+                            next = 0
+                            previousVersion = null
+                            lastChoice = null
+                        }, Modifier.fillMaxWidth(), enabled = !saving)
+                    }
+                    footer()
+                }
             } else {
                 val open = { preview = videoReviewKey(current) }
-                // Local callable references compare equal even when they capture a different
-                // photo and cursor. A lambda lets the gesture read the current decision.
+                // A lambda lets each gesture read the current photo and cursor.
                 val onDecision: (SwipeChoice) -> Unit = { choice -> decide(choice) }
-                if (maxWidth >= 560.dp && maxWidth > maxHeight) {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SwipePreview(current, canAdd, Modifier.weight(1f).fillMaxHeight(), open, onDecision)
-                        controls(Modifier.weight(1f))
-                    }
-                } else {
-                    val reserve = 254.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-                    val imageHeight = (maxHeight - reserve).coerceIn(maxHeight * 0.38f, maxHeight * 0.65f)
-                    Column(Modifier.fillMaxSize()) {
-                        SwipePreview(current, canAdd, Modifier.height(imageHeight).fillMaxWidth(), open, onDecision)
-                        controls(Modifier.weight(1f).fillMaxWidth())
+                val controls: @Composable (Modifier) -> Unit = { modifier ->
+                    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Keep only the caption scrollable on very short windows.
+                        val caption = if (horizontal) Modifier.weight(1f)
+                            else Modifier.heightIn(max = captionHeight)
+                        Column(caption.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                            SwipeFileInfo(current)
+                            if (versions != null) {
+                                Text("재검토 ${deck.size}장 · 현재 보류 ${held}장",
+                                    style = MaterialTheme.typography.bodyMedium, color = Primary)
+                            } else if (changes.isNotEmpty() || onApply == null) {
+                                Text("${position}장 결정 · 보류 ${held}장",
+                                    style = MaterialTheme.typography.bodyMedium, color = Muted)
+                            }
+                            if (previousDecision != null) Text("저장한 검토 · ${previousDecision.choiceLabel}",
+                                style = MaterialTheme.typography.bodyMedium, color = Muted)
+                            if (!canAdd) Text(if (isProtected) "보호된 사진은 남김과 보류만 선택할 수 있어요."
+                                else "담을 수 있는 개수에 도달했어요. 후보를 줄여 주세요.",
+                                style = MaterialTheme.typography.bodyMedium, color = Muted)
+                        }
+                        SwipeDecisions(canAdd, saving, compact, onDecision)
+                        footer()
                     }
                 }
-                if (preview != null && preview == videoReviewKey(current)) {
+                if (horizontal) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SwipePreview(current, canAdd, Modifier.weight(1.1f).fillMaxHeight(), open, onDecision)
+                        controls(Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        SwipePreview(current, canAdd, Modifier.weight(1f).fillMaxWidth(), open, onDecision)
+                        controls(Modifier.fillMaxWidth())
+                    }
+                }
+                if (preview == videoReviewKey(current)) {
                     MediaPreviewDialog(current, onDismiss = { preview = null }, onOpen = onOpenMedia)
                 }
             }
@@ -265,7 +301,7 @@ internal fun SwipeCleanupScreen(
             title = { Text("이번 선택을 검토함에 남길까요?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("검토 ${changes.size}장 · 후보 ${pending}장")
+                    Text(totals, style = MaterialTheme.typography.titleSmall)
                     Text("반영하면 선택한 후보를 이번 목록에 담아요. 저장하지 않으면 이번 선택은 사라져요.")
                     TextButton(onClick = { confirmExit = null; onBack() }) { Text("저장하지 않고 나가기") }
                 }
@@ -284,6 +320,70 @@ internal fun SwipeCleanupScreen(
 }
 
 @Composable
+private fun SwipeFileInfo(file: MediaItem) {
+    var expanded by remember(file) { mutableStateOf(false) }
+    val caption = remember(file) {
+        val date = file.dateTakenMs.takeIf { it > 0 }?.let { dateLabel(it).substringBefore(' ') }
+        val folder = file.relativePath.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
+        listOfNotNull(date, folder).joinToString(" · ").ifEmpty { file.displayName }
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .semantics { role = Role.Button }
+        .plainClick { expanded = true }, verticalAlignment = Alignment.CenterVertically) {
+        Text(caption, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium, color = Muted)
+        GalliIcon(Icons.Outlined.Info, "파일 정보 보기", Modifier.size(22.dp), Muted)
+    }
+    if (expanded) {
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            title = { Text("파일 정보") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(file.displayName, style = MaterialTheme.typography.titleSmall)
+                    val kind = if (file.kind == MediaKind.VIDEO) "동영상 · ${durationLabel(file.durationMs)}" else "사진"
+                    Text("$kind · ${bytesLabel(file.sizeBytes)}")
+                    Text("촬영일 · ${dateLabel(file.dateTakenMs)}")
+                    Text("위치 · ${file.relativePath}")
+                }
+            },
+            confirmButton = { TextButton(onClick = { expanded = false }) { Text("닫기") } },
+        )
+    }
+}
+
+@Composable
+private fun SwipeDecisions(canAdd: Boolean, saving: Boolean, compact: Boolean, decide: (SwipeChoice) -> Unit) {
+    val shape = MaterialTheme.shapes.small
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (choice in SwipeChoice.entries) {
+            val enabled = !saving && (choice != SwipeChoice.CART || canAdd)
+            val primary = enabled && choice == SwipeChoice.KEEP
+            val tint = when {
+                !enabled -> Muted
+                primary -> OnPrimary
+                else -> Ink
+            }
+            val arrow = when (choice) {
+                SwipeChoice.CART -> Icons.Outlined.West
+                SwipeChoice.DEFER -> Icons.Outlined.North
+                SwipeChoice.KEEP -> Icons.Outlined.East
+            }
+            Column(Modifier.weight(1f).heightIn(min = if (compact) 52.dp else 72.dp)
+                .clip(shape).background(if (primary) Primary else if (enabled) AppSurface else Panel)
+                .border(1.dp, if (primary) Primary else Line, shape)
+                .semantics { role = Role.Button }.plainClick(enabled) { decide(choice) }
+                .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                if (!compact) GalliIcon(arrow, null, Modifier.size(24.dp), tint)
+                Text(choice.label, color = tint, style = MaterialTheme.typography.titleSmall)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SwipePreview(
     file: MediaItem, canAdd: Boolean, modifier: Modifier, open: () -> Unit, decide: (SwipeChoice) -> Unit,
 ) {
@@ -291,7 +391,7 @@ private fun SwipePreview(
     val threshold = with(LocalDensity.current) { 56.dp.toPx() }
     val choice = swipeChoice(offset.x, offset.y, threshold)
     val latestDecision by rememberUpdatedState(decide)
-    Box(modifier.padding(horizontal = 20.dp).galliCardSurface(Panel).testTag("swipe-cleanup-preview")
+    Box(modifier.clip(MaterialTheme.shapes.small).background(Panel).testTag("swipe-cleanup-preview")
         .semantics { contentDescription = "${file.displayName} 미리보기" }
         .pointerInput(file, canAdd, threshold) {
             // A finished card must never contribute horizontal motion to the next swipe.
@@ -315,7 +415,7 @@ private fun SwipePreview(
             translationY = offset.y.coerceIn(-threshold, threshold)
         }, contentScale = ContentScale.Fit, contentDescription = null)
         if (choice != null) {
-            Text(if (choice == SwipeChoice.CART && !canAdd) "장바구니 가득 참" else choice.label,
+            Text(if (choice == SwipeChoice.CART && !canAdd) "후보로 담을 수 없어요" else choice.label,
                 Modifier.background(AppSurface).padding(12.dp), style = MaterialTheme.typography.titleMedium)
         }
     }

@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -78,7 +79,7 @@ internal fun PhotoReviewInboxScreen(
     onAnalyze: () -> Unit,
     onMark: (String, String, PhotoReviewDecision) -> Unit,
     onCompare: (String, Boolean) -> Unit,
-    onConfirmCandidates: () -> Unit,
+    onConfirmCandidates: (Set<String>) -> Unit,
     onClear: () -> Unit,
     navigation: ReviewInboxNavigation = rememberReviewInboxNavigation(),
     onResume: ((String, List<String>) -> Unit)? = null,
@@ -94,9 +95,10 @@ internal fun PhotoReviewInboxScreen(
     val visible = remember(progress, filter) { progress.filter(filter::matches) }
     val ids = remember(visible) { visible.map { it.group.id } }
     val selected = visible.firstOrNull { it.group.id == navigation.selectedId }
-    val candidates = remember(valid, entries) {
-        com.hebi.gallipick.domain.actionableReviewUris(valid, entries).size
+    val candidateUris = remember(ids, valid, entries) {
+        visibleReviewCandidates(ids, valid, entries)
     }
+    val candidates = candidateUris.size
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(ids, navigation.selectedId) {
         if (selected == null && navigation.selectedId != null) navigation.selectedId = null
@@ -152,8 +154,11 @@ internal fun PhotoReviewInboxScreen(
             }
             val confirm: @Composable () -> Unit = {
                 if (candidates > 0) {
-                    ActionButton("정리 후보 ${candidates}장 확인", onConfirmCandidates,
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp))
+                    val scope = if (selected != null && !wide && ids.size > 1) "${filter.title} 목록의 " else ""
+                    ActionButton("${scope}정리 후보 ${candidates}장 확인", { onConfirmCandidates(candidateUris) },
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics {
+                            stateDescription = "${filter.title} 목록의 후보"
+                        })
                 }
             }
             val listContent: @Composable (Modifier) -> Unit = { modifier ->
@@ -161,12 +166,16 @@ internal fun PhotoReviewInboxScreen(
                     visible, navigation, progress.isEmpty(), onAnalyze,
                     onSelect = { id -> navigation.open(id) },
                     footer = {
-                        Text("저장한 결정은 다시 바꿀 수 있어요.",
-                            style = MaterialTheme.typography.bodyMedium, color = Muted)
-                        Text("저장한 후보 ${candidates}장 · 이번에 담은 파일 ${basketCount}개",
-                            style = MaterialTheme.typography.bodySmall, color = Muted)
-                        Text("저장한 후보는 이번 목록에 자동으로 담기지 않아요.",
-                            style = MaterialTheme.typography.bodySmall, color = Muted)
+                        if (visible.isNotEmpty()) {
+                            Text("저장한 결정은 다시 바꿀 수 있어요.",
+                                style = MaterialTheme.typography.bodyMedium, color = Muted)
+                            if (candidates > 0 || basketCount > 0) {
+                                Text("${filter.title} 목록의 후보 ${candidates}장 · 이번에 담은 파일 ${basketCount}개",
+                                    style = MaterialTheme.typography.bodyMedium, color = Muted)
+                                Text("저장한 후보는 이번 목록에 자동으로 담기지 않아요.",
+                                    style = MaterialTheme.typography.bodyMedium, color = Muted)
+                            }
+                        }
                         confirm()
                         if (filter != ReviewFilter.PENDING && progress.any { !it.completed }) {
                             TextAction("미완료만 보기", { navigation.reset(ReviewFilter.PENDING) },
@@ -188,11 +197,8 @@ internal fun PhotoReviewInboxScreen(
                         navigation = navigation, footer = if (short && !wide) confirm else null,
                         modifier = modifier,
                     )
-                } else {
-                    Box(modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        Text("검토할 묶음을 선택해 주세요.",
-                            style = MaterialTheme.typography.bodyMedium, color = Muted)
-                    }
+                } else if (visible.isNotEmpty()) {
+                    ReviewInboxPreview(visible.first(), modifier)
                 }
             }
             if (wide) {
@@ -222,6 +228,21 @@ internal fun PhotoReviewInboxScreen(
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("취소") } },
         )
+    }
+}
+
+/** Preview only. A selection or an explicit resume is required before editing. */
+@Composable
+private fun ReviewInboxPreview(summary: PhotoReviewGroupProgress, modifier: Modifier) {
+    val photos = summary.group.photos
+    val first = photos.first().item
+    Column(modifier.fillMaxHeight().testTag("review-inbox-preview").padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("첫 묶음 미리보기 · ${photos.size}장", style = MaterialTheme.typography.titleMedium)
+        MediaThumbnail(first, Modifier.fillMaxWidth().weight(1f).clip(MaterialTheme.shapes.medium),
+            contentScale = ContentScale.Fit, contentDescription = "첫 사진 · ${first.displayName}")
+        Text("목록에서 묶음을 선택하면 저장한 결정을 확인하고 바꿀 수 있어요.",
+            style = MaterialTheme.typography.bodyMedium, color = Muted)
     }
 }
 

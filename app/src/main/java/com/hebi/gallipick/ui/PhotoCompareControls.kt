@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
@@ -123,7 +124,6 @@ internal fun ReviewPhotoDecision(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReviewZoomToolbar(
     linked: Boolean,
@@ -146,6 +146,8 @@ internal fun ReviewZoomToolbar(
         Switch(checked = linked, onCheckedChange = onLinked, modifier = Modifier.semantics {
             contentDescription = "A/B 확대 동기화"
         })
+        IconAction("A/B 화면 맞춤", Icons.Outlined.CenterFocusStrong, onClick = reset)
+        IconAction("A/B 전체 화면", Icons.Outlined.Fullscreen, onClick = fullscreen)
     }
     photos()
     if (!linked) {
@@ -158,25 +160,53 @@ internal fun ReviewZoomToolbar(
             }
         }
     }
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-    ) {
+    val zoom: @Composable () -> Unit = {
         IconAction("A/B 축소", Icons.Outlined.ZoomOut, onClick = zoomOut)
-        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            Text("$percent%", style = MaterialTheme.typography.labelLarge)
-        }
+        Text("$percent%", style = MaterialTheme.typography.labelLarge)
         IconAction("A/B 확대", Icons.Outlined.ZoomIn, onClick = zoomIn)
-        IconAction("A/B 화면 맞춤", Icons.Outlined.CenterFocusStrong, onClick = reset)
-        IconAction("A/B 전체 화면", Icons.Outlined.Fullscreen, onClick = fullscreen)
     }
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Keep the actions in one row whenever all labels and touch targets fit.
+        if (maxWidth >= 104.dp + 242.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                zoom()
+                ReviewComparisonModes(mode, onMode, Modifier.weight(1f))
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) { zoom() }
+                ReviewComparisonModes(mode, onMode)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReviewComparisonModes(
+    mode: String,
+    onMode: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    fullscreen: Boolean = false,
+) {
+    val prefix = if (fullscreen) "전체 화면 " else ""
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf("side" to "나란히", "vertical" to "위아래", "slider" to "슬라이더").forEach { (value, title) ->
-            TextButton(onClick = { onMode(value) }, modifier = Modifier.heightIn(min = 48.dp).semantics {
-                contentDescription = "$title 비교 모드"
-                selected = mode == value
-            }) {
-                Text(title, color = if (mode == value) Primary else Muted)
+            val active = mode == value
+            TextButton(
+                onClick = { onMode(value) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
+                    contentDescription = "$prefix$title 비교 모드"
+                    selected = active
+                },
+                shape = MaterialTheme.shapes.small,
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = if (active) GalliTone.Safe.colors.container else AppSurface,
+                    contentColor = if (active) GalliTone.Safe.colors.onContainer else Muted,
+                ),
+            ) {
+                Text(title, style = MaterialTheme.typography.labelLarge)
             }
         }
     }

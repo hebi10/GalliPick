@@ -19,6 +19,7 @@ import com.hebi.gallipick.Stage7aFixtureMedia
 import com.hebi.gallipick.domain.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -337,6 +338,46 @@ class SimilarPhotoReviewScreenTest {
         } finally {
             samples.forEach { context.contentResolver.delete(it.uri, null, null) }
         }
+    }
+
+    @Test fun fullscreenCanReturnToVerticalWithoutResettingDecisionsOrZoom() {
+        compose.setContent {
+            GalliPickTheme {
+                SimilarPhotoCompareScreen(group, 1, 1, emptySet(), emptySet(), {},
+                    { error("unexpected selection") }, {}, {}, onApplyReview = { _, _, _ -> error("unexpected save") })
+            }
+        }
+        compose.onNodeWithTag("review-keep-A").performClick()
+        compose.onNodeWithContentDescription("A/B 확대").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("A/B 전체 화면").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("전체 화면 슬라이더 비교 모드").performClick()
+        compose.onNodeWithContentDescription("전체 화면 위아래 비교 모드").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("A/B 전체 화면 닫기").performClick()
+        compose.onNodeWithContentDescription("위아래 비교 모드").assertIsSelected()
+        compose.onNodeWithTag("review-keep-A").assertIsOn()
+        compose.onNodeWithContentDescription("A 사진 미리보기", useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "150% 확대"))
+    }
+
+    @Test fun pickedPhotoLayoutFollowsFirstOrientationAndKeepsEveryPhotoReachable() {
+        val photos = mutableStateOf(group.items)
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(.6f)) {
+                    Surface(Modifier.requiredSize(360.dp, 800.dp)) {
+                        PicksScreen(PickSummary(photos.value, emptyList(), 0, 0), {}, {}, {}, {}, null)
+                    }
+                }
+            }
+        }
+        fun photoBounds(name: String) = compose.onNodeWithContentDescription("원본 미리보기 · $name.jpg")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val first = photoBounds("catA")
+        assertTrue(first.width > first.height && first.bottom <= photoBounds("catB").top)
+        compose.runOnIdle { photos.value = listOf(group.items.first().copy(width = 200, height = 300)) + group.items.drop(1) }
+        val upright = photoBounds("catA")
+        assertTrue(upright.width < upright.height && upright.right <= photoBounds("catB").left)
+        photoBounds("catC")
     }
 
     @Test fun protectedFoldersAndFavoritesAreNeverSelectable() {
