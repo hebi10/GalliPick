@@ -15,6 +15,18 @@ internal fun largestReviewVideos(state: AppUiState): List<MediaItem> {
         .sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.uri }).take(10)
 }
 
+internal fun videoCandidates(
+    queue: List<MediaItem>,
+    cartFiles: List<MediaItem>,
+    decisions: Map<String, PhotoReviewDecision>,
+): List<MediaItem> {
+    val accepted = retainedCart(cartFiles, queue).mapTo(hashSetOf()) { it.uri }
+    return queue.filter { file ->
+        val decision = decisions[videoReviewKey(file)]
+        file.uri in accepted && decision != PhotoReviewDecision.KEEP && decision != PhotoReviewDecision.DEFER
+    }
+}
+
 internal fun videoPreviewTimesUs(durationMs: Long): List<Long> {
     if (durationMs <= 0) return emptyList()
     return listOf(0L, TimeUnit.MILLISECONDS.toMicros(durationMs / 2), TimeUnit.MILLISECONDS.toMicros(durationMs - 1)).distinct()

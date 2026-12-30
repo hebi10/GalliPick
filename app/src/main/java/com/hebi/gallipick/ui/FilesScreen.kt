@@ -76,6 +76,7 @@ internal data class FilesScreenActions(
     val ocrSource: PhotoOcrSource? = null,
     val removeSelected: (Set<String>) -> Unit = { uris -> uris.forEach(toggleSelection) },
     val setFileFolderView: (Boolean) -> Unit = {},
+    val setFolderProtection: ((String, Boolean) -> Unit)? = null,
 )
 
 @Composable
@@ -105,6 +106,7 @@ internal fun FilesScreen(
         vm::refresh, vm::startOcrIndex, vm::pauseOcrIndex, vm::resumeOcrIndex,
         setFileListView = vm::setFileListView,
         setFileFolderView = vm::setFileFolderView,
+        setFolderProtection = vm::protectFolder,
         addSelected = vm::addFileSelection,
         removeSelected = vm::removeFileSelection,
         savePresetForFilter = vm::savePreset,
@@ -255,7 +257,7 @@ internal fun FilesScreenContent(
             if (cloudFiles.checkingCatalogAccess) pendingCloudSource = true else openCloudPlans()
         } else if (sourceFilter != option) {
             clearSelection()
-            if (folderView) actions.setFileFolderView(false)
+            // Changing storage for this visit does not overwrite the preferred entry mode.
             folderView = false
             openedFolder = null
             requestedSource = option
@@ -313,9 +315,13 @@ internal fun FilesScreenContent(
         }
     }
     val showOcrIndex = searchMode == FileSearchMode.OCR && catalogVisible && !deviceCatalogPending
+    val textFolder = openedFolder?.takeIf { showOcrIndex && folderView }
+    val folderAvailable = remember(textFolder, visibleItems) {
+        textFolder != null && visibleItems.any(textFolder::contains)
+    }
     val ocr = if (showOcrIndex && actions.ocrSource != null)
         rememberPhotoOcrSearch(actions.ocrSource, visibleItems, activeFilter, state.ocrScan.phase, ocrQuery,
-            category = startCategory?.takeIf { it.requiresOcr && ocrQuery == it.label })
+            category = startCategory?.takeIf { it.requiresOcr && ocrQuery == it.label }, folder = textFolder)
     else null
     val ocrRows = ocr?.results?.entries.orEmpty()
     // Keep the temporary classification scope separate from the saved default file filter.
@@ -487,8 +493,13 @@ internal fun FilesScreenContent(
     LaunchedEffect(folderIndex, openedFolder, state.selected) {
         if (folderIndex != null && selected.size != state.selected.size) clearSelection()
     }
-    BackHandler(enabled = browsingFolders && openedFolder != null && !showSearch &&
-        !selectionMode && !showGallery && detail == null) { openFolder(null) }
+    val backToFolders: () -> Unit = {
+        searchMode = FileSearchMode.FILES
+        ocrQuery = ""
+        openFolder(null)
+    }
+    BackHandler(enabled = folderView && openedFolder != null && !showSearch &&
+        !selectionMode && !showGallery && detail == null, onBack = backToFolders)
     BackHandler(enabled = selectionMode, onBack = clearSelection)
     LaunchedEffect(selectionMode) {
         if (selectionMode) {
@@ -539,9 +550,17 @@ internal fun FilesScreenContent(
                                     Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        if (browsingFolders && (showFolders || openedFolder?.let { folderIndex?.contains(it) } == true)) {
+                        if (folderAvailable || browsingFolders &&
+                            (showFolders || openedFolder?.let { folderIndex?.contains(it) } == true)) {
                             FolderLocation(openedFolder, folderIndex?.let { folders.size },
-                                onBack = { openFolder(null) }, onExit = { changeFolderView(false) })
+                                onBack = backToFolders, onExit = { changeFolderView(false) },
+                                protectedFolders = state.protectedFolders,
+                                setProtection = actions.setFolderProtection?.let { protect ->
+                                    { path, enabled ->
+                                        clearSelection()
+                                        protect(path, enabled)
+                                    }
+                                })
                         }
                         FileToolbar(activeFilter, state.presets, updateFilter, selectionMode = selectionMode,
                             advanced = { showFilter = true }, save = { showSave = true },
@@ -810,7 +829,7 @@ internal fun FilesScreenContent(
                                             action = clearEmptyResultsAction)
                                     }
                                 showFolders -> FileFolderBrowser(
-                                    folders, gridView, folderGrid, ::openFolder, Modifier.weight(1f),
+                                    folders, gridView, folderGrid, { openFolder(it) }, Modifier.weight(1f), state.protectedFolders,
                                 )
                                 searchMode == FileSearchMode.OCR && ocrQuery.isBlank() ->
                                     Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {

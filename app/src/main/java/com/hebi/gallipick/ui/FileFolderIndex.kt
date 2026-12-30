@@ -9,6 +9,8 @@ import com.hebi.gallipick.domain.MediaKind
 internal data class FileFolderKey(val volume: String, val path: String) {
     val stableKey: String get() = "${volume.length}:$volume$path"
     val title: String get() = path.substringAfterLast('/').ifEmpty { "기본 폴더" }
+    fun contains(item: MediaItem): Boolean = !item.isTrashed &&
+        item.volume == volume && item.relativePath.trim('/') == path
 }
 
 internal enum class FileFolderOrder(val label: String) {

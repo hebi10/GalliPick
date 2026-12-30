@@ -49,6 +49,19 @@ class LargeVideoReviewTest {
         assertEquals(listOf(files[2]), storageOverview(state, notes).review)
     }
 
+    @Test fun returningToVideoReviewOnlyShowsMatchingSessionCandidates() {
+        val queue = (1L..4L).map(::video)
+        val cart = GalleryCart()
+        cart.add(queue + queue.first() + video(5))
+        val notes = mapOf(videoReviewKey(queue[1]) to PhotoReviewDecision.KEEP,
+            videoReviewKey(queue[2]) to PhotoReviewDecision.DEFER)
+        val changed = queue.dropLast(1) + queue.last().copy(volumeVersion = "replaced")
+        assertEquals(listOf(queue.first()), videoCandidates(changed, cart.files, notes))
+        cart.remove(queue.first())
+        assertTrue(videoCandidates(changed, cart.files, notes).isEmpty())
+        assertTrue(videoCandidates(queue, GalleryCart().files, emptyMap()).isEmpty())
+    }
+
     @Test fun previewTimesStayInsideTheVideoAndHandleMissingDuration() {
         assertEquals(listOf(0L, 5_000_000L, 9_999_000L), videoPreviewTimesUs(10_000))
         assertTrue(videoPreviewTimesUs(0L).isEmpty())

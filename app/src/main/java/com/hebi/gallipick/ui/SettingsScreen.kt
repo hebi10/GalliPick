@@ -72,6 +72,7 @@ internal fun SettingsScreen(
     }
     var confirmClear by remember { mutableStateOf(false) }
     var cacheCleared by remember { mutableStateOf(false) }
+    var confirmEmptyMonth by remember { mutableStateOf(false) }
     var confirmClearOcr by remember { mutableStateOf(false) }
     var showProtectedFolders by remember { mutableStateOf(false) }
     var showSupport by rememberSaveable(cloudAccount?.uid) { mutableStateOf(false) }
@@ -127,7 +128,7 @@ internal fun SettingsScreen(
                 }
                 Text("켠 뒤 이번 달에 남김으로 저장한 사진을 기기에서만 모아 봐요. 끄면 모아보기가 비워지고 원본과 검토함은 유지돼요.",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
-                if (state.monthSince > 0) TextAction("이번 달 모아보기 비우기", { vm.startMonth(true) })
+                if (state.monthSince > 0) TextAction("이번 달 모아보기 비우기", { confirmEmptyMonth = true })
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("1년 전 오늘", Modifier.weight(1f))
                     Switch(checked = state.anniversaryEnabled, onCheckedChange = vm::setAnniversary,
@@ -358,6 +359,16 @@ internal fun SettingsScreen(
             vm.clearAnalysisCache { cacheCleared = true }
         },
         onDismiss = { confirmClear = false },
+    )
+    if (confirmEmptyMonth && state.monthSince > 0) AlertDialog(
+        onDismissRequest = { confirmEmptyMonth = false },
+        title = { Text("이번 달 모아보기를 비울까요?") },
+        text = { Text("지금부터 남긴 사진만 모아 봐요. 기기 원본, 검토함, 휴지통과 보관함은 그대로예요.") },
+        confirmButton = { TextButton(onClick = {
+            confirmEmptyMonth = false
+            vm.startMonth(true)
+        }) { Text("모아보기 비우기") } },
+        dismissButton = { TextButton(onClick = { confirmEmptyMonth = false }) { Text("취소") } },
     )
     if (confirmClearOcr) AlertDialog(
         onDismissRequest = { confirmClearOcr = false },

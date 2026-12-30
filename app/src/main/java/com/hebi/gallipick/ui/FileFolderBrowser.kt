@@ -1,6 +1,11 @@
 package com.hebi.gallipick.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -55,6 +60,7 @@ internal fun rememberFileFolderIndex(
 @Composable
 internal fun FolderLocation(
     current: FileFolderKey?, folderCount: Int?, onBack: () -> Unit, onExit: () -> Unit,
+    protectedFolders: Set<String> = emptySet(), setProtection: ((String, Boolean) -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget),
@@ -76,8 +82,50 @@ internal fun FolderLocation(
                     color = Ink)
                 Text(current.location, style = MaterialTheme.typography.bodySmall, color = Muted)
             }
+            if (setProtection != null) FolderProtectionAction(current, protectedFolders, setProtection)
         }
     }
+}
+
+@Composable
+private fun FolderProtectionAction(
+    folder: FileFolderKey,
+    protectedFolders: Set<String>,
+    setProtection: (String, Boolean) -> Unit,
+) {
+    val path = normalizeUiFolder(folder.path)
+    val direct = path in protectedFolders
+    val parent = protectedFolders.firstOrNull { it.isNotEmpty() && it != path && path.startsWith(it) }
+    val label = when {
+        direct -> "폴더 보호 해제"
+        parent != null -> "상위 폴더 보호 중"
+        else -> "폴더 보호"
+    }
+    var confirming by remember(folder, protectedFolders) { mutableStateOf(false) }
+    TextAction(label, { confirming = true }, Modifier.heightIn(min = 48.dp))
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text(label) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(folder.path.ifBlank { "기본 폴더" }, style = MaterialTheme.typography.titleMedium)
+                Text(if (path.isEmpty()) "모든 기기 저장소에서 기본 폴더에 바로 들어 있는 파일에만 적용해요."
+                    else "모든 기기 저장소에서 같은 경로와 하위 폴더에 적용해요.")
+                Text(when {
+                    parent != null -> "상위 폴더 ${parent.trimEnd('/')}의 보호가 유지돼요. 상위 보호는 설정에서 관리할 수 있어요."
+                    direct -> "폴더 보호를 해제해도 개별 파일 보호와 즐겨찾기는 유지돼요."
+                    else -> "사진과 영상은 계속 볼 수 있고 정리 후보에서 제외돼요. 파일을 옮기지 않아요."
+                })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                confirming = false
+                if (direct || parent == null) setProtection(path, !direct)
+            }) { Text(if (!direct && parent != null) "확인" else if (direct) "보호 해제" else "보호하기") }
+        },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("취소") } },
+    )
 }
 
 private val FileFolderKey.storage: String
@@ -95,6 +143,7 @@ internal fun FileFolderBrowser(
     gridState: LazyGridState,
     onOpen: (FileFolderKey) -> Unit,
     modifier: Modifier = Modifier,
+    protectedFolders: Set<String> = emptySet(),
 ) {
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     LazyVerticalGrid(
@@ -122,6 +171,12 @@ internal fun FileFolderBrowser(
             val details: @Composable () -> Unit = {
                 Text(key.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
                     color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (folder.items.firstOrNull()?.hasFolderProtection(protectedFolders) == true) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GalliIcon(Icons.Outlined.Shield, null, Modifier.size(16.dp), tint = Primary)
+                        Text("폴더 보호 중", style = MaterialTheme.typography.labelMedium, color = Primary)
+                    }
+                }
                 Text(key.location, style = MaterialTheme.typography.bodySmall, color = Muted,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("사진 ${folder.photoCount} · 동영상 ${folder.videoCount}",

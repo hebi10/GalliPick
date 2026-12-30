@@ -151,6 +151,9 @@ internal fun FileToolbar(
                     }
                 }
             }
+            if (!folderView && !photoTextSearch && onFolderViewChange != null) {
+                IconAction("기기 폴더별로 보기", Icons.Outlined.Folder) { onFolderViewChange(true) }
+            }
             IconAction(
                 if (gridView) "목록 보기" else "격자 보기",
                 if (gridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,

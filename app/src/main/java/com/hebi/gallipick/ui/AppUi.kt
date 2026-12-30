@@ -690,8 +690,8 @@ internal fun GalliPickApp(
                                     )
                                     AppSubscreen.LargeVideoReview -> LargeVideoReviewScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
-                                        onAddCandidate = { vm.addFileSelection(listOf(it)) },
-                                        onRemoveCandidate = { vm.removeFileSelection(setOf(it.uri)) },
+                                        cart = vm.galleryCart,
+                                        onCartFull = { vm.showMessage("이번에 담을 수 있는 파일은 500개까지예요.") },
                                         onDecision = vm::noteMediaReview,
                                         startWithUnreviewed = videoFromHome,
                                         recovery = recovery,

@@ -219,7 +219,7 @@ private fun SmartCountSummary(category: SmartCategory, matches: SmartMatches) {
     }
     val retained = matches.total - matches.protectedCount - matches.eligible.size
     if (retained > 0) {
-        Text("즐겨찾기 등 정리에서 제외한 파일 ${retained}$unit도 검색 결과에 포함돼요.",
+        Text("즐겨찾기 등 정리에서 제외한 파일 ${retained}${unit}도 검색 결과에 포함돼요.",
             style = MaterialTheme.typography.bodySmall, color = Muted)
     }
 }

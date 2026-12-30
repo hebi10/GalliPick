@@ -41,6 +41,11 @@ internal class PhotoOcrSearchIndex private constructor(
     private val mutex = Mutex()
     private var cachedChars = 0
 
+    // Keep the consent panel's total scoped to the entire allowed library. Restrict only
+    // the candidates whose recognized text will be read for a particular folder search.
+    fun restrictedTo(matches: (MediaItem) -> Boolean): PhotoOcrSearchIndex =
+        PhotoOcrSearchIndex(summary, candidates.filter(matches), load)
+
     suspend fun search(query: String, category: SmartCategory? = null): PhotoOcrResults = mutex.withLock {
         val intent = category?.takeIf { it.requiresOcr && query == it.label }
         val today = LocalDate.now()
