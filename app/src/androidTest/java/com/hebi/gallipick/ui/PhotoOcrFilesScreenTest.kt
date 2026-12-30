@@ -205,11 +205,12 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("사진 속 글자").performClick()
         compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("영수증")
         awaitPhoto(local.displayName)
+        compose.onNodeWithContentDescription("폴더 목록으로").assertExists()
         compose.onNodeWithContentDescription(otherDrive.displayName).assertDoesNotExist()
         compose.onNodeWithContentDescription(nested.displayName).assertDoesNotExist()
         compose.onNodeWithContentDescription("선택 가능한 파일 1개 모두 선택").performClick()
         compose.runOnIdle {
-            assertTrue(current.value.fileFolderView)
+            assertFalse("One visit must not change the default files view", current.value.fileFolderView)
             assertEquals(setOf(local.uri), current.value.selected)
         }
         compose.onNodeWithContentDescription("파일 추가 작업").performClick()
