@@ -277,9 +277,18 @@ internal fun FilesScreenContent(
     }
     val clearConditions = {
         updateFilter(MediaFilter())
-        if (searchMode == FileSearchMode.OCR) ocrQuery = ""
-        else if (!browsingFolders) changeSource(GallerySourceFilter.ALL)
+        if (searchMode == FileSearchMode.OCR) {
+            ocrQuery = ""
+            if (folderView) searchMode = FileSearchMode.FILES
+        } else if (!browsingFolders) changeSource(GallerySourceFilter.ALL)
         clearSelection()
+    }
+    // Leaving an empty text search should show the same folder, even if the keyboard was dismissed.
+    LaunchedEffect(showSearch, searchMode, folderView, ocrQuery.isBlank()) {
+        if (!showSearch && folderView && searchMode == FileSearchMode.OCR && ocrQuery.isBlank()) {
+            clearSelection()
+            searchMode = FileSearchMode.FILES
+        }
     }
     val clearEmptyResultsAction: (@Composable () -> Unit)? =
         if ((showSearch || browsingFolders) &&
