@@ -35,6 +35,8 @@ import org.junit.runner.RunWith
 class DesignEvidenceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun capture019ForDesignReview() = capture019(compose)
+
     @Test fun cleanupLight() = captureCleanup(dark = false)
 
     @Test fun cleanupDark() = captureCleanup(dark = true)
