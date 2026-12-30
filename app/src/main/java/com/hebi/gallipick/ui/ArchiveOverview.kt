@@ -66,6 +66,12 @@ internal fun ArchiveSteps(
         if (awaitingVerification) {
             Text("백업이 확인된 원본만 기기 사본과 비교할 수 있어요.",
                 style = MaterialTheme.typography.bodySmall, color = Muted)
+            // A previous upload's result can outlive server verification. A fresh
+            // review checks the current account and each original in CloudSpaceSection.
+            if (canRead && canReview) {
+                TextAction("기존 백업 확인", { onNavigate(CloudRoute.SPACE) },
+                    Modifier.fillMaxWidth().testTag("cloud-route-SPACE"))
+            }
             return@CloudAccountCard
         }
         HorizontalDivider(color = Line)
