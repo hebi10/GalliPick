@@ -114,6 +114,46 @@ class PhotoReviewInboxScreenTest {
         compose.onNodeWithText("보호·즐겨찾기는 정리 후보에서 제외됩니다.").assertExists()
     }
 
+    @Test fun deferredResumeSkipsCompletedAndInvalidatedNotesAfterReturning() {
+        val groups = listOf(group.copy(id = "A"), group.copy(id = "B"), group.copy(id = "C"))
+        val notes = mutableStateOf(groups.flatMap { set ->
+            set.items.map { item ->
+                val decision = if (set.id == "B") PhotoReviewDecision.KEEP else PhotoReviewDecision.DEFER
+                PhotoReviewEntry(set.id, item.uri, item.fingerprint, item.volumeVersion, decision, 1L)
+            }
+        })
+        val shown = mutableStateOf(true)
+        var ids: List<String> = emptyList()
+        compose.setContent {
+            GalliPickTheme {
+                val navigation = rememberReviewInboxNavigation()
+                if (shown.value) {
+                    PhotoReviewInboxScreen(
+                        groups, notes.value, emptySet(), {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {},
+                        navigation = navigation,
+                        onResume = { _, queue -> ids = queue; shown.value = false },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("보류").performClick()
+        compose.onNodeWithText("첫 묶음 이어보기").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("A", "C"), ids)
+            notes.value = notes.value.map { if (it.groupId == "A") it.copy(fingerprint = "changed") else it }
+            shown.value = true
+        }
+        compose.onNodeWithText("첫 묶음 이어보기").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("C"), ids)
+            notes.value = emptyList()
+            shown.value = true
+        }
+        compose.onNodeWithText("보류한 사진을 모두 봤어요").assertExists()
+        compose.onNodeWithText("전체 보기").performScrollTo().performClick()
+        compose.onNodeWithText("첫 묶음 이어보기").assertExists()
+    }
+
     private fun photo(id: String): SimilarPhoto = SimilarPhoto(
         MediaItem(id, id.hashCode().toLong(), "primary", id + ".jpg",
             MediaKind.PHOTO, "image/jpeg", "DCIM/", 1024L, 3000, 2000, 0, 1L, 1L, 1L),

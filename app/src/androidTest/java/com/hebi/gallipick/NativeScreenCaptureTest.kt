@@ -462,7 +462,7 @@ class NativeScreenCaptureTest {
         val selectCandidates = hasContentDescription("중복 묶음 $videoGroupIndex 후보 선택")
         compose.onNodeWithContentDescription("중복 파일 목록").performScrollToNode(selectCandidates)
         compose.onNode(selectCandidates).performClick()
-        compose.onNodeWithText("선택한 ${videoSamples.size - 1}개 휴지통으로 이동").performClick()
+        compose.onNodeWithText("이번에 담은 파일 ${videoSamples.size - 1}개 확인").performClick()
         compose.onNodeWithText("휴지통 이동 확인").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
         awaitStoreThumbnails(minimumReady = 1)
@@ -585,6 +585,7 @@ class NativeScreenCaptureTest {
 
     private fun captureStabilizationStates() {
         navigate("홈")
+        compose.onNodeWithContentDescription("저장공간 상세 보기").performScrollTo().performClick()
         compose.onNodeWithText("오래된 파일").performScrollTo().performClick()
         compose.onNodeWithText("조건 지우기").assertIsDisplayed()
         compose.onNodeWithText("이전", substring = true).assertIsDisplayed()

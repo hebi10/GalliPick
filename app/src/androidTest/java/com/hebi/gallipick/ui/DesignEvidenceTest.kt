@@ -17,6 +17,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -57,10 +59,12 @@ class DesignEvidenceTest {
         compose.onNode(tab and hasText("정리")).performClick().assertIsSelected().assertIsDisplayed()
         compose.onAllNodes(tab).assertCountEquals(5)
         compose.onNode(tab and hasText("보관")).assertIsDisplayed()
-        listOf("중복 찾기", "큰 영상", "목표 용량").forEach {
-            compose.onNodeWithText(it).assertIsDisplayed()
-        }
+        compose.onNodeWithText("비슷한 사진 비교").assertIsDisplayed()
+        compose.onNodeWithText("한 장씩 넘기기").assertHasClickAction()
         compose.captureDesignEvidence("02-cleanup", dark)
+        listOf("중복 찾기", "큰 영상", "목표 용량", "저장한 검토", "기기 폴더별 관리").forEach {
+            compose.onNodeWithText(it).performScrollTo().assertIsDisplayed()
+        }
     }
 }
 

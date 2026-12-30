@@ -346,6 +346,19 @@ class MediaRepository(context: Context) {
         ))
     }
 
+    internal suspend fun replaceReviewDecisions(groupIds: Set<String>, rows: List<PhotoReviewEntry>) =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                check(catalogReady.value && rows.all { it.groupId in groupIds })
+                for (id in groupIds) dao.clearGroupReviewChoices(id)
+                for (entry in rows) dao.putReviewChoice(CachedReviewChoice(
+                    entry.groupId, entry.uri, entry.fingerprint, entry.volumeVersion,
+                    entry.decision.name, entry.updatedAtMs,
+                ))
+                check(catalogReady.value)
+            }
+        }
+
     suspend fun clearReviewDecisions() = withContext(Dispatchers.IO) {
         dao.clearReviewChoices()
     }

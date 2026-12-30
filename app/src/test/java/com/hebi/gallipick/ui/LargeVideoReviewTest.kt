@@ -56,6 +56,27 @@ class LargeVideoReviewTest {
         assertTrue(videoPreviewTimesUs(Long.MAX_VALUE).all { it >= 0 })
     }
 
+    @Test fun shortClipsNeverRepeatAPreviewTimestampAndSeekInMilliseconds() {
+        assertEquals(listOf(0L), videoPreviewTimesUs(1L))
+        assertEquals(listOf(0L, 1_000L), videoPreviewTimesUs(2L))
+        assertEquals(listOf(0L, 1_000L, 2_000L), videoPreviewTimesUs(3L))
+        assertEquals(listOf(0L, 102_000L, 203_999L), videoPreviewScenes(204_000L).map { it.positionMs })
+        assertEquals(listOf("시작", "끝"), videoPreviewScenes(2L).map { it.label })
+        assertTrue(videoPreviewScenes(0).isEmpty())
+    }
+
+    @Test fun writingANewCandidateNeverPersistsItAsMoveAuthority() {
+        val saved = mapOf(
+            "other" to PhotoReviewDecision.KEEP, "legacy" to PhotoReviewDecision.CANDIDATE,
+            "review" to PhotoReviewDecision.DEFER,
+        )
+        val next = updatedVideoReviewNotes(saved, "review", PhotoReviewDecision.CANDIDATE)
+        assertFalse("review" in next)
+        assertEquals(PhotoReviewDecision.KEEP, next["other"])
+        assertEquals(PhotoReviewDecision.CANDIDATE, next["legacy"])
+        assertEquals(PhotoReviewDecision.KEEP, updatedVideoReviewNotes(next, "review", PhotoReviewDecision.KEEP)["review"])
+    }
+
     private fun video(id: Long) = MediaItem(
         "content://fixture/$id", id, "external_primary", "movie-$id.mp4", MediaKind.VIDEO, "video/mp4",
         "Movies/", id * 1024L, 1920, 1080, 10_000, 10, 10, 10, volumeVersion = "first",

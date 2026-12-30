@@ -385,7 +385,7 @@ private fun DuplicateRoles.thumbnailStatus(item: MediaItem, selected: Set<String
 @Composable
 private fun DuplicateRoles.comparisonStatusColor(item: MediaItem, selected: Set<String>) = when {
     item.uri !in candidateUris -> GalliTone.Safe.colors.accent
-    item.uri in selected -> GalliTone.Destructive.colors.accent
+    item.uri in selected -> Ink
     else -> Muted
 }
 

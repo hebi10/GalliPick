@@ -263,6 +263,8 @@ internal abstract class MediaDao {
     abstract suspend fun allReviewChoices(): List<CachedReviewChoice>
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun putReviewChoice(choice: CachedReviewChoice)
+    @Query("DELETE FROM photo_review_choice WHERE groupId = :groupId")
+    abstract suspend fun clearGroupReviewChoices(groupId: String): Int
     @Query("DELETE FROM photo_review_choice")
     abstract suspend fun clearReviewChoices(): Int
 

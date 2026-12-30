@@ -17,7 +17,23 @@ internal fun largestReviewVideos(state: AppUiState): List<MediaItem> {
 
 internal fun videoPreviewTimesUs(durationMs: Long): List<Long> {
     if (durationMs <= 0) return emptyList()
-    return listOf(0L, TimeUnit.MILLISECONDS.toMicros(durationMs / 2), TimeUnit.MILLISECONDS.toMicros(durationMs - 1))
+    return listOf(0L, TimeUnit.MILLISECONDS.toMicros(durationMs / 2), TimeUnit.MILLISECONDS.toMicros(durationMs - 1)).distinct()
+}
+
+internal data class VideoPreviewScene(val label: String, val positionUs: Long) {
+    val positionMs: Long get() = TimeUnit.MICROSECONDS.toMillis(positionUs)
+}
+
+internal fun videoPreviewScenes(durationMs: Long): List<VideoPreviewScene> {
+    val times = videoPreviewTimesUs(durationMs)
+    return times.mapIndexed { index, time ->
+        val label = when (index) {
+            0 -> "시작"
+            times.lastIndex -> "끝"
+            else -> "중간"
+        }
+        VideoPreviewScene(label, time)
+    }
 }
 
 // Review notes never grant permission to move a file. Persist only a version-specific
@@ -39,16 +55,23 @@ internal fun loadVideoReviewNotes(context: Context): Map<String, PhotoReviewDeci
             if (decision == null || key.isEmpty()) null else key to decision
         }.toMap()
 
-internal fun updateVideoReviewNote(
-    context: Context, notes: Map<String, PhotoReviewDecision>, key: String, decision: PhotoReviewDecision,
-): Map<String, PhotoReviewDecision> {
-    val updated = buildMap {
-        if (notes[key] != decision) put(key, decision)
+internal fun updatedVideoReviewNotes(
+    notes: Map<String, PhotoReviewDecision>, key: String, decision: PhotoReviewDecision,
+): Map<String, PhotoReviewDecision> =
+    buildMap {
+        // Candidates belong only to the current selection in AppViewModel.
+        if (decision != PhotoReviewDecision.CANDIDATE && notes[key] != decision) put(key, decision)
         for ((id, previous) in notes) {
             if (size == NOTE_LIMIT) break
             if (id != key) put(id, previous)
         }
     }
+
+internal fun updateVideoReviewNote(
+    context: Context, notes: Map<String, PhotoReviewDecision>, key: String, decision: PhotoReviewDecision,
+): Map<String, PhotoReviewDecision> {
+    val updated = updatedVideoReviewNotes(notes, key, decision)
+    if (updated == notes) return notes
     val encoded = updated.entries.joinToString("\n") { "${it.key}:${it.value.name}" }
     videoNotes(context).edit().putString("notes", encoded).apply()
     return updated

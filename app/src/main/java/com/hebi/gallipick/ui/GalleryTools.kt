@@ -26,8 +26,8 @@ import kotlinx.coroutines.withContext
 import com.hebi.gallipick.data.MediaCachePolicy
 
 internal enum class GalleryTool(val label: String) {
-    SWIPE("스와이프 정리"), CART("정리 장바구니"), RULES("정리 제외 규칙"),
-    CLASSIFY("스마트 분류"),
+    SWIPE("한 장씩 넘기기"), CART("이번에 담은 파일"), RULES("정리 제외 규칙"),
+    CLASSIFY("생활 자료 분류"),
     COMPRESS("사진·동영상 압축"),
     RELATED("유사 영상·편집 사진"),
     REPORT("용량 변화 리포트"),
@@ -67,7 +67,7 @@ internal fun GalleryToolMenuItem(tool: GalleryTool, open: (GalleryTool) -> Unit,
             ActionButton("${tool.label} ${cartCount}개", { open(tool) }, icon = Icons.Outlined.ShoppingCart)
             return
         }
-        GalleryTool.SWIPE -> Icons.Outlined.Swipe to "사진을 한 장씩 넘기며 장바구니에 담습니다."
+        GalleryTool.SWIPE -> Icons.Outlined.Swipe to "최대 20장을 보고 남김·보류·후보를 골라요."
         GalleryTool.RULES -> Icons.Outlined.Shield to "폴더, 기간, 파일명 등으로 보호할 파일을 정합니다."
         GalleryTool.CLASSIFY -> Icons.Outlined.Category to "메신저 사진, 영수증, 쿠폰 등을 모아 봅니다."
         GalleryTool.RELATED -> Icons.Outlined.VideoLibrary to "비슷한 영상과 편집 전후 사진을 비교합니다."
@@ -126,13 +126,22 @@ internal fun GalleryToolScreen(
                 GalleryTool.RELATED -> RelatedMediaScreen(state, vm, back, openMedia, showCart, snapshot)
                 GalleryTool.CLASSIFY -> SmartClassificationScreen(state, vm, back, openMedia, showCart, snapshot)
                 else -> {
-                    val initialCart = androidx.compose.runtime.saveable.rememberSaveable { ArrayList(cart.files.map { it.uri }) }
-                    val files = remember(snapshot) {
-                        val existing = initialCart.toHashSet()
-                        snapshot.eligible.filter { it.kind == MediaKind.PHOTO && it.uri !in existing }
+                    val pick = vm.picking
+                    val target = pick.order.getOrNull(pick.position)?.takeIf { it.startsWith("single:") }
+                    val initialCart = remember { cart.files.mapTo(hashSetOf()) { it.uri } }
+                    val files = remember(snapshot, target) {
+                        if (target == null) snapshot.eligible.asSequence()
+                            .filter { it.kind == MediaKind.PHOTO && it.uri !in initialCart }
+                            .sortedByDescending { it.capturedAt }.take(20).toList()
+                        else singleReviewGroups(state.items, state.reviewEntries).firstOrNull { it.id == target }
+                            ?.items.orEmpty().filter { SimilarPhotoReviewPolicy.allowed(it, state.protectedFolders) }
                     }
-                    SwipeCleanupScreen(files, back, { cart.add(listOf(it)) }, cart::remove,
-                        showCart, openMedia, SelectionPolicy.MAX_SELECTION_SIZE - cart.files.size)
+                    val previous = state.reviewEntries.firstOrNull { it.groupId == target }?.decision
+                    key(target) {
+                        SwipeCleanupScreen(files, back, {}, {}, showCart, openMedia,
+                            SelectionPolicy.MAX_SELECTION_SIZE - cart.files.size,
+                            onApply = vm::applyReview, saving = pick.saving, previousDecision = previous)
+                    }
                 }
             }
         }
@@ -144,10 +153,18 @@ internal fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
      review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, backLabel: String) {
     val load = rememberOverviewLoad(state)
     val overview = load.value
-    val files = remember(overview, cart.files) { retainedCart(cart.files, overview?.eligible.orEmpty()) }
+    val files = remember(overview, cart.files, state.items, state.reviewEntries) {
+        if (overview == null) emptyList() else {
+            val notes = PhotoReviewInboxPolicy.valid(state.inboxGroups(), state.reviewEntries, state.protectedFolders)
+            val held = notes.filter { it.decision != PhotoReviewDecision.CANDIDATE }.mapTo(hashSetOf()) { it.uri }
+            val reviewed = notes.filter { it.decision == PhotoReviewDecision.CANDIDATE && it.uri !in held }
+                .mapTo(hashSetOf()) { it.uri }
+            retainedCart(cart.files, overview.eligible + state.items.filter { it.uri in reviewed })
+        }
+    }
     var preview by remember(files) { mutableStateOf<MediaItem?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        ToolHeader("정리 장바구니", back, backLabel)
+        ToolHeader("이번에 담은 파일", back, backLabel)
         Text("총 ${cart.files.size}개" + if (overview != null) " · 이동 검토 가능 ${files.size}개" else "",
             style = MaterialTheme.typography.titleSmall)
         Text("이번 실행 동안 모아 둔 파일입니다. 목록에서 빼도 원본은 유지됩니다.",
@@ -156,7 +173,7 @@ internal fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
             OverviewNotice(load)
             return@Column
         }
-        if (cart.files.isEmpty()) Text("파일 탭이나 스와이프 정리에서 파일을 담아 주세요.")
+        if (cart.files.isEmpty()) Text("파일 탭이나 한 장씩 넘기기에서 파일을 담아 주세요.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(cart.files, key = { it.uri }) { file ->
                 val allowed = file in files

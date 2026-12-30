@@ -15,6 +15,7 @@ internal sealed interface AppSubscreen {
     data object CleanupHistory : AppSubscreen
     data object PhotoAnalysis : AppSubscreen
     data object ReviewInbox : AppSubscreen
+    data object Picks : AppSubscreen
     data class PhotoResults(val mode: PhotoReviewMode) : AppSubscreen
     data class PhotoCompare(
         val mode: PhotoReviewMode,
@@ -50,6 +51,7 @@ internal fun AppSubscreen.save(): List<String> = when (this) {
     AppSubscreen.CleanupHistory -> listOf("cleanup-history")
     AppSubscreen.PhotoAnalysis -> listOf("photo-analysis")
     AppSubscreen.ReviewInbox -> listOf("review-inbox")
+    AppSubscreen.Picks -> listOf("picks")
     is AppSubscreen.PhotoResults -> listOf("photo-results", mode.name)
     is AppSubscreen.PhotoCompare -> listOf("photo-compare", mode.name, groupId, source.name)
 }
@@ -68,6 +70,7 @@ internal fun restoreAppSubscreen(saved: List<String>): AppSubscreen {
         "cleanup-history" -> AppSubscreen.CleanupHistory
         "photo-analysis" -> AppSubscreen.PhotoAnalysis
         "review-inbox" -> AppSubscreen.ReviewInbox
+        "picks" -> AppSubscreen.Picks
         "photo-results" -> if (mode == null) AppSubscreen.Main else AppSubscreen.PhotoResults(mode)
         "photo-compare" -> {
             val groupId = saved.getOrNull(2)

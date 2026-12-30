@@ -27,6 +27,45 @@ class DuplicateDesignTest {
     @Test fun comparisonLight() = compareCopies(dark = false)
     @Test fun comparisonDark() = compareCopies(dark = true)
 
+    @Test fun choosingAFolderDoesNotNominateTheOldKeeperAndKeepingAllDoesNotMoveAnything() {
+        val files = listOf("DCIM/Camera/", "Download/", "Pictures/Messenger/", "Pictures/Starred/").mapIndexed { i, path ->
+            MediaItem("content://fixture/$i", i.toLong(), "external_primary", "image-$i.jpg", MediaKind.PHOTO,
+                "image/jpeg", path, 4096, 120, 100, 0, 1, 1, 1, isFavorite = i == 3)
+        }
+        val group = DuplicateGroup("same-photo", files)
+        var keeper by mutableStateOf(files[0].uri)
+        var chosen by mutableStateOf(setOf("other-group"))
+        var dismissed = 0
+        compose.setContent { GalliPickTheme {
+            DuplicateLocationDialog(group, duplicateRoles(group, keeper, emptySet()), chosen, true,
+                onDismiss = { dismissed++ }, onDetails = { error("Unexpected details") },
+                onChooseKeeper = { _, uri -> keeper = uri; chosen = setOf("other-group") },
+                onToggle = { uri -> chosen = if (uri in chosen) chosen - uri else chosen + uri },
+                onKeepAll = { uris -> chosen = chosen - uris })
+        } }
+        val locations = compose.onNodeWithContentDescription("같은 파일의 저장 위치")
+        val select = "Download · image-1.jpg 후보로 선택"
+        locations.performScrollToNode(hasContentDescription(select))
+        compose.onNodeWithContentDescription(select).assertIsOff().performClick()
+        compose.runOnIdle { assertEquals(setOf("other-group", files[1].uri), chosen) }
+        locations.performScrollToNode(hasText("남길 위치 변경"))
+        compose.onNodeWithText("남길 위치 변경").performClick()
+        val change = "Download · image-1.jpg 이 위치에 남기기"
+        locations.performScrollToNode(hasContentDescription(change))
+        compose.onNodeWithContentDescription(change).performClick()
+        compose.runOnIdle {
+            assertEquals(files[1].uri, keeper)
+            assertEquals(setOf("other-group"), chosen)
+        }
+        val chooseCamera = "DCIM/Camera · image-0.jpg 후보로 선택"
+        locations.performScrollToNode(hasContentDescription(chooseCamera))
+        compose.onNodeWithContentDescription(chooseCamera).assertIsOff().performClick()
+        locations.performScrollToNode(hasText("모두 남기기"))
+        compose.onNodeWithContentDescription("Pictures/Starred · image-3.jpg 후보로 선택").assertDoesNotExist()
+        compose.onNodeWithText("모두 남기기").performClick()
+        compose.runOnIdle { assertEquals(setOf("other-group"), chosen); assertEquals(1, dismissed) }
+    }
+
     private fun compareCopies(dark: Boolean) {
         val jpeg = Stage7aFixtureMedia.sceneJpeg(4)
         val date = 1_796_083_200_000L

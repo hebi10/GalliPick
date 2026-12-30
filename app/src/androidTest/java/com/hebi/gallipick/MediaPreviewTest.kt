@@ -324,6 +324,22 @@ class MediaPreviewTest {
         }
     }
 
+    @Test fun explicitSceneStartsAtTheRequestedTimestampWithoutAutoplay() {
+        val item = media(videoFile(), MediaKind.VIDEO).copy(durationMs = 1_000L)
+        lateinit var player: ExoPlayer
+        compose.setContent { GalliPickTheme {
+            VideoPreview(item, initialPositionMs = 500L,
+                createPlayer = { createLocalVideoPlayer(it).also { player = it } })
+        } }
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithText("재생").fetchSemanticsNodes().any { !it.config.contains(SemanticsProperties.Disabled) }
+        }
+        compose.runOnIdle {
+            assertTrue(!player.playWhenReady)
+            assertTrue(player.currentPosition in 450L..550L)
+        }
+    }
+
     private fun waitForPhoto(item: MediaItem) {
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("사진 미리보기: ${item.displayName}").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("사진 미리보기: ${item.displayName}").assertIsDisplayed()
