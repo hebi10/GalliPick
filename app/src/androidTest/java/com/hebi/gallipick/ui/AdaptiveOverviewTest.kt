@@ -416,11 +416,11 @@ class AdaptiveOverviewTest {
                 }
             }
         }
-        compose.onNodeWithText("격자").assertIsSelected()
+        compose.onNodeWithText("격자").performScrollTo().assertIsDisplayed().assertIsSelected()
         compose.onNodeWithText("한 줄에 표시할 파일 수").assertExists()
-        compose.onNodeWithText("목록").assertIsNotSelected().performClick().assertIsSelected()
+        compose.onNodeWithText("목록").performScrollTo().assertIsDisplayed().assertIsNotSelected().performClick().assertIsSelected()
         compose.onNodeWithText("한 줄에 표시할 파일 수").assertDoesNotExist()
-        compose.onNodeWithText("격자").assertIsNotSelected().performClick().assertIsSelected()
+        compose.onNodeWithText("격자").performScrollTo().assertIsDisplayed().assertIsNotSelected().performClick().assertIsSelected()
         val themeChoice = compose.onNodeWithText("기기 설정 따르기").performScrollTo().assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
         assertTrue("Settings controls should keep a readable line length", themeChoice.width <= 640 * .6f + 1f)
