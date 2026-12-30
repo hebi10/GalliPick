@@ -3,6 +3,9 @@ package com.hebi.gallipick.ui
 import android.content.ContentUris
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
@@ -23,8 +26,11 @@ import java.io.File
 // Remote emulator only. The input catalog and review records are synthetic.
 // Production composables render every scene. No account, payment, trash or backup requests.
 internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
+    capture019Scenes(compose, compose.activity, File(checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir"))), false)
+}
+
+internal fun capture019Scenes(compose: ComposeTestRule, host: ComponentActivity, root: File, focused: Boolean) {
     val ins = InstrumentationRegistry.getInstrumentation()
-    val root = File(checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")))
     check(root.isDirectory || root.mkdirs())
     val now = System.currentTimeMillis()
     val photos = (1..20).map { n ->
@@ -35,14 +41,14 @@ internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
             else -> "Pictures/Travel/"
         }
         val bytes = Stage7aFixtureMedia.sceneJpeg(if (n >= 19) 1 else n)
-        val shot = Stage7aFixtureMedia.insert(compose.activity, "GP019_$n.jpg", "image/jpeg", bytes, now - n * 1000L, folder)
+        val shot = Stage7aFixtureMedia.insert(host, "GP019_$n.jpg", "image/jpeg", bytes, now - n * 1000L, folder)
         MediaItem(shot.uri.toString(), ContentUris.parseId(shot.uri), MediaStore.VOLUME_EXTERNAL_PRIMARY,
-            shot.name, MediaKind.PHOTO, "image/jpeg", folder, bytes.size.toLong(), 1200, 900, 0L, now, now, now)
+            shot.name, MediaKind.PHOTO, "image/jpeg", folder, bytes.size.toLong(), 1200, 900, 0L, now, now, now, volumeVersion = "qa019-v1")
     }
     val clip = ins.context.assets.open("store-coast-preview.mp4").use { it.readBytes() }
-    val movie = Stage7aFixtureMedia.insert(compose.activity, "GP019_coast.mp4", "video/mp4", clip, now, "Movies/")
+    val movie = Stage7aFixtureMedia.insert(host, "GP019_coast.mp4", "video/mp4", clip, now, "Movies/")
     val video = MediaItem(movie.uri.toString(), ContentUris.parseId(movie.uri), MediaStore.VOLUME_EXTERNAL_PRIMARY,
-        movie.name, MediaKind.VIDEO, "video/mp4", "Movies/", clip.size.toLong(), 1280, 720, 4000L, now, now, now)
+        movie.name, MediaKind.VIDEO, "video/mp4", "Movies/", clip.size.toLong(), 1280, 720, 4000L, now, now, now, volumeVersion = "qa019-v1")
     val groups = photos.take(12).chunked(4).mapIndexed { i, part ->
         SimilarPhotoGroup("similar:qa-$i", part.map { SimilarPhoto(it, "0000000000000000") })
     }
@@ -63,7 +69,7 @@ internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
     val movieState = base.copy(items = listOf(video), filtered = listOf(video), similarGroups = emptyList(),
         freeStorageBytes = 5_200_000_000L, access = MediaAccess.PARTIAL)
     val docs = photos.subList(6, 15).mapIndexed { n, file -> file.copy(isProtected = n == 8) }
-    val docState = base.copy(items = docs, filtered = docs, ocrEntryCount = docs.size,
+    val docState = base.copy(items = docs, filtered = docs, similarGroups = emptyList(), ocrEntryCount = docs.size,
         ocrScan = OcrScanState(OcrPhase.COMPLETE, completed = 9, total = 9))
     val source = sampleOcrSource(docs.map {
         PhotoOcrEntry(it.uri, it.fingerprint, it.volumeVersion, "승인번호 123", OcrResultStatus.SUCCESS)
@@ -82,9 +88,15 @@ internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
     val roles = DuplicateRoles(copies.first(), null, copies.take(1), copies.drop(1), emptySet())
     val cart = GalleryCart()
     val collected = mutableListOf<ReviewUpdate>()
-    compose.setContent {
+    val page: @Composable () -> Unit = {
         key(scene) {
             val dark = scene.startsWith("09")
+            SideEffect {
+                WindowCompat.getInsetsController(host.window, host.window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
             val density = LocalDensity.current
             val big = scene.endsWith("large")
             CompositionLocalProvider(LocalDensity provides (if (big) Density(density.density, 1.6f) else density)) {
@@ -95,6 +107,7 @@ internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
                             val files = scene.startsWith("10") || scene.startsWith("06b")
                             val compact = maxWidth < 380.dp * LocalDensity.current.fontScale
                             Column(Modifier.fillMaxSize()) {
+                                if (home) GalliAppHeader(false, scene.endsWith("private"), if (scene.startsWith("01a")) null else ({}))
                                 Box(Modifier.fillMaxWidth().weight(1f)) {
                                     when {
                                         home -> {
@@ -135,11 +148,16 @@ internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
                                             categoryFilter = MediaFilter(kind = MediaKind.PHOTO, query = SmartCategory.PAYMENT.label))
                                         scene.startsWith("09b") -> PicksScreen(PickSummary(photos.take(6), emptyList(), 0, 0),
                                             {}, {}, {}, {}, null, title = MemoryCollection.MONTH.label + " 6장")
+                                        scene.startsWith("07a") -> TrashReviewDialog(copies.drop(1), copies.take(1), false, 0, {}, {}, onRemove = {})
+                                        scene.startsWith("07b") -> CleanupResultDialog(
+                                            CleanupOperationResult.verified(TrashOutcome(2, 0, 0, 8388608L), false, 2, 8388608L)
+                                                .copy(internalFreeAfter = 5583457485L, historyId = "qa019-history"),
+                                            {}, {}, {}, onOpenHistory = {})
                                         files -> FilesScreenContent(fileState, false, {}, {}, {}, actions, cloudFiles = CloudFilesUiState(enabled = true))
                                         else -> Unit
                                     }
                                 }
-                                if (home || files) AppBottomNavigation(if (home) Destination.HOME else Destination.FILES, {}, visibleDestinations(true), compact)
+                                if (home || files || scene.startsWith("06a")) AppBottomNavigation(if (home) Destination.HOME else if (files) Destination.FILES else Destination.CLEANUP, {}, visibleDestinations(true), compact)
                             }
                         }
                     }
@@ -147,9 +165,10 @@ internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
             }
         }
     }
+    ins.runOnMainSync { host.setContent { page() } }
     fun shot(name: String) {
         compose.waitForIdle()
-        Thread.sleep(950)
+        Thread.sleep(if (name.startsWith("06") || name.startsWith("03")) 4500 else 1600)
         compose.waitForIdle()
         val bitmap = checkNotNull(ins.uiAutomation.takeScreenshot())
         try {
@@ -163,6 +182,15 @@ internal fun capture019(compose: AndroidComposeTestRule<*, ComponentActivity>) {
         shot(name)
     }
     fun tap(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+    if (focused) {
+        shot("01a-start")
+        listOf("01b-start", "09a-full", "09a-private", "03a-warning", "03b-video", "07a-move", "07b-result",
+            "06b-receipts", "06a-summary").forEach { go(it) }
+        compose.onNodeWithText("영수증").performScrollTo().performClick()
+        shot("06a-receipts")
+        compose.onNodeWithText("정리 가능 8장 · 파일에서 9장").assertExists()
+        return
+    }
     shot(scene)
     listOf("01b-pairs", "01b-large", "02a-compare", "02a-large", "02b-picks",
         "03a-tight", "03b-scenes", "04b-copies", "05a-large", "05a-swipe", "05b-deferred",
