@@ -168,7 +168,7 @@ class HomeDesignTest {
         expandStorage()
         awaitHome("621.9 MB")
         val body = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("파일 둘러보기")))
-        val review = compose.onNodeWithText("사진 검토 이어서")
+        val review = compose.onNodeWithText("전체 검토함")
         val banner = compose.onNodeWithTag("ad-preview-bottom")
         val payment = compose.onNodeWithTag("cloud-route-BILLING_SIGN_IN")
         val home = compose.onNodeWithText("홈")
@@ -211,7 +211,7 @@ class HomeDesignTest {
         val singles = mapOf(
             "최근 정리 내역" to empty.copy(cleanupHistory = ready.cleanupHistory),
             "휴지통·복원" to empty.copy(trashed = ready.trashed),
-            "사진 검토 이어서" to empty.copy(similarGroups = ready.similarGroups, reviewEntries = ready.reviewEntries),
+            "전체 검토함" to empty.copy(similarGroups = ready.similarGroups, reviewEntries = ready.reviewEntries),
         )
         for ((title, single) in singles) {
             compose.runOnIdle { state.value = single }

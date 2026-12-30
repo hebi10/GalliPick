@@ -34,6 +34,24 @@ internal enum class GalleryTool(val label: String) {
     BACKUP("외부 원본 백업"),
 }
 
+internal const val LARGE_VIDEO_BYTES = 500L * 1024 * 1024
+
+private const val DAILY_PHOTOS = 20
+
+/** The same ordered deck drives both today's count and the first swipe. Eligible files have
+ * already passed keeper, protection, favourite and version checks in storageOverview. */
+internal fun StorageOverview.swipePool(): List<MediaItem> = eligible.asSequence()
+    .filter { it.kind == MediaKind.PHOTO }
+    .sortedByDescending { it.capturedAt }
+    // A cart can hide at most MAX_SELECTION_SIZE entries, so Home need not retain a whole gallery.
+    .take(DAILY_PHOTOS + SelectionPolicy.MAX_SELECTION_SIZE)
+    .toList()
+
+internal fun List<MediaItem>.swipeDeck(excluded: Set<String>): List<MediaItem> =
+    asSequence().filterNot { it.uri in excluded }.take(DAILY_PHOTOS).toList()
+
+internal fun StorageOverview.swipePhotos(excluded: Set<String>) = swipePool().swipeDeck(excluded)
+
 internal fun retainedCart(previous: List<MediaItem>, current: List<MediaItem>): List<MediaItem> {
     if (previous.isEmpty()) return emptyList()
     val index = current.associateBy { it.uri }
@@ -159,9 +177,7 @@ internal fun GalleryToolScreen(
                     val target = pick.order.getOrNull(pick.position)?.takeIf { it.startsWith("single:") }
                     val initialCart = remember { cart.files.mapTo(hashSetOf()) { it.uri } }
                     val files = remember(snapshot, target, state.reviewEntries) {
-                        if (target == null) snapshot.eligible.asSequence()
-                            .filter { it.kind == MediaKind.PHOTO && it.uri !in initialCart }
-                            .sortedByDescending { it.capturedAt }.take(20).toList()
+                        if (target == null) snapshot.swipePhotos(initialCart)
                         else singleReviewGroups(state.items, state.reviewEntries).firstOrNull { it.id == target }
                             ?.items.orEmpty()
                     }

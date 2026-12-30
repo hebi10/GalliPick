@@ -195,7 +195,7 @@ class AdaptiveOverviewTest {
             }
         }
         awaitHome("시작·중간·끝 보기")
-        val welcome = compose.onNodeWithText("큰 영상부터 살펴볼까요?").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val welcome = compose.onNodeWithText("영상을 살펴볼까요?").assertIsDisplayed().getUnclippedBoundsInRoot()
         val storage = compose.onNodeWithText("남은 공간 32.0 GB").assertIsDisplayed().getUnclippedBoundsInRoot()
         val task = compose.onNodeWithText("오늘 1장 고르기").assertIsDisplayed().assertHasClickAction()
             .getUnclippedBoundsInRoot()

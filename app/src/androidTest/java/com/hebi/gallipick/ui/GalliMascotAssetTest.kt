@@ -86,20 +86,42 @@ class GalliMascotAssetTest {
     }
 
     @Test fun adaptiveLauncherLayersLeaveRoomForMasksAndRetainTransparentCorners() {
-        listOf(R.drawable.gp_cat_avatar_mono, R.drawable.gp_launcher_avatar_monochrome).forEach { id ->
-            val bitmap = requireNotNull(BitmapFactory.decodeResource(resources, id))
-            try {
-                assertEquals(432, bitmap.width)
-                assertEquals(432, bitmap.height)
-                assertTrue(countOpaque(bitmap) > 800)
-                for (edge in listOf(0, 72, 360, 431)) {
-                    assertEquals(0, Color.alpha(bitmap.getPixel(edge, 216)))
-                    assertEquals(0, Color.alpha(bitmap.getPixel(216, edge)))
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val icon = requireNotNull(app.getDrawable(R.mipmap.ic_launcher)) as android.graphics.drawable.AdaptiveIconDrawable
+        fun checkLayer(layer: android.graphics.drawable.Drawable, themed: Boolean) {
+            for (side in listOf(72, 432)) {
+                val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                try {
+                    layer.setBounds(0, 0, side, side)
+                    layer.draw(android.graphics.Canvas(bitmap))
+                    var opaque = 0
+                    var gold = 0
+                    for (y in 0 until side) for (x in 0 until side) {
+                        val pixel = bitmap.getPixel(x, y)
+                        if (Color.alpha(pixel) < 128) continue
+                        val radius = kotlin.math.hypot(x + .5 - side / 2, y + .5 - side / 2)
+                        assertTrue("Face and glint must fit inside the circular safety mask", radius <= side * 33 / 108.0 + 1)
+                        if (Color.red(pixel) > 200 && Color.green(pixel) > 145 && Color.blue(pixel) < 80) gold++
+                        opaque++
+                    }
+                    assertTrue(opaque > side * side / 12)
+                    fun sample(x: Double, y: Double) = bitmap.getPixel((side * x).toInt(), (side * y).toInt())
+                    assertTrue(Color.alpha(sample(.45, .55)) > 180)
+                    if (themed) {
+                        assertTrue(Color.alpha(sample(.37, .55)) < 60)
+                        assertTrue(Color.alpha(sample(.60, .55)) < 60)
+                        assertTrue(Color.alpha(sample(.68, .36)) > 150)
+                    } else {
+                        assertTrue(gold > side * side / 400)
+                        assertTrue(Color.red(sample(.37, .55)) > 200)
+                    }
+                } finally {
+                    bitmap.recycle()
                 }
-            } finally {
-                bitmap.recycle()
             }
         }
+        checkLayer(requireNotNull(icon.foreground), false)
+        if (android.os.Build.VERSION.SDK_INT >= 33) checkLayer(requireNotNull(icon.monochrome), true)
     }
 
     @Test fun darkMascotsKeepTransparencyAndAddAThinContrastContour() {

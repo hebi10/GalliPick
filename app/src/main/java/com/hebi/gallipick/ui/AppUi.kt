@@ -736,6 +736,8 @@ internal fun GalliPickApp(
                                             onFolders = ::openDeviceFolders,
                                             onSettings = { navigate(Destination.SETTINGS) },
                                             onSwipe = ::openSwipe,
+                                            basket = vm.galleryCart.files,
+                                            onOpenBasket = { subscreen = AppSubscreen.Tool(GalleryTool.CART) },
                                             onReview = ::openHomePick,
                                             extra = {
                                                 if (!memories?.month.isNullOrEmpty()) {
@@ -805,6 +807,7 @@ internal fun GalliPickApp(
                                                 onRetryCatalog = vm::refresh,
                                                 onStorageGoal = { vm.clearSelection(); subscreen = AppSubscreen.StorageGoal },
                                                 cartCount = vm.galleryCart.files.size,
+                                                basket = vm.galleryCart.files,
                                                 onOpenArchive = if (cloudEnabled) ({ navigate(Destination.CLOUD) }) else null,
                                                 onTool = {
                                                     if (it == GalleryTool.SWIPE) openSwipe()
@@ -1077,7 +1080,7 @@ internal fun GalliAppHeader(loading: Boolean, previewHidden: Boolean = false, to
     ) {
         GalliBrandMark(Modifier.size(34.dp))
         Text(
-            stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = Ink,
+            stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, color = Ink,
             maxLines = 1, modifier = Modifier.weight(1f),
         )
         if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Muted, strokeWidth = 2.dp)

@@ -201,7 +201,7 @@ class ReferenceHomeScreenTest {
                     { requests++ }, { opened = it }, {}, {}, onLargeVideos = { videoOpens++ })
             }
         }
-        waitFor("큰 영상부터 살펴볼까요?")
+        waitFor("영상을 살펴볼까요?")
         compose.onNodeWithText("허용한 사진과 영상만 표시해요").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("미리보기를 가렸어요.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("4 KB · 0:05").assertDoesNotExist()

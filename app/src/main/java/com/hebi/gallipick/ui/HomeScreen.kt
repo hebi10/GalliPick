@@ -67,6 +67,7 @@ import com.hebi.gallipick.domain.FolderStoragePolicy
 import com.hebi.gallipick.domain.storageVolumeLabel
 import com.hebi.gallipick.domain.ScanPhase
 import com.hebi.gallipick.domain.MediaFilter
+import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.PhotoReviewInboxPolicy
 import com.hebi.gallipick.domain.SortDirection
@@ -89,7 +90,8 @@ internal class HomeOverview(source: StorageOverview) {
     val firstVideo = source.eligible.asSequence().filter { it.kind == MediaKind.VIDEO }
         .minWithOrNull(compareByDescending<com.hebi.gallipick.domain.MediaItem> { it.sizeBytes }.thenBy { it.uri })
     val photoCount = usage.filter { it.kind == MediaKind.PHOTO }.sumOf { it.count }
-    val shortCount = source.eligible.count { it.kind == MediaKind.PHOTO }.coerceAtMost(20)
+    private val pool = source.swipePool()
+    fun swipePhotos(excluded: Set<String>) = pool.swipeDeck(excluded)
     val hasEqualSize = run {
         val sizes = hashSetOf<Long>()
         source.eligible.any { it.sizeBytes > 0L && !sizes.add(it.sizeBytes) }
@@ -128,20 +130,28 @@ internal fun HomeScreen(
     onSwipe: () -> Unit = cleanup,
     onFolders: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
+    basket: List<MediaItem> = emptyList(),
+    onOpenBasket: (() -> Unit)? = null,
     extra: @Composable () -> Unit = {},
 ) {
     var later by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val storage = storageLoad.value.takeIf { state.access != MediaAccess.NONE && state.catalogReady &&
         !state.loading && state.catalogError == null }
-    val recommendation = remember(storage, state.access, state.catalogReady, state.loading, state.catalogError,
+    val today = remember(storage, basket) {
+        storage?.swipePhotos(basket.mapTo(hashSetOf()) { it.uri }).orEmpty()
+    }
+    val recommendation = remember(storage, today, state.items, state.similarGroups, state.burstGroups, state.protectedFolders, state.access, state.catalogReady, state.loading, state.catalogError,
         state.scan.phase, state.photoAnalysis.phase, state.storageTight(), state.reviewEntries) {
-        homeRecommendation(state, storage)
+        homeRecommendation(state, storage, today)
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val windowWidth = maxWidth
-        val wide = maxWidth >= 740.dp * fontScale
+        val windowHeight = maxHeight
+        val horizontal = maxWidth >= 540.dp && maxHeight < 440.dp && maxWidth >= maxHeight * 1.35f
+        val wide = !horizontal && (maxWidth >= 740.dp * fontScale ||
+            (maxWidth >= 640.dp * fontScale && maxHeight >= 850.dp))
         val compact = maxHeight < 510.dp * fontScale || maxWidth < 340.dp * fontScale
         val first = recommendation.task == HomeTask.ACCESS && !later && openPermissionSettings == null
         val waiting = recommendation.task == HomeTask.READ
@@ -150,18 +160,21 @@ internal fun HomeScreen(
         } else homeAction(state, recommendation, storage, requestAccess, openPermissionSettings, onRefresh,
             duplicates, onLargeVideos, browse, onAnalyze, onReview)
         val primary: @Composable ColumnScope.() -> Unit = {
-            HomeFeature(state, action, recommendation, windowWidth, onSettings, onRefresh)
+            HomeFeature(state, action, recommendation, windowWidth, onSettings, onRefresh,
+                horizontal = horizontal, availableHeight = windowHeight, largePortrait = wide && windowHeight > windowWidth)
         }
         val secondary: @Composable ColumnScope.() -> Unit = {
-            if (storage != null && storage.shortCount > 0) {
-                HomeLink("오늘 ${storage.shortCount}장 고르기", Icons.Outlined.PhotoLibrary, onSwipe)
+            if (today.isNotEmpty()) {
+                HomeLink("오늘 ${today.size}장 고르기", Icons.Outlined.PhotoLibrary, onSwipe)
+            } else if (storage != null && onOpenBasket != null && basket.any { it.kind == MediaKind.PHOTO }) {
+                HomeLink("담은 사진 확인", Icons.Outlined.ShoppingCart, onOpenBasket)
             }
             onFolders?.let { HomeLink("폴더별로 보기", Icons.Outlined.Folder, it) }
             HomeLink("모든 정리 도구", Icons.Outlined.GridView, cleanup)
             if (state.access == MediaAccess.PARTIAL && !expanded && !waiting && recommendation.task != HomeTask.EMPTY) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("허용한 사진과 영상만 표시해요", Modifier.weight(1f), color = Muted,
-                        style = MaterialTheme.typography.bodySmall)
+                        style = MaterialTheme.typography.bodyMedium)
                     TextAction("접근 변경", openPermissionSettings ?: requestAccess)
                 }
             }
@@ -170,22 +183,29 @@ internal fun HomeScreen(
         }
         Column(
             Modifier.align(Alignment.TopCenter).fillMaxHeight()
-                .widthIn(max = if (wide && !first) 1100.dp else 620.dp).fillMaxWidth()
+                .widthIn(max = if ((wide || horizontal) && !first) 1100.dp else 620.dp).fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (horizontal) 6.dp else 12.dp),
         ) {
             if (first) {
-                Column(Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 28.dp),
+                val artSize = if (compact) (windowHeight * .22f).coerceIn(72.dp, 126.dp)
+                    else (windowHeight * .39f).coerceIn(188.dp, 260.dp)
+                Column(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    GalliIllustration(GalliScene.WELCOME, Modifier.size(if (compact) 116.dp else 196.dp))
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
+                    GalliIllustration(GalliScene.WELCOME, Modifier.size(artSize))
                     Text("어떤 사진을 남길까요?", color = Ink, fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center,
                         modifier = Modifier.semantics { heading() })
-                    Text("선택한 사진과 영상을 이 기기에서 비교해요.\n휴지통으로 옮기기 전에 꼭 물어봐요.",
+                    Text("선택한 사진과 영상을\n이 기기에서 비교해요.",
                         style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = Muted)
-                    Spacer(Modifier.height(if (compact) 0.dp else 12.dp))
+                    Spacer(Modifier.height(if (compact) 0.dp else 14.dp))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GalliIcon(Icons.Outlined.Shield, null, Modifier.size(26.dp), tint = Primary)
+                        Text("휴지통으로 옮기기 전에 꼭 물어봐요.", color = Ink,
+                            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    }
                     ActionButton("사진과 영상 선택", { later = true; requestAccess() },
                         Modifier.fillMaxWidth().heightIn(min = 54.dp), filled = true,
                         labelStyle = MaterialTheme.typography.titleMedium)
@@ -195,12 +215,14 @@ internal fun HomeScreen(
                 val measured = state.totalStorageBytes > 0 && state.freeStorageBytes in 0..state.totalStorageBytes
                 val free = if (measured) "남은 공간 ${bytesLabel(state.freeStorageBytes)}" else "저장공간 상세"
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .background(if (state.storageTight()) GalliTone.Caution.colors.container else SelectedContainer,
+                        MaterialTheme.shapes.medium)
                     .semantics { role = Role.Button; contentDescription = "저장공간 상세 보기"; stateDescription = if (expanded) "펼침" else "접힘" }
-                    .plainClick { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically,
+                    .plainClick { expanded = !expanded }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val tone = if (state.storageTight()) GalliTone.Caution.colors.accent else Muted
+                    val tone = if (state.storageTight()) GalliTone.Caution.colors.onContainer else Ink
                     GalliIcon(Icons.Outlined.Storage, null, Modifier.size(19.dp), tint = tone)
-                    Text(free, Modifier.weight(1f), color = tone, style = MaterialTheme.typography.bodyMedium)
+                    Text(free, Modifier.weight(1f), color = tone, style = MaterialTheme.typography.titleSmall)
                     GalliIcon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = tone)
                 }
                 if (expanded) {
@@ -230,7 +252,7 @@ internal fun HomeScreen(
                 }
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column(Modifier.weight(1.15f), content = primary)
+                        Column(Modifier.weight(if (windowHeight > windowWidth) 1.38f else 1.15f), content = primary)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), content = secondary)
                     }
                 } else {
@@ -305,10 +327,11 @@ private fun HomeRecentActivity(
     val waiting = state.catalogAvailability == MediaCatalogAvailability.LOADING
     if (!waiting && state.catalogAvailability != MediaCatalogAvailability.READY) return
     val recent = remember(state.cleanupHistory) { state.cleanupHistory.maxByOrNull { it.occurredAtMs } }
-    val pendingReview = remember(waiting, resumeReview != null, state.access, state.similarGroups, state.burstGroups,
+    val pendingReview = remember(waiting, resumeReview != null, state.access, state.items, state.similarGroups, state.burstGroups,
         state.reviewEntries, state.protectedFolders) {
         !waiting && resumeReview != null && PhotoReviewInboxPolicy.pending(
-            state.similarGroups + state.burstGroups, state.reviewEntries, state.protectedFolders,
+            state.similarGroups + state.burstGroups + com.hebi.gallipick.domain.singleReviewGroups(state.items, state.reviewEntries),
+            state.reviewEntries, state.protectedFolders,
         )
     }
     if (!waiting && (recent == null || openHistory == null) &&
@@ -334,10 +357,10 @@ private fun HomeRecentActivity(
         }
         if (resumeReview != null && pendingReview) {
             CleanupNavigationRow(
-                title = "사진 검토 이어서",
+                title = "전체 검토함",
                 subtitle = "남김·후보·보류 상태 저장됨",
                 icon = Icons.Outlined.CollectionsBookmark,
-                description = "저장된 사진 검토함 이어서 열기",
+                description = "전체 검토함 열기",
                 open = resumeReview,
             )
         }
@@ -381,19 +404,22 @@ private fun homeAction(
         HomeAction("사진 분석을 잠시 멈췄어요.", "이어서 분석", onAnalyze)
         else HomeAction("비슷한 사진을 찾고 있어요.", "진행 보기", onAnalyze)
     HomeTask.RESUME -> HomeAction(if (pick.deferred) "보류한 사진을 이어 볼까요?" else "고르던 사진이 있어요",
-        "이어서 보기", { onReview(pick) }, "${pick.ids.size}묶음 · ${pick.photoCount}장")
+        "이어서 보기", { onReview(pick) }, if (pick.deferred)
+            "${pick.ids.size}묶음 · 전체 ${pick.photoCount}장 중 보류 ${pick.deferredCount}장"
+        else "${pick.ids.size}묶음 · 전체 ${pick.photoCount}장")
     HomeTask.COPIES -> HomeAction("어디에 남길까요?", "같은 사본 확인", duplicates,
         "내용이 같은 사본 ${overview?.scanCount}개 · ${bytesLabel(overview?.scanBytes ?: 0L)}")
     HomeTask.PAIRS -> HomeAction("어떤 사진을 남길까요?", "${pick.ids.size}묶음 비교하기", { onReview(pick) },
         "비슷한 사진 ${pick.photoCount}장 · 여러 장을 남길 수 있어요.")
     HomeTask.VIDEO -> {
         val file = pick.preview.first()
-        HomeAction("큰 영상부터 살펴볼까요?", "시작·중간·끝 보기", onLargeVideos,
+        HomeAction(if (file.sizeBytes >= LARGE_VIDEO_BYTES) "큰 영상부터 살펴볼까요?" else "영상을 살펴볼까요?",
+            "시작·중간·끝 보기", onLargeVideos,
             listOfNotNull(bytesLabel(file.sizeBytes), file.durationMs.takeIf { it > 0 }?.let(::durationLabel)).joinToString(" · "))
     }
     HomeTask.CHECK -> HomeAction("같은 크기의 파일이 있어요.\n내용까지 확인할까요?", "검사 범위 확인", duplicates)
     HomeTask.FIND -> HomeAction("비슷한 순간을 나란히 볼까요?", "비슷한 사진 찾기", onAnalyze,
-        "허용된 사진 ${overview?.photoCount}장 중 분석 범위를 먼저 확인해요.")
+        "사진 ${overview?.photoCount}장 중 분석할 범위를 먼저 골라요.")
     HomeTask.BROWSE -> HomeAction("지금 확인할 항목이 없어요.", "파일 둘러보기",
         { browse(MediaFilter(deviceOnly = true)) })
 }
@@ -406,38 +432,49 @@ private fun HomeFeature(
     width: Dp,
     onSettings: (() -> Unit)?,
     onRefresh: () -> Unit,
+    horizontal: Boolean,
+    availableHeight: Dp,
+    largePortrait: Boolean,
 ) {
     var once by remember(pick, state.homePreviewHidden) { mutableStateOf(false) }
     val hidden = state.homePreviewHidden && !once
     var delayed by remember(pick.task) { mutableStateOf(false) }
     if (action.label == null) LaunchedEffect(Unit) { delay(8000); delayed = true }
-    Column(Modifier.fillMaxWidth().keepHomeHeight(action.label == null, width),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(action.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+    val sideBySide = horizontal && pick.preview.isNotEmpty() && !hidden
+    val preview: @Composable (Modifier) -> Unit = { modifier ->
+        val ratio = when {
+            largePortrait -> .91f
+            pick.preview.size == 1 && pick.preview.first().kind == MediaKind.VIDEO -> 1.78f
+            pick.preview.size == 1 -> 1.4f
+            else -> 1.55f
+        }
+        Row(
+            modifier.then(if (sideBySide) Modifier.height((availableHeight - 76.dp).coerceIn(112.dp, 320.dp))
+                else Modifier.aspectRatio(ratio)).clip(MaterialTheme.shapes.medium),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            pick.preview.forEachIndexed { index, item ->
+                MediaThumbnail(item, Modifier.weight(1f).fillMaxHeight().background(Panel),
+                    contentDescription = if (item.kind == MediaKind.VIDEO) "추천 영상 미리보기" else "비교할 사진 ${index + 1}")
+            }
+        }
+    }
+    val content: @Composable ColumnScope.() -> Unit = {
+        Text(action.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
             color = Ink, modifier = Modifier.semantics { heading() })
-        if (pick.preview.isNotEmpty()) {
-            if (hidden) {
-                Column(Modifier.fillMaxWidth().background(Panel, MaterialTheme.shapes.medium).padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    GalliIcon(Icons.Outlined.VisibilityOff, null, tint = Muted)
-                    Text("미리보기를 가렸어요.", style = MaterialTheme.typography.bodyMedium, color = Muted)
-                    TextAction("이번에 보기", { once = true })
-                    onSettings?.let { TextAction("설정에서 변경", it) }
-                }
-            } else {
-                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    pick.preview.forEachIndexed { index, item ->
-                        val video = item.kind == MediaKind.VIDEO
-                        MediaThumbnail(item, Modifier.weight(1f).aspectRatio(if (video) 1.78f else .86f).background(Panel),
-                            contentDescription = if (video) "추천 영상 미리보기" else "비교할 사진 ${index + 1}")
-                    }
-                }
+        if (pick.preview.isNotEmpty() && hidden) {
+            Column(Modifier.fillMaxWidth().background(Panel, MaterialTheme.shapes.medium).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                GalliIcon(Icons.Outlined.VisibilityOff, null, tint = Muted)
+                Text("미리보기를 가렸어요.", style = MaterialTheme.typography.bodyMedium, color = Muted)
+                TextAction("이번에 보기", { once = true })
+                onSettings?.let { TextAction("설정에서 변경", it) }
             }
         }
         if ((!hidden || pick.preview.isEmpty()) && action.detail != null) {
             Text(action.detail, style = MaterialTheme.typography.bodyLarge, color = Muted)
         }
+        if (!sideBySide && !hidden && pick.preview.isNotEmpty()) preview(Modifier.fillMaxWidth())
         if (action.label != null) {
             ActionButton(action.label, action.open, Modifier.fillMaxWidth().heightIn(min = 54.dp), filled = true,
                 labelStyle = MaterialTheme.typography.titleMedium)
@@ -448,6 +485,15 @@ private fun HomeFeature(
         if ((pick.task == HomeTask.EMPTY || pick.task == HomeTask.ACCESS) && onSettings != null) {
             TextAction("설정 열기", onSettings)
         }
+    }
+    val base = Modifier.fillMaxWidth().keepHomeHeight(action.label == null, width)
+    if (sideBySide) {
+        Row(base, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            preview(Modifier.weight(1f))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        }
+    } else {
+        Column(base, verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 
