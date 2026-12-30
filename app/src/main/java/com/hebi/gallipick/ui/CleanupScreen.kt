@@ -202,16 +202,16 @@ internal fun CleanupScreen(
                     }
                 }
                 if (onOpenDuplicates != null || onLargeVideos != null || onStorageGoal != null) {
-                    CleanupHeading("먼저 시작하기")
+                    CleanupHeading("중복과 용량 정리")
                     Column(Modifier.fillMaxWidth().galliCardSurface()) {
                         onOpenDuplicates?.let {
                             CleanupMenuRow("중복 찾기", "같은 파일을 찾고 남길 위치를 골라요.",
                                 Icons.Outlined.CopyAll, "사진·동영상 중복 검사 열기", recommended = state.scan.phase == com.hebi.gallipick.domain.ScanPhase.COMPLETE && state.duplicates.isNotEmpty(), open = it)
                         }
                         onLargeVideos?.let {
-                            CleanupMenuRow("큰 영상",
-                                if (videoCount != null && videoCount > 0) "용량순 ${videoCount}개 · 시작·중간·끝 보기" else "시작·중간·끝을 확인해요.",
-                                Icons.Outlined.PlayArrow, "큰 동영상 검토 열기", open = it)
+                            CleanupMenuRow("영상 세 장면 보기",
+                                if (videoCount != null && videoCount > 0) "용량순 ${videoCount}개 · 시작·중간·끝" else "시작·중간·끝을 확인해요.",
+                                Icons.Outlined.PlayArrow, "영상 세 장면 검토 열기", open = it)
                             if (catalogIssue == null) CleanupMenuRow("500 MB 이상 모두 보기",
                                 "허용한 영상 전체에서 용량순으로 찾아요.", Icons.Outlined.VideoLibrary) {
                                 browse(MediaFilter(kind = MediaKind.VIDEO, minSizeBytes = LARGE_VIDEO_BYTES,

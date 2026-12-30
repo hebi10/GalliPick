@@ -70,13 +70,13 @@ internal fun LargeVideoReviewScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val availability = state.catalogAvailability
-    val loadingMessage = "큰 동영상을 확인하고 있습니다."
+    val loadingMessage = "동영상을 확인하고 있습니다."
 
     var currentKey by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack)
-            Text("큰 영상 보기", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text("영상 세 장면 보기", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         if (availability != MediaCatalogAvailability.READY) {
             CatalogNotice(availability, recovery, permissionMessage = "동영상 접근 권한이 필요합니다.",
@@ -113,7 +113,7 @@ internal fun LargeVideoReviewScreen(
             VideoReviewLoad.Failed -> {
                 CatalogNotice(MediaCatalogAvailability.ERROR,
                     CatalogRecovery(retry = { load.value = VideoReviewLoad.Loading }),
-                    errorMessage = "용량이 큰 동영상을 추리지 못했습니다.")
+                    errorMessage = "검토할 동영상을 추리지 못했습니다.")
                 return@Column
             }
             is VideoReviewLoad.Ready -> result.videos

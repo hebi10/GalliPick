@@ -33,7 +33,7 @@ class LargeVideoReviewScreenTest {
                 LargeVideoReviewScreen(state, {}, {}, {}, CatalogRecovery(retry = { error("Unexpected refresh") }))
             }
         }
-        val failure = "용량이 큰 동영상을 추리지 못했습니다."
+        val failure = "검토할 동영상을 추리지 못했습니다."
         val empty = "접근 가능한 동영상 중 검토할 파일이 없습니다."
         compose.waitUntil(10_000) { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(empty).assertDoesNotExist()
@@ -66,6 +66,8 @@ class LargeVideoReviewScreenTest {
             compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         awaitText("장면을 불러오지 못했어요")
+        compose.onNodeWithText("영상 세 장면 보기").assertIsDisplayed()
+        compose.onNodeWithText("큰 영상 보기").assertDoesNotExist()
         compose.onNodeWithText("허용한 항목 중 용량 상위 1개", substring = true).assertExists()
         compose.onNodeWithText("이동 후보를 지정해 주세요").assertDoesNotExist()
         compose.onNodeWithText("이동 후보 ", substring = true).assertDoesNotExist()
