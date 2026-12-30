@@ -104,6 +104,8 @@ internal fun CleanupScreen(
     cartCount: Int = 0,
     onOpenArchive: (() -> Unit)? = null,
     onTool: ((GalleryTool) -> Unit)? = null,
+    onCompare: (() -> Unit)? = null,
+    onFolders: (() -> Unit)? = null,
     browse: (MediaFilter) -> Unit,
 ) {
     val catalogIssue = when {
@@ -112,12 +114,16 @@ internal fun CleanupScreen(
         state.loading || (!state.catalogReady && state.items.isEmpty()) -> "정리할 수 있는 기기 파일을 확인하고 있습니다."
         else -> null
     }
+    val videoCount = if (onLargeVideos != null && catalogIssue == null)
+        rememberOverviewResult(state, active = true) { overview ->
+            overview.eligible.count { it.kind == MediaKind.VIDEO }.coerceAtMost(10)
+        }.value else null
     var days by rememberSaveable { mutableIntStateOf(0) }
     var minimumMb by rememberSaveable { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val wide = maxWidth >= 700.dp * fontScale
-        val stackCart = maxWidth < 300.dp * fontScale
+        val stackCart = maxWidth < 350.dp * fontScale
         val pinnedHeader = maxHeight >= 280.dp * fontScale
         val scroll = rememberScrollState()
         Column(
@@ -127,6 +133,7 @@ internal fun CleanupScreen(
         ) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GalliBrandMark(Modifier.size(32.dp))
                 Box(Modifier.weight(1f)) { SectionTitle("정리") }
                 if (onTool != null && !stackCart) GalleryToolMenuItem(GalleryTool.CART, onTool, cartCount)
             }
@@ -156,27 +163,55 @@ internal fun CleanupScreen(
                         }
                     }
                 }
+                if (onCompare != null || onTool != null) {
+                    CleanupHeading("사진 고르기")
+                    Column(Modifier.fillMaxWidth().galliCardSurface()) {
+                        onCompare?.let {
+                            CleanupMenuRow("비슷한 사진 비교", "나란히 보고 마음에 드는 사진을 모두 남겨요.",
+                                Icons.Outlined.PhotoLibrary, recommended = state.similarGroups.isNotEmpty(), open = it)
+                        }
+                        onTool?.let { GalleryToolMenuItem(GalleryTool.SWIPE, it) }
+                        onOpenReviewInbox?.let {
+                            CleanupMenuRow("저장한 검토", "남김·후보·보류한 사진을 이어 봐요.",
+                                Icons.Outlined.FactCheck, "스마트 사진 검토함 열기", open = it)
+                        }
+                    }
+                }
                 if (onOpenDuplicates != null || onLargeVideos != null || onStorageGoal != null) {
                     CleanupHeading("먼저 시작하기")
                     Column(Modifier.fillMaxWidth().galliCardSurface()) {
                         onOpenDuplicates?.let {
-                            CleanupMenuRow("중복 찾기", "내용이 같은 사진과 동영상을 검사합니다.",
-                                Icons.Outlined.CopyAll, "사진·동영상 중복 검사 열기", recommended = true, open = it)
+                            CleanupMenuRow("중복 찾기", "같은 파일을 찾고 남길 위치를 골라요.",
+                                Icons.Outlined.CopyAll, "사진·동영상 중복 검사 열기", recommended = state.scan.phase == com.hebi.gallipick.domain.ScanPhase.COMPLETE && state.duplicates.isNotEmpty(), open = it)
                         }
                         onLargeVideos?.let {
-                            CleanupMenuRow("큰 영상", "용량이 큰 순서로 최대 10개를 비교합니다.",
+                            CleanupMenuRow("큰 영상",
+                                if (videoCount != null && videoCount > 0) "큰 영상 ${videoCount}개 빠르게 보기" else "시작·중간·끝을 확인해요.",
                                 Icons.Outlined.PlayArrow, "큰 동영상 검토 열기", open = it)
+                            if (catalogIssue == null) CleanupMenuRow("500 MB 이상 모두 보기",
+                                "허용한 영상 전체에서 용량순으로 찾아요.", Icons.Outlined.VideoLibrary) {
+                                browse(MediaFilter(kind = MediaKind.VIDEO, minSizeBytes = 500L shl 20,
+                                    deviceOnly = true, sortField = SortField.SIZE))
+                            }
                         }
                         onStorageGoal?.let {
-                            CleanupMenuRow("목표 용량", "확보할 용량에 맞춰 파일을 모아 봅니다.",
+                            CleanupMenuRow("목표 용량", "목표 용량을 정하고 검토할 파일을 모아요.",
                                 Icons.Outlined.Storage, "목표 용량 정리 열기", open = it)
                         }
+                    }
+                }
+                if (onTool != null || onFolders != null) {
+                    CleanupHeading("파일 찾기")
+                    Column(Modifier.fillMaxWidth().galliCardSurface()) {
+                        onFolders?.let {
+                            CleanupMenuRow("기기 폴더별 관리", "저장소와 폴더별로 찾아요.", Icons.Outlined.Folder, open = it)
+                        }
+                        onTool?.let { GalleryToolMenuItem(GalleryTool.CLASSIFY, it) }
                     }
                 }
                 CleanupHeading("더 많은 도구")
                 Column(Modifier.fillMaxWidth().galliCardSurface()) {
                     CleanupGroup("직접 고르기", "최근 파일이나 종류별 목록에서 선택합니다.", Icons.Outlined.TouchApp) {
-                        if (onTool != null) GalleryToolMenuItem(GalleryTool.SWIPE, onTool)
                         if (catalogIssue == null) {
                             CleanupMenuRow("최근 파일", "기기에 최근 추가한 파일부터 봅니다.",
                                 Icons.Outlined.Schedule) { browse(recentDeviceFilesFilter()) }
@@ -188,13 +223,12 @@ internal fun CleanupScreen(
                     }
                     if (onTool != null || onOpenPhotoAnalysis != null || onOpenReviewInbox != null || onOpenFolderStorage != null) {
                         CleanupGroup("분석", "사진과 영상을 분류하고 용량을 확인합니다.", Icons.Outlined.Analytics) {
-                            if (onTool != null) GalleryToolMenuItem(GalleryTool.CLASSIFY, onTool)
                             onOpenPhotoAnalysis?.let {
                                 CleanupMenuRow("사진 분석", "유사 사진·연사·흐린 사진을 찾습니다.",
                                     Icons.Outlined.Collections, "유사 사진 분석 열기", open = it)
                             }
                             if (onTool != null) GalleryToolMenuItem(GalleryTool.RELATED, onTool)
-                            onOpenReviewInbox?.let {
+                            if (onCompare == null && onTool == null) onOpenReviewInbox?.let {
                                 CleanupMenuRow("사진 검토함", "검토하던 사진을 이어서 확인합니다.",
                                     Icons.Outlined.FactCheck, "스마트 사진 검토함 열기", open = it)
                             }

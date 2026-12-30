@@ -133,6 +133,7 @@ internal class TrashReviewCoordinator(
         val reduced = current.withoutCandidate(uri) ?: return
         _pending.value = reduced
         vm.removeFileSelection(setOf(uri))
+        vm.galleryCart.files.firstOrNull { it.uri == uri }?.let(vm.galleryCart::remove)
     }
 
     fun dismissReview() {

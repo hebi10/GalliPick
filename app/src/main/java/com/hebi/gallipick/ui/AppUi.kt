@@ -49,6 +49,9 @@ import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
 import com.hebi.gallipick.domain.MediaItem
+import com.hebi.gallipick.domain.ReviewUpdate
+import com.hebi.gallipick.domain.summarizePicks
+import com.hebi.gallipick.domain.isSingleReview
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.update.PlayUpdateNotice
@@ -162,7 +165,14 @@ internal fun GalliPickApp(
     var subscreen by rememberSaveable(stateSaver = AppSubscreenSaver) {
         mutableStateOf<AppSubscreen>(AppSubscreen.Main)
     }
+    var videoFromHome by rememberSaveable { mutableStateOf(false) }
     var historyEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    val picks = vm.picking
+    val reviewNavigation = rememberReviewInboxNavigation()
+    val inbox = remember(state.items, state.access, state.catalogReady, state.loading, state.catalogError,
+        state.reviewEntries, state.similarGroups, state.burstGroups, state.photoAnalysis.phase) {
+        state.inboxGroups()
+    }
     val toolExit = remember { ToolExitGuard() }
     fun closeSubscreen() = toolExit.request {
         val current = subscreen
@@ -171,7 +181,15 @@ internal fun GalliPickApp(
         if (current == AppSubscreen.PhotoAnalysis ||
             current == AppSubscreen.PhotoResults(PhotoReviewMode.SOFT_FOCUS)
         ) vm.rewardedAnalysis.close()
-        subscreen = current.parent()
+        subscreen = when {
+            current == AppSubscreen.Picks -> {
+                selectedDestination = Destination.HOME
+                vm.clearSelection()
+                AppSubscreen.Main
+            }
+            current == AppSubscreen.Tool(GalleryTool.SWIPE) && picks.fromInbox -> AppSubscreen.ReviewInbox
+            else -> current.parent()
+        }
     }
     fun navigate(destinationValue: Destination) = toolExit.request {
         vm.rewardedAnalysis.close()
@@ -213,9 +231,63 @@ internal fun GalliPickApp(
         }
     }
     fun openReviewInbox() {
+        reviewNavigation.reset()
         vm.clearSelection()
         selectedDestination = Destination.CLEANUP
         subscreen = AppSubscreen.ReviewInbox
+    }
+    fun showGroup(id: String) {
+        val group = inbox.firstOrNull { it.id == id }
+        if (group == null) {
+            vm.showMessage("사진이 바뀌어 목록을 다시 확인했어요.")
+            subscreen = AppSubscreen.ReviewInbox
+            return
+        }
+        vm.clearSelection()
+        selectedDestination = Destination.CLEANUP
+        if (group.isSingleReview) {
+            subscreen = AppSubscreen.Tool(GalleryTool.SWIPE)
+        } else {
+            val mode = if (state.burstGroups.any { it.id == id }) PhotoReviewMode.BURST else PhotoReviewMode.SIMILAR
+            subscreen = AppSubscreen.PhotoCompare(mode, id,
+                if (picks.fromInbox) PhotoCompareSource.INBOX else PhotoCompareSource.RESULTS)
+        }
+    }
+    fun startPick(ids: List<String>, fromInbox: Boolean) {
+        val first = ids.firstOrNull() ?: return
+        picks.start(ids, fromInbox)
+        showGroup(first)
+    }
+    fun openHomePick(pick: HomeRecommendation) {
+        val resume = pick.task == HomeTask.RESUME
+        if (resume) reviewNavigation.reset(if (pick.deferred) ReviewFilter.DEFERRED else ReviewFilter.PENDING)
+        startPick(pick.ids, resume)
+    }
+    fun openDeviceFolders() {
+        vm.setFileFolderView(true)
+        vm.setFilter(com.hebi.gallipick.domain.MediaFilter())
+        navigate(Destination.FILES)
+    }
+    fun openSwipe() {
+        picks.start()
+        vm.clearSelection()
+        selectedDestination = Destination.CLEANUP
+        subscreen = AppSubscreen.Tool(GalleryTool.SWIPE)
+    }
+    LaunchedEffect(picks.advance, picks.saving, state.catalogReady, state.loading, inbox) {
+        val moveOn = picks.advance ?: return@LaunchedEffect
+        if (picks.saving || !state.catalogReady || state.loading) return@LaunchedEffect
+        picks.advance = null
+        if (!moveOn) {
+            closeSubscreen()
+        } else {
+            val eligible = if (picks.fromInbox) {
+                reviewInboxGroupIds(inbox, state.reviewEntries, state.protectedFolders, reviewNavigation.filter).toSet()
+            } else inbox.mapTo(hashSetOf()) { it.id }
+            val next = picks.next(eligible)
+            if (next != null) showGroup(next)
+            else subscreen = AppSubscreen.Picks
+        }
     }
     fun confirmInboxCandidates() {
         val candidates = vm.selectSavedReviewCandidates()
@@ -223,6 +295,7 @@ internal fun GalliPickApp(
         else onTrash(candidates)
     }
     fun openDuplicates() {
+        vm.clearSelection()
         vm.prepareDuplicateReview()
         selectedDestination = Destination.CLEANUP
         subscreen = AppSubscreen.Duplicates
@@ -280,6 +353,9 @@ internal fun GalliPickApp(
     val secondaryScreenVisible = subscreen != AppSubscreen.Main
     var filesGalleryVisible by remember { mutableStateOf(false) }
     val showFilesGallery = destination == Destination.FILES && !secondaryScreenVisible && filesGalleryVisible
+    val focusedReview = subscreen is AppSubscreen.PhotoCompare || subscreen == AppSubscreen.Picks ||
+        subscreen == AppSubscreen.Tool(GalleryTool.SWIPE) || subscreen == AppSubscreen.LargeVideoReview ||
+        subscreen == AppSubscreen.ReviewInbox
     val mainTabVisible = !secondaryScreenVisible && !showFilesGallery && result == null &&
         (destination != Destination.CLOUD || (cloudOverviewVisible && !dedicatedBilling && billingOrigin == null))
     val storageConnection = cloudConnection.takeIf { cloudEnabled }
@@ -292,6 +368,7 @@ internal fun GalliPickApp(
     RefreshPendingCloudStorage(storageConnection)
     val showAdPreviews = adPreviewEnabled && adRemoval == AdRemovalStatus.NOT_PURCHASED
     var openingAdPending by rememberSaveable { mutableStateOf(true) }
+    var confirmCartExit by remember { mutableStateOf(false) }
     var exitConfirmationVisible by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(destination, mainTabVisible, adRemoval, showAdPreviews) {
         if (destination != Destination.HOME || !mainTabVisible || adRemoval == AdRemovalStatus.VERIFIED_AD_FREE) {
@@ -305,16 +382,17 @@ internal fun GalliPickApp(
             current.access != MediaAccess.NONE && current.catalogReady && !current.loading &&
             current.selected.isEmpty() && current.message == null && current.catalogError == null &&
             result == null && !cleanupApprovalPending && !exitConfirmationVisible &&
-            !(showHomeAdFlow && openingAdPending) && canInterruptHome()
+            !confirmCartExit && !(showHomeAdFlow && openingAdPending) && canInterruptHome()
     val canPresentUpdate = canShowUpdate(state)
     val canInterruptUpdate = { canShowUpdate(vm.ui.value) }
 
     BackHandler(enabled = !showFilesGallery &&
-        (secondaryScreenVisible || destination != Destination.HOME || showHomeAdFlow)) {
+        (secondaryScreenVisible || destination != Destination.HOME || showHomeAdFlow || vm.galleryCart.files.isNotEmpty())) {
         when {
             secondaryScreenVisible -> closeSubscreen()
             destination == Destination.FILES && filesSearchVisible -> closeFilesSearch()
             destination != Destination.HOME -> navigate(Destination.HOME)
+            vm.galleryCart.files.isNotEmpty() -> confirmCartExit = true
             else -> exitConfirmationVisible = true
         }
     }
@@ -391,7 +469,7 @@ internal fun GalliPickApp(
                             )
                         }
                         Row(Modifier.weight(1f).fillMaxWidth()) {
-                            if (wide && !dedicatedBilling && !showFilesGallery) {
+                            if (wide && !dedicatedBilling && !showFilesGallery && !focusedReview) {
                                 AppDestinationRail(destination, ::navigate, destinations = destinations)
                             }
                             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -419,9 +497,15 @@ internal fun GalliPickApp(
                                         }
                                     }
                                     is AppSubscreen.PhotoCompare -> {
+                                        val comparison = rememberSaveableStateHolder()
                                         val reviewGroups = if (route.mode == PhotoReviewMode.BURST) state.burstGroups else state.similarGroups
-                                        val group = reviewGroups.firstOrNull { it.id == route.groupId }
-                                        if (group == null) {
+                                        val group = inbox.firstOrNull { it.id == route.groupId && !it.isSingleReview }
+                                        if (state.catalogAvailability != MediaCatalogAvailability.READY) {
+                                            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                                                ToolHeader("사진 비교", ::closeSubscreen, "목록으로 돌아가기")
+                                                CatalogNotice(state.catalogAvailability, recovery)
+                                            }
+                                        } else if (group == null) {
                                             PhotoResultsContent(
                                                 route.mode, state,
                                                 onBack = {
@@ -431,44 +515,88 @@ internal fun GalliPickApp(
                                                         AppSubscreen.ReviewInbox
                                                     } else AppSubscreen.PhotoAnalysis
                                                 },
-                                                onCompare = { subscreen = route.copy(groupId = it) },
+                                                onCompare = { id ->
+                                                    picks.start(listOf(id), route.source == PhotoCompareSource.INBOX)
+                                                    subscreen = route.copy(groupId = id)
+                                                },
                                                 onOpenMedia = onOpenMedia,
                                                 onReview = ::reviewSimilarCandidates,
                                             )
-                                        } else SimilarPhotoCompareScreen(
-                                            group = group,
-                                            groupIndex = reviewGroups.indexOf(group) + 1,
-                                            groupCount = reviewGroups.size,
-                                            selectedUris = state.selected,
-                                            protectedFolders = state.protectedFolders,
-                                            onBack = ::closeSubscreen,
-                                            onToggleCandidate = { vm.toggleSimilarCandidate(group.id, it) },
-                                            onOpenMedia = onOpenMedia,
-                                            onReview = ::reviewSimilarCandidates,
-                                            title = when (route.mode) {
-                                                PhotoReviewMode.BURST -> "연속 촬영 사진 비교"
-                                                PhotoReviewMode.SOFT_FOCUS -> "선명도 비교"
-                                                PhotoReviewMode.SIMILAR -> "사진 비교"
-                                            },
-                                            groupTitle = if (route.mode == PhotoReviewMode.BURST) "연속 촬영 묶음" else "유사 사진 묶음",
-                                            explanation = when (route.mode) {
-                                                PhotoReviewMode.BURST ->
-                                                    "촬영 시각과 장면이 가까운 사진입니다. 여러 장을 남길 수 있으며 직접 정리 후보를 선택합니다."
-                                                PhotoReviewMode.SOFT_FOCUS ->
-                                                    "선명도는 추정값입니다. 원본을 확인하고 여러 장을 남길 수 있으며 정리 후보는 직접 선택합니다."
-                                                PhotoReviewMode.SIMILAR ->
-                                                    "여러 장을 남길 수 있습니다. 미리보기 선택과 정리 후보 선택은 별도 동작입니다."
-                                            },
-                                        )
+                                        } else comparison.SaveableStateProvider(picks.visit + ":" + route.groupId) {
+                                            SimilarPhotoCompareScreen(
+                                                group = group,
+                                                groupIndex = if (route.groupId in picks.order) picks.position + 1 else reviewGroups.indexOf(group) + 1,
+                                                groupCount = if (route.groupId in picks.order) picks.order.size else reviewGroups.size,
+                                                entries = state.reviewEntries,
+                                                onApplyReview = { choices, include, moveOn ->
+                                                    vm.applyReview(listOf(ReviewUpdate(group, choices, include)), moveOn)
+                                                },
+                                                saving = picks.saving,
+                                                nextLabel = if (picks.position < picks.order.lastIndex) "저장하고 다음 묶음" else "저장하고 마치기",
+                                                selectedUris = state.selected,
+                                                protectedFolders = state.protectedFolders,
+                                                onBack = ::closeSubscreen,
+                                                onToggleCandidate = { vm.toggleSimilarCandidate(group.id, it) },
+                                                onOpenMedia = onOpenMedia,
+                                                onReview = ::reviewSimilarCandidates,
+                                                title = when (route.mode) {
+                                                    PhotoReviewMode.BURST -> "연속 촬영 사진 비교"
+                                                    PhotoReviewMode.SOFT_FOCUS -> "선명도 비교"
+                                                    PhotoReviewMode.SIMILAR -> "사진 비교"
+                                                },
+                                                groupTitle = if (route.mode == PhotoReviewMode.BURST) "연속 촬영 묶음" else "유사 사진 묶음",
+                                                explanation = when (route.mode) {
+                                                    PhotoReviewMode.BURST ->
+                                                        "촬영 시각과 장면이 가까운 사진입니다. 여러 장을 남길 수 있으며 직접 정리 후보를 선택합니다."
+                                                    PhotoReviewMode.SOFT_FOCUS ->
+                                                        "선명도는 추정값입니다. 원본을 확인하고 여러 장을 남길 수 있으며 정리 후보는 직접 선택합니다."
+                                                    PhotoReviewMode.SIMILAR ->
+                                                        "여러 장을 남길 수 있습니다. 미리보기 선택과 정리 후보 선택은 별도 동작입니다."
+                                                },
+                                            )
+                                        }
+                                    }
+                                    AppSubscreen.Picks -> {
+                                        if (state.catalogAvailability != MediaCatalogAvailability.READY) {
+                                            Column(Modifier.padding(16.dp)) {
+                                                ToolHeader("오늘 고른 사진", ::closeSubscreen, "홈으로 돌아가기")
+                                                CatalogNotice(state.catalogAvailability, recovery)
+                                            }
+                                        } else {
+                                            val summary = remember(picks.reviewed, picks.included, state.items,
+                                                state.reviewEntries, state.protectedFolders, vm.galleryCart.files) {
+                                                val actual = state.reviewEntries.toHashSet()
+                                                val included = vm.galleryCart.files.mapTo(hashSetOf()) { it.uri }
+                                                summarizePicks(picks.reviewed.filter { it in actual },
+                                                    picks.included.intersect(included), state.items, state.protectedFolders)
+                                            }
+                                            PicksScreen(summary, onOpenMedia,
+                                                onDone = { vm.clearSelection(); navigate(Destination.HOME) },
+                                                onDeferred = { openReviewInbox(); reviewNavigation.reset(ReviewFilter.DEFERRED) },
+                                                onReview = { requested ->
+                                                    val ids = requested.mapTo(hashSetOf()) { it.uri }
+                                                    val selected = vm.selectSavedReviewCandidates(ids)
+                                                    if (selected.size == ids.size && selected.isNotEmpty()) onTrash(selected)
+                                                    else {
+                                                        vm.clearSelection()
+                                                        vm.showMessage("담은 사진을 다시 확인해 주세요. 보호되거나 바뀐 파일이 있어요.")
+                                                    }
+                                                },
+                                                onArchive = if (cloudEnabled) ({ navigate(Destination.CLOUD) }) else null)
+                                        }
                                     }
                                     AppSubscreen.ReviewInbox -> PhotoReviewInboxScreen(
-                                        groups = state.similarGroups + state.burstGroups,
+                                        groups = inbox,
+                                        navigation = reviewNavigation,
+                                        basketCount = vm.galleryCart.files.size,
+                                        onResume = { id, ids -> startPick(reviewQueueFrom(ids, id), true) },
                                         entries = state.reviewEntries,
                                         protectedFolders = state.protectedFolders,
                                         onBack = ::closeSubscreen,
                                         onAnalyze = ::openPhotoAnalysis,
                                         onMark = vm::markReviewDecision,
                                         onCompare = { id, burst ->
+                                            picks.start(listOf(id), inbox = true)
                                             vm.clearSelection()
                                             val mode = if (burst) PhotoReviewMode.BURST else PhotoReviewMode.SIMILAR
                                             subscreen = AppSubscreen.PhotoCompare(mode, id, PhotoCompareSource.INBOX)
@@ -479,7 +607,10 @@ internal fun GalliPickApp(
                                     is AppSubscreen.PhotoResults -> PhotoResultsContent(
                                         route.mode, state,
                                         onBack = ::closeSubscreen,
-                                        onCompare = { subscreen = AppSubscreen.PhotoCompare(route.mode, it, PhotoCompareSource.RESULTS) },
+                                        onCompare = { id ->
+                                            picks.start(listOf(id))
+                                            subscreen = AppSubscreen.PhotoCompare(route.mode, id, PhotoCompareSource.RESULTS)
+                                        },
                                         onOpenMedia = onOpenMedia,
                                         onReview = ::reviewSimilarCandidates,
                                     )
@@ -515,6 +646,10 @@ internal fun GalliPickApp(
                                     )
                                     AppSubscreen.LargeVideoReview -> LargeVideoReviewScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
+                                        onAddCandidate = { vm.addFileSelection(listOf(it)) },
+                                        onRemoveCandidate = { vm.removeFileSelection(setOf(it.uri)) },
+                                        onDecision = vm::noteMediaReview,
+                                        startWithUnreviewed = videoFromHome,
                                         recovery = recovery,
                                     )
                                     AppSubscreen.CleanupHistory -> CleanupHistoryScreen(
@@ -554,32 +689,15 @@ internal fun GalliPickApp(
                                             cloudStorage = homeCloudStorage,
                                             storageLoad = homeOverview,
                                             onAnalyze = ::openPhotoAnalysis,
-                                            onFolders = {
-                                                vm.setFileFolderView(true)
-                                                vm.setFilter(com.hebi.gallipick.domain.MediaFilter())
-                                                navigate(Destination.FILES)
-                                            },
+                                            onFolders = ::openDeviceFolders,
                                             onSettings = { navigate(Destination.SETTINGS) },
-                                            onSwipe = {
-                                                navigate(Destination.CLEANUP)
-                                                vm.clearSelection()
-                                                subscreen = AppSubscreen.Tool(GalleryTool.SWIPE)
-                                            },
-                                            onReview = { pick ->
-                                                val id = pick.ids.firstOrNull()
-                                                val mode = if (state.burstGroups.any { it.id == id })
-                                                    PhotoReviewMode.BURST else PhotoReviewMode.SIMILAR
-                                                if (id != null) {
-                                                    vm.prepareSimilarReview()
-                                                    selectedDestination = Destination.CLEANUP
-                                                    subscreen = AppSubscreen.PhotoCompare(mode, id,
-                                                        if (pick.task == HomeTask.RESUME) PhotoCompareSource.INBOX else PhotoCompareSource.RESULTS)
-                                                }
-                                            },
+                                            onSwipe = ::openSwipe,
+                                            onReview = ::openHomePick,
                                             onRefresh = vm::refresh,
                                             onLargeVideos = {
                                                 navigate(Destination.CLEANUP)
                                                 vm.clearSelection()
+                                                videoFromHome = true
                                                 subscreen = AppSubscreen.LargeVideoReview
                                             },
                                         )
@@ -606,6 +724,15 @@ internal fun GalliPickApp(
                                             CleanupScreen(
                                                 state, onOpenDuplicates = ::openDuplicates,
                                                 onOpenFolderStorage = ::openFolderStorage,
+                                                onFolders = ::openDeviceFolders,
+                                                onCompare = {
+                                                    val groups = inbox.filterNot { it.isSingleReview }
+                                                    val ids = reviewInboxGroupIds(groups, state.reviewEntries, state.protectedFolders,
+                                                        ReviewFilter.PENDING).take(3)
+                                                    if (ids.isNotEmpty()) startPick(ids, false)
+                                                    else if (groups.isNotEmpty()) openReviewInbox()
+                                                    else openPhotoAnalysis()
+                                                },
                                                 onOpenPhotoAnalysis = ::openPhotoAnalysis,
                                                 onOpenHistory = { openCleanupHistory(Destination.CLEANUP) },
                                                 onOpenReviewInbox = ::openReviewInbox,
@@ -616,8 +743,11 @@ internal fun GalliPickApp(
                                                 onStorageGoal = { vm.clearSelection(); subscreen = AppSubscreen.StorageGoal },
                                                 cartCount = vm.galleryCart.files.size,
                                                 onOpenArchive = if (cloudEnabled) ({ navigate(Destination.CLOUD) }) else null,
-                                                onTool = { vm.clearSelection(); subscreen = AppSubscreen.Tool(it) },
-                                                onLargeVideos = { vm.clearSelection(); subscreen = AppSubscreen.LargeVideoReview },
+                                                onTool = {
+                                                    if (it == GalleryTool.SWIPE) openSwipe()
+                                                    else { vm.clearSelection(); subscreen = AppSubscreen.Tool(it) }
+                                                },
+                                                onLargeVideos = { vm.clearSelection(); videoFromHome = false; subscreen = AppSubscreen.LargeVideoReview },
                                                 browse = navigateFiles,
                                             )
                                         }
@@ -672,11 +802,29 @@ internal fun GalliPickApp(
                     if (showAdPreviews) GalliBottomAdPreview()
                     else if (destination == Destination.HOME) homeBanner?.invoke()
                 }
-                if (!wide && !dedicatedBilling && !showFilesGallery) {
+                if (!wide && !dedicatedBilling && !showFilesGallery && !focusedReview) {
                     AppBottomNavigation(destination, ::navigate, destinations, compactBottomNavigation)
                 }
             }
         }
+    }
+    if (confirmCartExit) {
+        AlertDialog(
+            onDismissRequest = { confirmCartExit = false },
+            title = { Text("이번에 담은 파일 ${vm.galleryCart.files.size}개") },
+            text = { Text("앱을 종료하면 이번에 담은 파일 목록은 비워져요. 원본과 저장한 검토는 유지돼요.") },
+            confirmButton = { TextButton(onClick = {
+                confirmCartExit = false
+                navigate(Destination.CLEANUP)
+                subscreen = AppSubscreen.Tool(GalleryTool.CART)
+            }) { Text("담은 파일 확인") } },
+            dismissButton = {
+                Column {
+                    TextButton(onClick = { confirmCartExit = false }) { Text("돌아가기") }
+                    TextButton(onClick = { confirmCartExit = false; onConfirmExit() }) { Text("종료") }
+                }
+            },
+        )
     }
     ToolExitConfirmation(toolExit)
     PlayUpdateNotice(canPresentUpdate, canInterruptUpdate)
@@ -696,7 +844,7 @@ internal fun GalliPickApp(
     val hasNextReview = result != null && !result.restore && state.catalogReady && !state.loading &&
         state.access != MediaAccess.NONE && state.catalogError == null &&
         com.hebi.gallipick.domain.PhotoReviewInboxPolicy.pending(
-            state.currentPhotoGroups(), state.reviewEntries, state.protectedFolders)
+            inbox, state.reviewEntries, state.protectedFolders)
     if (result != null) CleanupResultDialog(
         hasNext = hasNextReview,
         onOpenHistory = { id ->

@@ -211,16 +211,16 @@ class FilesDesignTest {
         compose.onNodeWithTag("files-sort-size-desc").performClick().assertIsSelected()
         compose.onNodeWithText("선택 가능 3개").performClick()
         compose.onNodeWithText("3개 선택").assertIsDisplayed()
-        compose.onNodeWithText("정리 장바구니에 담기").performClick()
+        compose.onNodeWithText("이번 목록에 담기").performClick()
         compose.runOnIdle {
             assertTrue(state.selected.isEmpty())
             assertEquals(listOf(lake, forest, mountain), cart.files)
         }
-        compose.onNodeWithText("정리 장바구니에 담기").assertDoesNotExist()
+        compose.onNodeWithText("이번 목록에 담기").assertDoesNotExist()
         compose.onNodeWithText("3개 담음").assertIsDisplayed()
         compose.onNodeWithText("이번 실행 동안만 보관합니다").assertIsDisplayed()
         awaitCartSummary(3)
-        val openCart = compose.onNodeWithText("장바구니 보기").assertIsDisplayed()
+        val openCart = compose.onNodeWithText("담은 파일 확인").assertIsDisplayed()
         val larger = compose.onNodeWithText("198.0 MB", substring = true, useUnmergedTree = true)
         val smaller = compose.onNodeWithText("124.0 MB", substring = true, useUnmergedTree = true)
         val first = larger.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -233,7 +233,7 @@ class FilesDesignTest {
         compose.captureDesignEvidence("03-files", dark)
 
         openCart.performClick()
-        compose.onNodeWithText("정리 장바구니").assertIsDisplayed()
+        compose.onNodeWithText("이번에 담은 파일").assertIsDisplayed()
         awaitCartSummary(3)
         compose.onNodeWithText(lake.displayName).assertIsDisplayed()
         compose.onAllNodesWithText("빼기").onFirst().performClick()

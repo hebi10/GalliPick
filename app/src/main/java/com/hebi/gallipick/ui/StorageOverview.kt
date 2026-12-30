@@ -34,7 +34,10 @@ internal fun storageOverview(
             if (decision == PhotoReviewDecision.KEEP || decision == PhotoReviewDecision.DEFER) kept += file.uri
         }
     }
-    state.reviewEntries.filter { it.decision != PhotoReviewDecision.CANDIDATE }.mapTo(kept) { it.uri }
+    val held = state.reviewEntries.filter { it.decision != PhotoReviewDecision.CANDIDATE }.groupBy { it.uri }
+    if (held.isNotEmpty()) items.forEach { item ->
+        if (held[item.uri]?.any { it.isCurrent(item) } == true) kept += item.uri
+    }
     (state.similarGroups + state.burstGroups).forEach { group ->
         group.photos.firstOrNull()?.let { kept += it.item.uri }
     }

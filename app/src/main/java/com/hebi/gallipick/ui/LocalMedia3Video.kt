@@ -117,9 +117,11 @@ internal fun VideoPreview(
     controlLabel: String? = null,
     inPager: Boolean = false,
     active: Boolean = true,
+    initialPositionMs: Long = 0L,
 ) {
-    key(item.uri, item.fingerprint, item.volumeVersion) {
-        VideoPreviewContent(item, modifier, createPlayer, coordinator, controlLabel, inPager, active)
+    val start = if (item.durationMs > 0) initialPositionMs.coerceIn(0L, item.durationMs - 1L) else 0L
+    key(item.uri, item.fingerprint, item.volumeVersion, start) {
+        VideoPreviewContent(item, modifier, createPlayer, coordinator, controlLabel, inPager, active, start)
     }
 }
 
@@ -132,13 +134,14 @@ private fun VideoPreviewContent(
     controlLabel: String?,
     inPager: Boolean,
     active: Boolean,
+    initialPositionMs: Long,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val started = rememberPreviewStarted()
     var attempt by remember { mutableIntStateOf(0) }
     var playbackEpoch by remember { mutableIntStateOf(0) }
-    var position by remember { mutableLongStateOf(0L) }
+    var position by remember { mutableLongStateOf(initialPositionMs) }
     var duration by remember { mutableLongStateOf(0L) }
     var failed by remember(attempt) { mutableStateOf(false) }
     var prepared by remember { mutableStateOf(false) }

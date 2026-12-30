@@ -170,7 +170,7 @@ class SimilarPhotoReviewScreenTest {
         assertEquals("Tablet comparison must retain one vertical scroller", 1, verticalScrolls.size)
     }
 
-    @Test fun abModePreservesManualSelectionAndAllowsSwitchingBack() {
+    @Test fun startsWithDistinctPhotosAndSwitchingModePreservesManualSelection() {
         var selectionCalls = 0
         val selected = mutableStateOf(setOf<String>())
         compose.setContent {
@@ -189,21 +189,80 @@ class SimilarPhotoReviewScreenTest {
                 }
             }
         }
-        compose.onNodeWithContentDescription("A/B 사진 비교 전환").performClick()
-        compose.onNodeWithContentDescription("A 사진 미리보기").assertExists()
-        compose.onNodeWithContentDescription("B 사진 미리보기").assertExists()
+        compose.onNodeWithContentDescription("A 사진 미리보기", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("B 사진 미리보기", useUnmergedTree = true).assertExists()
         selectComparisonThumbnail(2, "catC.jpg")
         compose.runOnIdle { assertEquals(0, selectionCalls) }
-        compose.onNodeWithText("A 정리 후보 선택").performScrollTo().performClick()
+        selectComparisonThumbnail(0, "catA.jpg")
+        compose.onNodeWithText("정리 후보 선택").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(setOf("catA"), selected.value) }
         compose.onNodeWithContentDescription("슬라이더 비교 모드").performScrollTo().performClick()
         compose.onNodeWithContentDescription("A/B 슬라이더 위치").assertExists()
         selectComparisonThumbnail(1, "catB.jpg")
         compose.onNodeWithContentDescription("A/B 슬라이더 위치").assertExists()
-        compose.onNodeWithContentDescription("A/B 사진 비교 전환").performClick()
+        selectComparisonThumbnail(0, "catA.jpg")
+        compose.onNodeWithContentDescription("A/B 사진 비교 전환").performScrollTo().performClick()
         compose.onNodeWithText("선택 취소 · 남길 사진으로 지정")
             .performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(setOf("catA"), selected.value) }
+    }
+
+    @Test fun draftAndSavedCandidateStayOutOfTheBasketUntilExplicitlyAdded() {
+        val saved = group.photos[1].item
+        val entries = listOf(PhotoReviewEntry(group.id, saved.uri, saved.fingerprint, saved.volumeVersion,
+            PhotoReviewDecision.CANDIDATE, 1L))
+        var savedDecisions: Map<String, PhotoReviewDecision>? = null
+        var added: Set<String>? = null
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(.6f, 1.6f)) {
+                    Surface(Modifier.requiredSize(320.dp, 760.dp)) {
+                        SimilarPhotoCompareScreen(
+                            group, 1, 1, emptySet(), emptySet(), {},
+                            { error("notes must not be promoted by toggling") }, {}, {},
+                            entries = entries,
+                            onApplyReview = { decisions, candidates, _ ->
+                                savedDecisions = decisions
+                                added = candidates
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("review-keep-A").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("유사 사진 목록으로 돌아가기").performClick()
+        compose.onNodeWithText("계속 고르기").performClick()
+        compose.runOnIdle {
+            assertEquals(null, savedDecisions)
+            assertEquals(null, added)
+        }
+        compose.onNodeWithTag("review-apply").performScrollTo().performClick()
+        compose.onNodeWithTag("review-save").performClick()
+        compose.runOnIdle {
+            assertEquals(mapOf("catA" to PhotoReviewDecision.KEEP, "catB" to PhotoReviewDecision.CANDIDATE),
+                savedDecisions)
+            assertEquals(emptySet<String>(), added)
+        }
+        compose.onNodeWithTag("review-apply").performScrollTo().performClick()
+        compose.onNodeWithText("이번 후보에 담기").performScrollTo().performClick()
+        compose.onNodeWithTag("review-save").performClick()
+        compose.runOnIdle { assertEquals(setOf("catB"), added) }
+    }
+
+    @Test fun unexpectedMissingPhotoGivesAListExitWithoutAnySelection() {
+        var exits = 0
+        compose.setContent {
+            GalliPickTheme {
+                SimilarPhotoCompareScreen(
+                    group.copy(photos = group.photos.take(1)), 1, 1, emptySet(), emptySet(), { exits++ },
+                    { error("no selection") }, {}, {}, onApplyReview = { _, _, _ -> error("no save") },
+                )
+            }
+        }
+        compose.onNodeWithText("비교할 사진이 한 장만 남았어요.").assertExists()
+        compose.onNodeWithText("목록으로 돌아가기").performClick()
+        compose.runOnIdle { assertEquals(1, exits) }
     }
 
     private fun selectComparisonThumbnail(index: Int, name: String) {
@@ -243,34 +302,33 @@ class SimilarPhotoReviewScreenTest {
                     }
                 }
             }
-            compose.onNodeWithContentDescription("A/B 사진 비교 전환").performClick()
             compose.waitUntil(15_000) {
-                compose.onAllNodesWithContentDescription("A 사진: ${samples[0].name}")
+                compose.onAllNodesWithContentDescription("A 사진: ${samples[0].name}", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodesWithContentDescription("B 사진: ${samples[1].name}")
+                compose.onAllNodesWithContentDescription("B 사진: ${samples[1].name}", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag("AB-A-preview").assertIsDisplayed().assertHeightIsAtLeast(250.dp)
+            compose.onNodeWithTag("AB-A-preview", useUnmergedTree = true).assertIsDisplayed().assertHeightIsAtLeast(250.dp)
             compose.onNodeWithContentDescription("A/B 확대").performScrollTo().performClick()
-            compose.onNodeWithContentDescription("A 사진 미리보기")
+            compose.onNodeWithContentDescription("A 사진 미리보기", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "150% 확대"))
-            compose.onNodeWithContentDescription("B 사진 미리보기")
+            compose.onNodeWithContentDescription("B 사진 미리보기", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "150% 확대"))
             compose.onNodeWithContentDescription("A/B 확대 동기화")
                 .performScrollTo().performClick().assertIsOff()
             compose.onNodeWithContentDescription("A/B 확대")
                 .performScrollTo().performClick()
-            compose.onNodeWithContentDescription("A 사진 미리보기")
+            compose.onNodeWithContentDescription("A 사진 미리보기", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "225% 확대"))
-            compose.onNodeWithContentDescription("B 사진 미리보기")
+            compose.onNodeWithContentDescription("B 사진 미리보기", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "150% 확대"))
             compose.onNodeWithContentDescription("B 확대 대상")
                 .performScrollTo().performClick()
             compose.onNodeWithContentDescription("A/B 확대")
                 .performScrollTo().performClick()
-            compose.onNodeWithContentDescription("A 사진 미리보기")
+            compose.onNodeWithContentDescription("A 사진 미리보기", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "225% 확대"))
-            compose.onNodeWithContentDescription("B 사진 미리보기")
+            compose.onNodeWithContentDescription("B 사진 미리보기", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "225% 확대"))
             val scrollers = compose.onAllNodes(
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),

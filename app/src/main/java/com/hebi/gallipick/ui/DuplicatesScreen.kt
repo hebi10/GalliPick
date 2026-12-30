@@ -50,6 +50,7 @@ internal data class DuplicatesScreenActions(
     val setProtected: (MediaItem, Boolean) -> Unit,
     val refresh: () -> Unit,
     val selectGroupCandidates: (DuplicateGroup) -> Unit = {},
+    val keepAll: (Set<String>) -> Unit = {},
 )
 
 @Composable
@@ -64,7 +65,7 @@ internal fun DuplicatesScreen(
     DuplicatesScreenContent(state, trash, open, requestAccess, DuplicatesScreenActions(
         vm::startScan, vm::pauseScan, vm::resumeScan, vm::selectRecommendedDuplicates,
         vm::toggleDuplicateCandidateSelection, vm::clearSelection, vm::chooseDuplicateKeeper,
-        { item, protected -> vm.setProtected(item, protected) }, vm::refresh, vm::selectDuplicateGroupCandidates,
+        { item, protected -> vm.setProtected(item, protected) }, vm::refresh, vm::selectDuplicateGroupCandidates, vm::removeFileSelection,
     ), showTitle = false, openPermissionSettings = openPermissionSettings)
 }
 
@@ -79,6 +80,7 @@ internal fun DuplicatesScreenContent(
     showTitle: Boolean = true,
     openPermissionSettings: (() -> Unit)? = null,
 ) {
+    var locationHash by rememberSaveable { mutableStateOf<String?>(null) }
     var compareHash by rememberSaveable { mutableStateOf<String?>(null) }
     var initialCompareUri by rememberSaveable { mutableStateOf<String?>(null) }
     var retainedComparison by remember { mutableStateOf<DuplicateGroup?>(null) }
@@ -116,6 +118,10 @@ internal fun DuplicatesScreenContent(
     val candidates = remember(ranked) { ranked.flatMap { it.candidates }.distinctBy { it.uri } }
     val selected = remember(candidates, state.selected) { candidates.filter { it.uri in state.selected } }
     val replacementNotice = remember(candidates, state.selected) { duplicateReplacementNotice(candidates, state.selected) }
+    val locationGroup = groups.firstOrNull { it.hash == locationHash }
+    LaunchedEffect(availability, locationHash, locationGroup) {
+        if (availability != MediaCatalogAvailability.LOADING && locationGroup == null) locationHash = null
+    }
     val reviewHash = compareHash ?: closedPendingHash
     val authoritativeComparison = groups.firstOrNull { it.hash == reviewHash }
     val retainedLive = retainedComparison?.takeIf { it.hash == reviewHash }?.let { group ->
@@ -189,7 +195,7 @@ internal fun DuplicatesScreenContent(
                         item("empty", span = { GridItemSpan(maxLineSpan) }) { EmptyState(
                             if (state.scan.phase == ScanPhase.COMPLETE) "현재 확인된 중복 파일이 없습니다" else "중복 사본을 찾아보세요",
                             if (state.scan.phase == ScanPhase.COMPLETE) "접근 범위나 파일이 바뀌었다면 다시 검사할 수 있습니다." else "검사를 시작하면 같은 내용의 파일이 묶여 표시됩니다.", Icons.Outlined.CopyAll,
-                            scene = if (state.scan.phase == ScanPhase.COMPLETE) GalliScene.COMPLETE else GalliScene.SEARCH,
+                            scene = if (state.scan.phase == ScanPhase.COMPLETE) GalliScene.EMPTY else GalliScene.SEARCH,
                         ) }
                     } else {
                         if (!shortResults) item("selection", span = { GridItemSpan(maxLineSpan) }) {
@@ -218,6 +224,7 @@ internal fun DuplicatesScreenContent(
                                     selectedInGroup = selectedInGroup,
                                     totalSelected = selected.size,
                                     compact = shortResults,
+                                    onLocations = { locationHash = group.hash },
                                     onCompare = { uri -> compare(group, uri) },
                                     onSelectGroup = { actions.selectGroupCandidates(group) },
                                     onToggle = actions.toggleSelection,
@@ -263,6 +270,19 @@ internal fun DuplicatesScreenContent(
             if (!checkingComparison && selected.isNotEmpty()) DuplicateSelectionBar(selected, actions.clearSelection, shortResults) { trash(selected) }
         }
     }
+    if (locationGroup != null && comparison == null && !checkingComparison) {
+        DuplicateLocationDialog(
+            group = locationGroup,
+            roles = rolesByHash.getValue(locationGroup.hash),
+            selectedUris = state.selected,
+            actionsEnabled = catalogVisible && !state.loading,
+            onDismiss = { locationHash = null },
+            onDetails = { file -> compare(locationGroup, file.uri) },
+            onChooseKeeper = actions.chooseKeeper,
+            onToggle = actions.toggleSelection,
+            onKeepAll = actions.keepAll,
+        )
+    }
     if (comparison != null) DuplicateCompareDialog(
         group = comparison, preferredKeeperUri = state.duplicateKeepers[comparison.hash], selectedUris = state.selected,
         protectedFolders = state.protectedFolders, onDismiss = {
@@ -283,6 +303,7 @@ private fun DuplicateGroupCard(
     selectedInGroup: Int,
     totalSelected: Int,
     compact: Boolean,
+    onLocations: () -> Unit,
     onCompare: (String?) -> Unit,
     onSelectGroup: () -> Unit,
     onToggle: (String) -> Unit,
@@ -318,8 +339,10 @@ private fun DuplicateGroupCard(
                     "이 묶음 ${selectedInGroup}개 선택", style = MaterialTheme.typography.labelSmall, color = Primary,
                 )
             }
+            ActionButton("남길 위치", onLocations, Modifier.align(Alignment.CenterVertically)
+                .semantics { contentDescription = "중복 묶음 ${index + 1} 남길 위치" }, filled = totalSelected == 0)
             ActionButton("비교", { onCompare(null) }, Modifier.align(Alignment.CenterVertically)
-                .semantics { contentDescription = "중복 묶음 ${index + 1} 비교" }, filled = true)
+                .semantics { contentDescription = "중복 묶음 ${index + 1} 비교" })
             ActionButton(
                 groupLabel,
                 onSelectGroup,
@@ -375,7 +398,7 @@ private fun DuplicateHorizontalMediaCard(
     val shape = RoundedCornerShape(GalliUiMetrics.cardCorner)
     val safe = GalliTone.Safe.colors
     val statusColor = when {
-        checked -> GalliTone.Destructive.colors.accent
+        checked -> Ink
         !candidate -> safe.accent
         else -> Muted
     }
@@ -441,7 +464,7 @@ private fun DuplicateIntro(showTitle: Boolean, showDescription: Boolean = true) 
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (showTitle) Text("중복 정리", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         if (showDescription) Text(
-            "내용이 같은 사진과 동영상을 찾습니다. 비교한 뒤 정리할 사본을 고르세요.",
+            "허용한 사진과 영상에서 내용이 같은 파일을 찾아요. 남길 위치를 정하고 정리할 사본만 고르세요.",
             style = MaterialTheme.typography.bodyMedium, color = Muted,
         )
     }
@@ -578,13 +601,13 @@ private fun DuplicateSelectionBar(selected: List<MediaItem>, clear: () -> Unit, 
             if (maxWidth >= 620.dp) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("총 ${selected.size}개 선택 · 파일 용량 ${bytesLabel(duplicateBytes(selected))}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
                 TextAction("선택 해제", clear, Modifier.semantics { contentDescription = "전체 ${selected.size}개 선택 해제" })
-                ActionButton("선택한 ${selected.size}개 휴지통으로 이동", trash, filled = true, icon = Icons.Outlined.DeleteOutline)
+                ActionButton("이번에 담은 파일 ${selected.size}개 확인", trash, filled = true, icon = Icons.Outlined.Inbox)
             } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("총 ${selected.size}개 선택 · ${bytesLabel(duplicateBytes(selected))}", Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
                     TextAction("선택 해제", clear, Modifier.semantics { contentDescription = "전체 ${selected.size}개 선택 해제" })
                 }
-                ActionButton("선택한 ${selected.size}개 휴지통으로 이동", trash, Modifier.fillMaxWidth(), filled = true, icon = Icons.Outlined.DeleteOutline)
+                ActionButton("이번에 담은 파일 ${selected.size}개 확인", trash, Modifier.fillMaxWidth(), filled = true, icon = Icons.Outlined.Inbox)
             }
         }
     }

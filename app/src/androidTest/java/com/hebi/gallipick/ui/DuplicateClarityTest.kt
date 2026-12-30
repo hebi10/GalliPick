@@ -248,10 +248,10 @@ class DuplicateClarityTest {
         carousel.performScrollTo()
         compose.onNode(selectedStatus).assertIsDisplayed()
         compose.runOnIdle { assertTrue(requested.isEmpty()) }
-        compose.onNodeWithText("선택한 1개 휴지통으로 이동").assertIsDisplayed().performClick()
+        compose.onNodeWithText("이번에 담은 파일 1개 확인").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf(candidate.uri), requested.map { it.uri }) }
         compose.onNodeWithText("선택 해제").performClick()
-        compose.onNodeWithText("선택한 1개 휴지통으로 이동").assertDoesNotExist()
+        compose.onNodeWithText("이번에 담은 파일 1개 확인").assertDoesNotExist()
     }
 
     @Test fun globalCandidateSelectionNamesItsScopeAndDoesNotMoveFiles() {

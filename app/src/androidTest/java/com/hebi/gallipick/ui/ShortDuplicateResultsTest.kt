@@ -162,7 +162,7 @@ class ShortDuplicateResultsTest {
         compose.runOnIdle { assertEquals(existing + next.items[1].uri, selected.value) }
         compose.onNodeWithContentDescription("전체 500개 선택 해제").performClick()
         compose.runOnIdle { assertTrue(selected.value.isEmpty()) }
-        compose.onNodeWithText("선택한 500개 휴지통으로 이동").assertDoesNotExist()
+        compose.onNodeWithText("이번에 담은 파일 500개 확인").assertDoesNotExist()
     }
 
     private fun media(id: Long, name: String) = MediaItem("file:///missing-short-duplicate-$id.mp4", id, "test", name,

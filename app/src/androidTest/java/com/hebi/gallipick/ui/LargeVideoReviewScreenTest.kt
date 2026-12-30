@@ -56,19 +56,35 @@ class LargeVideoReviewScreenTest {
         var reviewed = emptyList<MediaItem>()
         compose.setContent {
             GalliPickTheme {
-                if (visible.value) LargeVideoReviewScreen(state.value, {}, { reviewed = it }, {})
+                if (visible.value) LargeVideoReviewScreen(state.value, {}, { reviewed = it }, {},
+                    onAddCandidate = { file -> state.value = initial.copy(selected = setOf(file.uri)) },
+                    onRemoveCandidate = { state.value = initial })
             }
         }
         fun awaitText(text: String) = compose.waitUntil(10_000) {
             compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
-        awaitText("구간 미리보기 없음")
+        awaitText("장면을 불러오지 못했어요")
         compose.onNodeWithText("허용한 항목 중 용량 상위 1개", substring = true).assertExists()
         compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("clip.mp4 이동 후보").performScrollTo().performClick()
-        compose.runOnIdle { assertTrue(reviewed.isEmpty()); visible.value = false }
+        compose.onNodeWithText("이 영상 남기기").performScrollTo().performClick()
+        compose.runOnIdle { visible.value = false }
         compose.waitForIdle()
         compose.runOnIdle { visible.value = true }
+        awaitText("남김 해제")
+        compose.onNodeWithText("남김 해제").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("clip.mp4 이동 후보").performScrollTo().performClick()
+        awaitText("이동 후보 1개 확인")
+        compose.runOnIdle {
+            assertTrue(reviewed.isEmpty())
+            visible.value = false
+            state.value = initial
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { visible.value = true }
+        awaitText("이동 후보를 지정해 주세요")
+        compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("clip.mp4 이동 후보").performScrollTo().performClick()
         awaitText("이동 후보 1개 확인")
         compose.runOnIdle { assertTrue(reviewed.isEmpty()) }
         compose.onNodeWithText("이동 후보 1개 확인", substring = true).performClick()

@@ -59,13 +59,14 @@ class CleanupMenuTest {
         for ((previous, next) in toolRows.zipWithNext()) {
             assertEquals(previous.bottom.value, next.top.value, 1f)
         }
-        compose.onNode(hasText("중복 찾기") and hasText("추천")).assertExists()
-        listOf("스와이프 정리", "스마트 분류", "외부 원본 백업").forEach {
-            compose.onNodeWithText(it).assertDoesNotExist()
+        compose.onNode(hasText("중복 찾기") and hasText("추천")).assertDoesNotExist()
+        listOf("한 장씩 넘기기", "생활 자료 분류", "500 MB 이상 모두 보기").forEach {
+            compose.onNodeWithText(it).assertHasClickAction()
         }
-        compose.onNodeWithText("정리 장바구니 3개").assertIsDisplayed().performClick()
+        compose.onNodeWithText("외부 원본 백업").assertDoesNotExist()
+        compose.onNodeWithText("이번에 담은 파일 3개").assertIsDisplayed().performClick()
         listOf("중복 찾기", "큰 영상", "목표 용량", "정리 제외 규칙",
-            "직접 고르기", "스와이프 정리", "최근 파일", "분석", "스마트 분류", "유사 영상·편집 사진",
+            "직접 고르기", "한 장씩 넘기기", "최근 파일", "분석", "생활 자료 분류", "유사 영상·편집 사진",
             "용량 변화 리포트", "보관", "사진·동영상 압축", "외부 원본 백업", "클라우드 보관함"
         ).forEach(::click)
         compose.runOnIdle {

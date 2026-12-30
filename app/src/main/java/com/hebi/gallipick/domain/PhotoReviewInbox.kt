@@ -72,6 +72,7 @@ object PhotoReviewInboxPolicy {
         val item = group.photos.firstOrNull { it.item.uri == uri }?.item ?: return false
         if (decision != PhotoReviewDecision.CANDIDATE) return !item.isTrashed
         if (!SimilarPhotoReviewPolicy.allowed(item, protectedFolders)) return false
+        if (group.isSingleReview) return true
         val existing = valid(listOf(group), entries, protectedFolders)
             .filter { it.groupId == group.id && it.decision == PhotoReviewDecision.CANDIDATE }
             .mapTo(mutableSetOf()) { it.uri }

@@ -41,12 +41,13 @@ internal fun CartNotice(
 ) {
     val load = rememberOverviewLoad(state)
     val overview = load.value
-    val available = remember(overview, cart.files) { overview?.let { retainedCart(cart.files, it.eligible).size } }
+    val available = remember(overview, cart.files, state.reviewEntries, state.protectedFolders,
+        state.similarGroups, state.burstGroups) { overview?.let { reviewableCart(cart.files, it, state).size } }
     val total = cart.files.size
     val status = when {
         receipt.added == receipt.requested -> "${receipt.added}개 담음"
         receipt.added > 0 -> "${receipt.requested}개 중 ${receipt.added}개 담음"
-        total == SelectionPolicy.MAX_SELECTION_SIZE -> "장바구니가 가득 찼어요"
+        total == SelectionPolicy.MAX_SELECTION_SIZE -> "담을 수 있는 개수를 채웠어요"
         else -> "이미 담은 파일이에요"
     }
     GalliPickTheme(AppThemeMode.DARK) {
@@ -59,7 +60,7 @@ internal fun CartNotice(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
                         Text(status, color = Ink, style = MaterialTheme.typography.titleSmall)
-                        val checked = if (load.failed) "장바구니에서 이동 대상 다시 확인" else available?.let { "이동 검토 가능 ${it}개" } ?: "이동 대상 확인 중"
+                        val checked = if (load.failed) "담은 파일을 다시 확인해 주세요" else available?.let { "이동 검토 가능 ${it}개" } ?: "이동 대상 확인 중"
                         Text("총 ${total}개 · $checked", color = Ink, style = MaterialTheme.typography.bodySmall)
                         if (receipt.added < receipt.requested && total == SelectionPolicy.MAX_SELECTION_SIZE) {
                             Text("최대 ${SelectionPolicy.MAX_SELECTION_SIZE}개까지 담을 수 있어요.", color = Muted,
@@ -67,10 +68,10 @@ internal fun CartNotice(
                         }
                         Text("이번 실행 동안만 보관합니다", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    if (!stacked) ActionButton("장바구니 보기", open, filled = true)
-                    IconAction("장바구니 안내 닫기", Icons.Outlined.Close, onClick = onClose)
+                    if (!stacked) ActionButton("담은 파일 확인", open, filled = true)
+                    IconAction("담은 파일 안내 닫기", Icons.Outlined.Close, onClick = onClose)
                 }
-                if (stacked) ActionButton("장바구니 보기", open, Modifier.fillMaxWidth().padding(end = 8.dp), filled = true)
+                if (stacked) ActionButton("담은 파일 확인", open, Modifier.fillMaxWidth().padding(end = 8.dp), filled = true)
             }
         }
     }

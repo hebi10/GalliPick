@@ -81,6 +81,7 @@ class AppViewModel(
         homePreviewHidden = settings.homePreviewHidden(), hasReviewedMedia = settings.hasReviewedMedia(),
     ))
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
+    internal val picking = com.hebi.gallipick.ui.PickingSession()
     internal val galleryCart = com.hebi.gallipick.ui.GalleryCart()
     private var filterJob: Job? = null
     private var refreshJob: Job? = null
@@ -555,18 +556,76 @@ class AppViewModel(
 
     fun selectionSafetySimilarGroups(items: List<MediaItem>): List<SimilarPhotoGroup> {
         val selected = items.mapTo(hashSetOf()) { it.uri }
-        return selectedSimilarGroups.values.filter { group ->
+        return (selectedSimilarGroups.values + reviewedPhotoGroups()).distinctBy { it.id }.filter { group ->
             group.photos.any { it.item.uri in selected }
+        }
+    }
+
+    private fun reviewCatalogReady(): Boolean {
+        val current = _ui.value
+        return catalogVerified && repository.catalogReady.value && current.catalogReady && !current.loading &&
+            current.catalogError == null && current.access != MediaAccess.NONE
+    }
+
+    internal fun applyReview(updates: List<ReviewUpdate>, moveOn: Boolean) {
+        if (picking.saving || picking.advance != null) return
+        picking.saving = true
+        viewModelScope.launch {
+            try {
+                reviewWriteMutex.withLock {
+                    val state = _ui.value
+                    val ids = updates.mapTo(linkedSetOf()) { it.group.id }
+                    val groups = reviewedPhotoGroups()
+                    val added = updates.flatMap { it.include }.toSet()
+                    val existing = repository.reviewEntries.first()
+                    val rows = withContext(Dispatchers.Default) {
+                        reviewRows(updates, groups, state.items, state.protectedFolders, System.currentTimeMillis(), existing)
+                    }
+                    if (rows == null || !reviewCatalogReady() || (updates.any { !it.group.isSingleReview } && !similarReady()) ||
+                        _ui.value.items !== state.items || reviewedPhotoGroups() != groups ||
+                        state.protectedFolders != _ui.value.protectedFolders) {
+                        showMessage("사진이나 보호 상태가 바뀌었거나 남길 사진이 부족해요. 목록을 다시 확인해 주세요.")
+                        return@withLock
+                    }
+                    val additions = rows.filter { it.uri in added && it.decision == PhotoReviewDecision.CANDIDATE }
+                        .mapNotNull { catalogItemsByUri[it.uri] }
+                    val held = rows.filter { it.decision != PhotoReviewDecision.CANDIDATE }.mapTo(hashSetOf()) { it.uri }
+                    val untouched = galleryCart.retaining(ids, held)
+                    if ((untouched + additions).distinctBy { it.uri }.size > SelectionPolicy.MAX_SELECTION_SIZE) {
+                        showMessage("이번에 담을 수 있는 파일은 500개까지예요. 후보를 줄여 주세요.")
+                        return@withLock
+                    }
+                    repository.replaceReviewDecisions(ids, rows)
+                    _ui.update { it.copy(reviewEntries = rows + existing.filterNot { old -> old.groupId in ids }) }
+                    clearSelection()
+                    galleryCart.replaceReview(ids, held, emptyList(), emptyList())
+                    if (rows.isNotEmpty()) noteMediaReview()
+                    if (!reviewCatalogReady() || _ui.value.items !== state.items ||
+                        _ui.value.protectedFolders != state.protectedFolders) {
+                        showMessage("검토를 저장했어요. 접근 범위가 바뀌어 이번 후보는 다시 확인해 주세요.")
+                        return@withLock
+                    }
+                    galleryCart.replaceReview(ids, held, updates, additions)
+                    picking.record(ids, rows, added, moveOn)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                showMessage("검토를 저장하지 못했어요. 다시 시도해 주세요.")
+            } finally {
+                picking.saving = false
+            }
         }
     }
 
     fun markReviewDecision(groupId: String, uri: String, choice: PhotoReviewDecision) = task {
         reviewWriteMutex.withLock {
-            if (!similarReady()) {
+            if (!reviewCatalogReady() || (!groupId.startsWith("single:") && !similarReady())) {
                 showMessage("사진 분석을 완료하고 접근 가능한 파일을 확인해 주세요.")
                 return@withLock
             }
-            val group = reviewedPhotoGroups().firstOrNull { it.id == groupId }
+            val group = (reviewedPhotoGroups() + singleReviewGroups(_ui.value.items, _ui.value.reviewEntries))
+                .firstOrNull { it.id == groupId }
             val item = group?.photos?.firstOrNull { it.item.uri == uri }?.item
             if (group == null || item == null) {
                 showMessage("사진 묶음이 변경됐습니다. 분석 결과를 다시 확인해 주세요.")
@@ -577,39 +636,57 @@ class AppViewModel(
                 showMessage("보호 파일을 제외하고 최소 한 장을 남겨야 합니다.")
                 return@withLock
             }
-            repository.saveReviewDecision(PhotoReviewEntry(
-                groupId, uri, item.fingerprint, item.volumeVersion,
-                choice, System.currentTimeMillis(),
-            ))
+            val row = PhotoReviewEntry(groupId, uri, item.fingerprint, item.volumeVersion, choice, System.currentTimeMillis())
+            if (choice == PhotoReviewDecision.CANDIDATE) {
+                val decisions = current.filter { it.groupId == groupId && group.items.any { item -> it.isCurrent(item) } }
+                    .associate { it.uri to it.decision } + (uri to choice)
+                if (reviewRows(listOf(ReviewUpdate(group, decisions)), reviewedPhotoGroups(), _ui.value.items,
+                        _ui.value.protectedFolders, row.updatedAtMs, current) == null) {
+                    showMessage("다른 검토에서 남기거나 보류한 사진과 묶음의 마지막 사진은 제외해요.")
+                    return@withLock
+                }
+            }
+            repository.saveReviewDecision(row)
+            _ui.update { it.copy(reviewEntries = listOf(row) + current.filterNot { old -> old.groupId == groupId && old.uri == uri }) }
+            if (choice != PhotoReviewDecision.CANDIDATE) galleryCart.remove(item)
+            clearSelection()
             noteMediaReview()
         }
     }
 
     fun clearReviewInbox() = task {
-        reviewWriteMutex.withLock { repository.clearReviewDecisions() }
+        reviewWriteMutex.withLock {
+            val previous = repository.reviewEntries.first().mapTo(hashSetOf()) { it.groupId }
+            repository.clearReviewDecisions()
+            galleryCart.replaceReview(previous, emptySet(), emptyList(), emptyList())
+            _ui.update { it.copy(reviewEntries = emptyList()) }
+            clearSelection()
+            picking.start()
+        }
     }
 
     /**
      * The inbox only stores notes. A separate user action requests an explicit
      * selection; MainActivity still revalidates and asks Android for approval.
      */
-    fun selectSavedReviewCandidates(): List<MediaItem> {
-        if (!similarReady()) {
+    fun selectSavedReviewCandidates(only: Set<String>? = null): List<MediaItem> {
+        if (reviewWriteMutex.isLocked || picking.saving) {
+            showMessage("검토를 저장하고 있어요. 저장한 뒤 다시 확인해 주세요.")
+            return emptyList()
+        }
+        if (!reviewCatalogReady()) {
             showMessage("사진 분석과 파일 접근 상태를 다시 확인해 주세요.")
             return emptyList()
         }
-        val groups = reviewedPhotoGroups()
-        val decisions = PhotoReviewInboxPolicy.valid(groups, _ui.value.reviewEntries, _ui.value.protectedFolders)
-        val retainedUris = decisions.filter { it.decision == PhotoReviewDecision.KEEP }
-            .mapTo(hashSetOf()) { it.uri }
-        val candidates = decisions.filter { it.decision == PhotoReviewDecision.CANDIDATE }
-            .map { it.uri }.distinct().sorted()
+        val groups = if (similarReady()) reviewedPhotoGroups() else emptyList()
+        val allGroups = groups + singleReviewGroups(_ui.value.items, _ui.value.reviewEntries)
+        val decisions = PhotoReviewInboxPolicy.valid(allGroups, _ui.value.reviewEntries, _ui.value.protectedFolders)
+        val candidates = actionableReviewUris(decisions, _ui.value.reviewEntries).filter { only == null || it in only }.sorted()
         clearSelection()
         var omitted = 0
         for (uri in candidates) {
-            val item = groups.asSequence().flatMap { it.photos.asSequence() }
-                .firstOrNull { it.item.uri == uri }?.item
-            if (item == null || uri in retainedUris ||
+            val item = catalogItemsByUri[uri]
+            if (item == null ||
                 !SimilarPhotoReviewPolicy.allowed(item, _ui.value.protectedFolders) ||
                 selectedVersions.size >= SelectionPolicy.MAX_SELECTION_SIZE) {
                 omitted++
@@ -629,7 +706,8 @@ class AppViewModel(
         groups.filter { group -> group.photos.any { it.item.uri in selectedUris } }
             .forEach { selectedSimilarGroups[it.id] = it }
         _ui.update { it.copy(selected = selectedUris.toSet()) }
-        val safe = selectedSimilarCandidates()
+        rememberSafety(selectedVersions.values.toList())
+        val safe = selectedItemsForReview(selectedVersions.values.toList())
         if (omitted > 0) showMessage("보호·보존·선택 한도 또는 상태 변경으로 후보 ${omitted}장을 제외했습니다.")
         return safe
     }

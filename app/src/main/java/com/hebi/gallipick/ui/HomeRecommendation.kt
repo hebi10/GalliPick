@@ -29,6 +29,11 @@ internal fun AppUiState.currentPhotoGroups(): List<SimilarPhotoGroup> {
     }
 }
 
+internal fun AppUiState.inboxGroups(): List<SimilarPhotoGroup> {
+    if (access == MediaAccess.NONE || !catalogReady || loading || catalogError != null) return emptyList()
+    return currentPhotoGroups() + singleReviewGroups(items, reviewEntries)
+}
+
 // Compute against one verified catalog snapshot. This function never starts a scan.
 internal fun homeRecommendation(state: AppUiState, overview: HomeOverview?): HomeRecommendation {
     fun task(t: HomeTask) = HomeRecommendation(t)
@@ -42,7 +47,7 @@ internal fun homeRecommendation(state: AppUiState, overview: HomeOverview?): Hom
     }
     if (overview == null) return task(HomeTask.READ)
     if (overview.count == 0) return task(HomeTask.EMPTY)
-    val groups = state.currentPhotoGroups()
+    val groups = state.inboxGroups()
     val progress = PhotoReviewInboxPolicy.summaries(groups, state.reviewEntries, state.protectedFolders)
     fun comparison(task: HomeTask, options: List<PhotoReviewGroupProgress>, deferred: Boolean = false): HomeRecommendation {
         val chosen = options.take(3)
@@ -55,7 +60,7 @@ internal fun homeRecommendation(state: AppUiState, overview: HomeOverview?): Hom
     if (unfinished.isNotEmpty()) return comparison(HomeTask.RESUME, unfinished)
     if (overview.scanCount > 0 && state.scan.phase == ScanPhase.COMPLETE) return task(HomeTask.COPIES)
     val video = overview.firstVideo
-    val fresh = progress.filter { !it.started }.sortedByDescending { it.group.photos.maxOf { p -> p.item.capturedAt } }
+    val fresh = progress.filter { !it.started && !it.group.isSingleReview }.sortedByDescending { it.group.photos.maxOf { p -> p.item.capturedAt } }
     if (video != null && (fresh.isEmpty() || state.storageTight())) {
         return HomeRecommendation(HomeTask.VIDEO, preview = listOf(video))
     }

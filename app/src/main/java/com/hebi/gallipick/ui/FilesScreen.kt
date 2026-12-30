@@ -912,7 +912,7 @@ internal fun FilesScreenContent(
                     onOpenCart()
                 }
             } else if (selected.isNotEmpty() && cart != null && !busyUploading) {
-                TextAction("정리 장바구니에 담기", {
+                TextAction("이번 목록에 담기", {
                     val added = cart.add(selected)
                     val allAdded = added == selected.size
                     if (allAdded) clearSelection()

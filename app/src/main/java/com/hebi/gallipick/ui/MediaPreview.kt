@@ -65,6 +65,13 @@ internal suspend fun decodePreviewBitmap(context: Context, uri: Uri): Bitmap =
 
 @Composable
 internal fun MediaPreviewDialog(item: MediaItem, onDismiss: () -> Unit, onOpen: (MediaItem) -> Unit) {
+    MediaPreviewDialog(item, onDismiss, onOpen, initialPositionMs = 0L)
+}
+
+@Composable
+internal fun MediaPreviewDialog(
+    item: MediaItem, onDismiss: () -> Unit, onOpen: (MediaItem) -> Unit, initialPositionMs: Long,
+) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -77,7 +84,7 @@ internal fun MediaPreviewDialog(item: MediaItem, onDismiss: () -> Unit, onOpen: 
                 }
                 key(item.uri, item.fingerprint, item.volumeVersion) {
                     if (item.kind == MediaKind.PHOTO) PhotoPreview(item, Modifier.weight(1f))
-                    else VideoPreview(item, Modifier.weight(1f))
+                    else VideoPreview(item, Modifier.weight(1f), initialPositionMs = initialPositionMs)
                 }
                 TextButton(onClick = { onDismiss(); onOpen(item) }, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
                     GalliIcon(Icons.Outlined.OpenInNew, null, Modifier.size(18.dp))

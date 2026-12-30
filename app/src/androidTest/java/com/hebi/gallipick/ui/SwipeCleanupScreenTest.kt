@@ -33,7 +33,7 @@ class SwipeCleanupScreenTest {
         compose.runOnIdle { assertEquals(listOf(files.first()), added) }
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("2.jpg").assertExists()
-        compose.onNodeWithText("직전 취소").performScrollTo().performClick()
+        compose.onNodeWithText("되돌리기").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(files.first()), undone) }
         compose.onNodeWithText("1.jpg").assertExists()
         card.performTouchInput { swipeRight() }
@@ -64,7 +64,7 @@ class SwipeCleanupScreenTest {
         compose.onNodeWithText("3.jpg").assertExists()
         card.performTouchInput { swipeLeft() }
         compose.onNodeWithText("검토를 마쳤습니다").assertExists()
-        compose.onNodeWithText("직전 취소").performScrollTo().performClick()
+        compose.onNodeWithText("되돌리기").performScrollTo().performClick()
         compose.onNodeWithText("3.jpg").assertExists()
         compose.runOnIdle {
             assertEquals(files.drop(1), added)
@@ -80,7 +80,7 @@ class SwipeCleanupScreenTest {
         } }
         fun tap(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
         tap("보류")
-        tap("직전 취소")
+        tap("되돌리기")
         compose.onNodeWithText("검토 0 / 3개 · 보류 0개").assertExists()
         tap("보류")
         tap("보류")
@@ -108,9 +108,42 @@ class SwipeCleanupScreenTest {
             remaining.value = 0
             current.value = listOf(files.first().copy(generationModified = 4)) + files.drop(1)
         }
-        compose.onNodeWithText("직전 취소").assertIsNotEnabled()
+        compose.onNodeWithText("되돌리기").assertIsNotEnabled()
         compose.onNodeWithText("후보").assertIsNotEnabled()
         compose.onNodeWithTag("swipe-cleanup-preview").performTouchInput { swipeLeft() }
         compose.runOnIdle { assertEquals(1, adds) }
+    }
+    @Test fun undoInTheSecondRoundRestoresTheOriginalHold() {
+        val session = SwipeReviewSession("fixture")
+        val photo = files.first()
+        session.record(photo, SwipeChoice.DEFER)
+        session.repeatDeferred()
+        session.record(photo, SwipeChoice.KEEP)
+        session.undo(photo)
+        assertEquals(1, session.count)
+        val saved = session.changes(files).single()
+        assertEquals(com.hebi.gallipick.domain.PhotoReviewDecision.DEFER, saved.choices[photo.uri])
+        assertTrue(saved.include.isEmpty())
+    }
+
+    @Test fun nothingIsAddedBeforeExplicitSaveAndBackCanDiscard() {
+        var saves = 0
+        var left = false
+        compose.setContent { GalliPickTheme {
+            SwipeCleanupScreen(files, { left = true }, { fail("eager add") }, {}, {}, {},
+                onApply = { changes, _ ->
+                    assertEquals(1, changes.size)
+                    assertEquals(setOf(files.first().uri), changes.single().include)
+                    saves++
+                })
+        } }
+        compose.onNodeWithText("후보").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
+        compose.onNodeWithText("이번 선택을 검토함에 남길까요?").assertExists()
+        compose.onNodeWithText("계속 고르기").performClick()
+        compose.runOnIdle { assertEquals(0, saves); assertEquals(false, left) }
+        compose.onNodeWithText("검토함에 반영").performScrollTo().performClick()
+        compose.onNodeWithText("저장하고 마치기").performClick()
+        compose.runOnIdle { assertEquals(1, saves) }
     }
 }

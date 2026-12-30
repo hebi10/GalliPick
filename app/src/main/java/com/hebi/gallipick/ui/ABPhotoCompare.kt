@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +69,11 @@ internal data class ABPhotoTransform(val zoom: Float = 1f, val x: Float = 0f, va
             (y + pan.y / viewport.height).coerceIn(-limitY, limitY))
     }
 }
+
+private val transformSaver = listSaver<ABPhotoTransform, Float>(
+    save = { listOf(it.zoom, it.x, it.y) },
+    restore = { ABPhotoTransform(it[0], it[1], it[2]) },
+)
 
 private sealed interface ABPhotoState {
     data object Loading : ABPhotoState
@@ -202,15 +208,19 @@ internal fun ABPhotoComparison(
     previewMaxHeight: Dp? = null,
     duplicateControls: Boolean = false,
     selectionAtLimit: Boolean = false,
+    review: PhotoCompareControls? = null,
 ) {
     var mode by rememberSaveable { mutableStateOf("side") }
     var fullscreen by rememberSaveable(a.uri, b.uri) { mutableStateOf(false) }
     var synchronized by rememberSaveable { mutableStateOf(true) }
     var activeSlot by rememberSaveable { mutableStateOf("A") }
     var divider by rememberSaveable { mutableFloatStateOf(.5f) }
-    var shared by remember(a.uri, b.uri) { mutableStateOf(ABPhotoTransform()) }
-    var first by remember(a.uri) { mutableStateOf(ABPhotoTransform()) }
-    var second by remember(b.uri) { mutableStateOf(ABPhotoTransform()) }
+    var shared by rememberSaveable(a.uri, b.uri, stateSaver = transformSaver) { mutableStateOf(ABPhotoTransform()) }
+    var first by rememberSaveable(a.uri, stateSaver = transformSaver) { mutableStateOf(ABPhotoTransform()) }
+    var second by rememberSaveable(b.uri, stateSaver = transformSaver) { mutableStateOf(ABPhotoTransform()) }
+    if (review != null) {
+        LaunchedEffect(review.activeSlot) { activeSlot = review.activeSlot }
+    }
     fun zoomFor(slot: String): ABPhotoTransform = if (synchronized) shared else if (slot == "A") first else second
     fun change(slot: String, next: ABPhotoTransform) {
         if (synchronized) shared = next
@@ -225,12 +235,16 @@ internal fun ABPhotoComparison(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val availableWidth = maxWidth
         val tablet = availableWidth >= 700.dp * fontScale
-        val defaultPreviewHeight = if (tablet) 340.dp else 270.dp
+        val defaultPreviewHeight = when {
+            review != null && tablet -> 400.dp
+            tablet -> 340.dp
+            else -> 270.dp
+        }
         val previewHeight = minOf(defaultPreviewHeight, previewMaxHeight ?: defaultPreviewHeight)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (duplicateControls) {
                 DuplicateCompareModes(mode, onModeChange = { mode = it })
-            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            } else if (review == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { mode = "side" },
                     modifier = Modifier.semantics { contentDescription = "나란히 비교 모드" }) {
@@ -245,7 +259,7 @@ internal fun ABPhotoComparison(
                 Switch(checked = synchronized, onCheckedChange = ::setZoomLink,
                     modifier = Modifier.semantics { contentDescription = "A/B 확대 동기화" })
             }
-            if (!duplicateControls && !synchronized) {
+            if (!duplicateControls && review == null && !synchronized) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("A", "B").forEach { slot ->
                         TextButton(
@@ -257,7 +271,26 @@ internal fun ABPhotoComparison(
                     }
                 }
             }
-            if (mode == "side") {
+            if (mode != "slider" && review != null) {
+                val pair: @Composable (Modifier) -> Unit = { tile ->
+                    listOf("A" to a, "B" to b).forEach { (slot, item) ->
+                        ReviewPhotoTile(item, slot, mode == "vertical", review, tile, previewHeight) { image ->
+                            ABPhotoCanvas(item, slot, zoomFor(slot), { next ->
+                                activeSlot = slot
+                                change(slot, next)
+                            }, true, image, withinScrollableCompare = true)
+                        }
+                    }
+                }
+                if (mode == "vertical") {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().testTag("비교 사진 미리보기"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) { pair(Modifier.weight(1f)) }
+                }
+            } else if (mode == "side") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("A" to a, "B" to b).forEach { (slot, item) ->
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -299,7 +332,26 @@ internal fun ABPhotoComparison(
                 Slider(value = divider, onValueChange = { divider = it },
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "A/B 슬라이더 위치" })
             }
-            if (duplicateControls) {
+            if (review != null) {
+                if (mode == "slider") {
+                    Row(Modifier.fillMaxWidth()) {
+                        listOf("A" to a, "B" to b).forEach { (slot, item) ->
+                            ReviewPhotoDecision(item, slot, review, Modifier.weight(1f))
+                        }
+                    }
+                }
+                ReviewZoomToolbar(
+                    linked = synchronized, onLinked = ::setZoomLink,
+                    activeSlot = activeSlot, onSlot = { activeSlot = it; review.onFocus(it) },
+                    mode = mode, onMode = { mode = it },
+                    percent = (zoomFor(activeSlot).zoom * 100).roundToInt(),
+                    zoomOut = { change(activeSlot, zoomFor(activeSlot).zoomBy(1f / 1.5f)) },
+                    zoomIn = { change(activeSlot, zoomFor(activeSlot).zoomBy(1.5f)) },
+                    reset = { change(activeSlot, ABPhotoTransform()) },
+                    fullscreen = { fullscreen = true },
+                    photos = review.thumbnails,
+                )
+            } else if (duplicateControls) {
                 DuplicateCompareZoomControls(
                     percent = (zoomFor(activeSlot).zoom * 100).roundToInt(),
                     linked = synchronized,
@@ -334,104 +386,106 @@ internal fun ABPhotoComparison(
                         style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
             }
-            val comparisonInfo = "비교 정보 · 미리보기는 긴 변 최대 2,048px"
-            if (!duplicateControls && previewMaxHeight != null && availableWidth >= 360.dp * fontScale) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(comparisonInfo, Modifier.weight(1f), color = Muted,
-                        style = MaterialTheme.typography.bodySmall)
-                    Text(if (synchronized) "양쪽 동기화" else "$activeSlot 조절",
-                        color = Muted, style = MaterialTheme.typography.labelSmall)
+            if (review == null) {
+                val comparisonInfo = "비교 정보 · 미리보기는 긴 변 최대 2,048px"
+                if (!duplicateControls && previewMaxHeight != null && availableWidth >= 360.dp * fontScale) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(comparisonInfo, Modifier.weight(1f), color = Muted,
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(if (synchronized) "양쪽 동기화" else "$activeSlot 조절",
+                            color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                } else if (!duplicateControls) {
+                    Text(comparisonInfo, color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
-            } else if (!duplicateControls) {
-                Text(comparisonInfo, color = Muted, style = MaterialTheme.typography.bodySmall)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("A" to a, "B" to b).forEach { (slot, item) ->
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        val selected = item.uri in selectedUris
-                        Text("$slot · ${item.displayName}", maxLines = if (duplicateControls) 1 else 2,
-                            overflow = if (duplicateControls) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleSmall)
-                        if (duplicateControls) {
-                            Text(item.relativePath.trimEnd('/').ifBlank { "기본 폴더" },
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall, color = Muted)
-                            statusLabel?.invoke(item)?.let { status ->
-                                val statusColor = when {
-                                    selected -> GalliTone.Destructive.colors.accent
-                                    !canSelect(item) -> GalliTone.Safe.colors.accent
-                                    else -> Muted
-                                }
-                                Text(status, style = MaterialTheme.typography.labelMedium, color = statusColor)
-                            }
-                        }
-                        Text("${item.width} × ${item.height}", style = MaterialTheme.typography.bodySmall)
-                        Text(bytesLabel(item.sizeBytes), style = MaterialTheme.typography.bodySmall)
-                        Text("${if (item.dateTakenMs > 0) "촬영일" else "저장일"} ${dateLabel(item.capturedAt)}",
-                            style = MaterialTheme.typography.bodySmall, color = Muted)
-                        HorizontalDivider(color = Line)
-                        if (!duplicateControls) {
-                            Text(statusLabel?.invoke(item) ?: if (selected) "정리 후보 · 선택됨" else "남길 사진 · 유지",
-                                style = MaterialTheme.typography.labelMedium, color = Ink)
-                        }
-                        val candidate = selected || canSelect(item)
-                        if (candidate || !duplicateControls) {
-                            val label = if (duplicateControls) {
-                                if (selected) "선택 해제" else "휴지통 대상에 추가"
-                            } else {
-                                if (selected) "$slot 후보 해제·남기기" else "$slot 정리 후보 선택"
-                            }
-                            val button = Modifier.fillMaxWidth()
-                            ActionButton(label, { onToggleCandidate(item) },
-                                if (duplicateControls) button.semantics { contentDescription = "$slot $label" } else button,
-                                filled = !selected, enabled = allowEditing && candidate && (selected || !selectionAtLimit))
-                        }
-                        if (!duplicateControls && !candidate) {
-                            Text("보존 규칙에 따라 정리 후보로 선택할 수 없습니다.",
-                                style = MaterialTheme.typography.bodySmall, color = Muted)
-                        }
-                        if (onChooseKeeper != null && keeperUri != null && item.uri != keeperUri) {
-                            val button = Modifier.fillMaxWidth()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("A" to a, "B" to b).forEach { (slot, item) ->
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            val selected = item.uri in selectedUris
+                            Text("$slot · ${item.displayName}", maxLines = if (duplicateControls) 1 else 2,
+                                overflow = if (duplicateControls) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleSmall)
                             if (duplicateControls) {
-                                ActionButton(
-                                    "이 파일 남기기",
-                                    { onChooseKeeper(item) },
-                                    button.semantics { contentDescription = "$slot 이 파일 남기기" },
-                                    enabled = allowEditing, icon = Icons.Outlined.PushPin, tone = GalliTone.Safe,
+                                Text(item.relativePath.trimEnd('/').ifBlank { "기본 폴더" },
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                                statusLabel?.invoke(item)?.let { status ->
+                                    val statusColor = when {
+                                        selected -> GalliTone.Destructive.colors.accent
+                                        !canSelect(item) -> GalliTone.Safe.colors.accent
+                                        else -> Muted
+                                    }
+                                    Text(status, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                                }
+                            }
+                            Text("${item.width} × ${item.height}", style = MaterialTheme.typography.bodySmall)
+                            Text(bytesLabel(item.sizeBytes), style = MaterialTheme.typography.bodySmall)
+                            Text("${if (item.dateTakenMs > 0) "촬영일" else "저장일"} ${dateLabel(item.capturedAt)}",
+                                style = MaterialTheme.typography.bodySmall, color = Muted)
+                            HorizontalDivider(color = Line)
+                            if (!duplicateControls) {
+                                Text(statusLabel?.invoke(item) ?: if (selected) "정리 후보 · 선택됨" else "남길 사진 · 유지",
+                                    style = MaterialTheme.typography.labelMedium, color = Ink)
+                            }
+                            val candidate = selected || canSelect(item)
+                            if (candidate || !duplicateControls) {
+                                val label = if (duplicateControls) {
+                                    if (selected) "선택 해제" else "휴지통 대상에 추가"
+                                } else {
+                                    if (selected) "$slot 후보 해제·남기기" else "$slot 정리 후보 선택"
+                                }
+                                val button = Modifier.fillMaxWidth()
+                                ActionButton(label, { onToggleCandidate(item) },
+                                    if (duplicateControls) button.semantics { contentDescription = "$slot $label" } else button,
+                                    filled = !selected, enabled = allowEditing && candidate && (selected || !selectionAtLimit))
+                            }
+                            if (!duplicateControls && !candidate) {
+                                Text("보존 규칙에 따라 정리 후보로 선택할 수 없습니다.",
+                                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                            }
+                            if (onChooseKeeper != null && keeperUri != null && item.uri != keeperUri) {
+                                val button = Modifier.fillMaxWidth()
+                                if (duplicateControls) {
+                                    ActionButton(
+                                        "이 파일 남기기",
+                                        { onChooseKeeper(item) },
+                                        button.semantics { contentDescription = "$slot 이 파일 남기기" },
+                                        enabled = allowEditing, icon = Icons.Outlined.PushPin, tone = GalliTone.Safe,
+                                    )
+                                } else {
+                                    TextButton(onClick = { onChooseKeeper(item) }, enabled = allowEditing, modifier = button) {
+                                        Text("$slot 남길 기준 파일로 지정")
+                                    }
+                                }
+                            }
+                            if (duplicateControls && onProtect != null) {
+                                DuplicateFileActions(
+                                    item = item, folderProtected = !canProtect(item),
+                                    actionsEnabled = allowEditing, onExclude = { onProtect(item) },
+                                    onOpen = { onOpenMedia(item) }, actionContext = slot,
                                 )
                             } else {
-                                TextButton(onClick = { onChooseKeeper(item) }, enabled = allowEditing, modifier = button) {
-                                    Text("$slot 남길 기준 파일로 지정")
+                                if (onProtect != null) {
+                                    TextButton(onClick = { onProtect(item) }, enabled = allowEditing && canProtect(item),
+                                        modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (item.isProtected) "$slot 보호 해제" else "$slot 파일 보호")
+                                    }
                                 }
-                            }
-                        }
-                        if (duplicateControls && onProtect != null) {
-                            DuplicateFileActions(
-                                item = item, folderProtected = !canProtect(item),
-                                actionsEnabled = allowEditing, onExclude = { onProtect(item) },
-                                onOpen = { onOpenMedia(item) }, actionContext = slot,
-                            )
-                        } else {
-                            if (onProtect != null) {
-                                TextButton(onClick = { onProtect(item) }, enabled = allowEditing && canProtect(item),
-                                    modifier = Modifier.fillMaxWidth()) {
-                                    Text(if (item.isProtected) "$slot 보호 해제" else "$slot 파일 보호")
+                                TextButton(onClick = { onOpenMedia(item) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (duplicateControls) "다른 앱에서 열기" else "$slot 원본 열기")
                                 }
-                            }
-                            TextButton(onClick = { onOpenMedia(item) }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (duplicateControls) "다른 앱에서 열기" else "$slot 원본 열기")
                             }
                         }
                     }
                 }
+                Text(if (duplicateControls) "휴지통 이동은 결과 화면에서 한 번 더 확인합니다."
+                    else "사진을 보는 것만으로 정리 후보가 선택되지 않습니다. 실제 이동은 Android 확인창에서 승인합니다.",
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
             }
-            Text(if (duplicateControls) "휴지통 이동은 결과 화면에서 한 번 더 확인합니다."
-                else "사진을 보는 것만으로 정리 후보가 선택되지 않습니다. 실제 이동은 Android 확인창에서 승인합니다.",
-                style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
 
@@ -456,14 +510,13 @@ internal fun ABPhotoComparison(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { mode = "side" },
-                                modifier = Modifier.semantics { contentDescription = "전체 화면 나란히 비교 모드" }) {
+                                modifier = Modifier.weight(1f).semantics { contentDescription = "전체 화면 나란히 비교 모드" }) {
                                 Text("나란히", color = if (mode == "side") Primary else Muted)
                             }
                             TextButton(onClick = { mode = "slider" },
-                                modifier = Modifier.semantics { contentDescription = "전체 화면 슬라이더 비교 모드" }) {
+                                modifier = Modifier.weight(1f).semantics { contentDescription = "전체 화면 슬라이더 비교 모드" }) {
                                 Text("슬라이더", color = if (mode == "slider") Primary else Muted)
                             }
-                            Spacer(Modifier.weight(1f))
                             if (controlsWidth >= 430.dp * fontScale) {
                                 Text("동기화", style = MaterialTheme.typography.labelSmall, color = Muted)
                             }
@@ -475,13 +528,22 @@ internal fun ABPhotoComparison(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("A", "B").forEach { slot ->
                                 TextButton(onClick = { activeSlot = slot },
-                                    modifier = Modifier.semantics { contentDescription = "전체 화면 $slot 확대 대상" }) {
+                                    modifier = Modifier.weight(1f).semantics { contentDescription = "전체 화면 $slot 확대 대상" }) {
                                     Text("$slot 개별 조절", color = if (activeSlot == slot) Primary else Muted)
                                 }
                             }
                         }
                     }
-                    if (mode == "side") {
+                    if (mode == "vertical" && review != null) {
+                        Column(Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("A" to a, "B" to b).forEach { (slot, item) ->
+                                ABPhotoCanvas(item, slot, zoomFor(slot), { next ->
+                                    activeSlot = slot; change(slot, next)
+                                }, true, Modifier.fillMaxWidth().weight(1f))
+                            }
+                        }
+                    } else if (mode == "side") {
                         Row(Modifier.fillMaxWidth().weight(1f),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("A" to a, "B" to b).forEach { (slot, item) ->
