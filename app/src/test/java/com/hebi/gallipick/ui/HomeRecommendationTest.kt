@@ -50,4 +50,18 @@ class HomeRecommendationTest {
         assertEquals(HomeTask.VIDEO, pick(full.copy(reviewEntries = listOf(entry.copy(fingerprint = "old")))).task)
         assertTrue(pick(ready.copy(items = listOf(photo))).ids.isEmpty())
     }
+
+    @Test fun shortVideosNeverDisplacePhotoAnalysisOrComparisonsEvenOnLowStorage() {
+        val other = photo.copy(uri = "other", id = 3L, sizeBytes = 4_000_000)
+        val tiny = movie.copy(sizeBytes = 978_000, durationMs = 4_000)
+        val low = state.copy(items = listOf(photo, other, tiny), totalStorageBytes = 100, freeStorageBytes = 3)
+        assertEquals(HomeTask.FIND, pick(low).task)
+        val ready = low.copy(
+            similarGroups = listOf(SimilarPhotoGroup("g", listOf(SimilarPhoto(photo, "a"), SimilarPhoto(other, "b")))),
+            photoAnalysis = state.photoAnalysis.copy(phase = PhotoAnalysisPhase.COMPLETE),
+        )
+        assertEquals(HomeTask.PAIRS, pick(ready).task)
+        assertEquals(HomeTask.PAIRS, pick(ready.copy(items = listOf(photo, other, movie.copy(sizeBytes = (500L shl 20) - 1)))).task)
+        assertEquals(HomeTask.VIDEO, pick(ready.copy(items = listOf(photo, other, movie.copy(sizeBytes = 500L shl 20)))).task)
+    }
 }

@@ -13,7 +13,14 @@ class CleanupResultUiTest {
         assertEquals(3, result.completedCount)
         assertEquals(4_000L, result.requestedBytes)
         assertEquals(3_500L, result.confirmedCompletedBytes)
-        assertTrue(result.title.contains("휴지통"))
+        assertEquals("3개를 휴지통에 옮겼어요", result.title)
+    }
+
+    @Test fun aVerifiedRestoreCountsFilesWithoutImplyingNewFreeSpace() {
+        val result = CleanupOperationResult.verified(TrashOutcome(2, 0, 0, 4_096L), true, 2, 4_096L)
+        assertEquals("2개를 복원했어요", result.title)
+        assertEquals(4_096L, result.confirmedCompletedBytes)
+        assertFalse(result.title.contains("여유 공간"))
     }
 
     @Test fun partialConfirmationDoesNotClaimAllItemsSucceeded() {
