@@ -32,7 +32,7 @@ class SmartClassificationScopeTest {
         assertEquals(listOf(seed), SmartCategory.SCREENSHOT.metadataFiles(files, forward))
     }
 
-    @Test fun protectedReceiptIsSearchableButNotEligibleAndEditedQueryReturnsToLiteralSearch() = runBlocking {
+    @Test fun protectedReceiptIsSearchableButNotEligibleAndTextNarrowsTheSelectedCategory() = runBlocking {
         val receipts = (1..9).map { seed.copy(uri = "p$it", id = it.toLong(), isProtected = it == 9) }
         val items = receipts + receipts.first() + seed.copy(uri = "other", relativePath = "DCIM/") +
             seed.copy(uri = "old", dateTakenMs = monday - 1) + seed.copy(uri = "trashed", isTrashed = true)
@@ -56,11 +56,12 @@ class SmartClassificationScopeTest {
         assertEquals(PhotoOcrSummary(9, 9, 0), result.summary)
         val intent = SmartCategory.PAYMENT
         val index = PhotoOcrSearchIndex.prepare(items, rows.map { it.metadata() }, intent.searchFilter(filter), source.load)
-        val found = index.search(intent.label, intent)
+        val found = index.search("", intent)
         assertEquals(receipts, found.items)
         assertTrue(found.items.last().isProtected)
         assertEquals(listOf(receipts[1]), index.search("영수증", intent).items)
         assertTrue(index.search(intent.label).items.isEmpty())
+        assertTrue(index.search(intent.label, intent).items.isEmpty())
     }
 
     @Test fun failedOrUnindexedRowsAreNeverReportedAsSuccessfulEmptyAnalysis() = runBlocking {

@@ -32,10 +32,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hebi.gallipick.data.FolderProtectionScope
+import com.hebi.gallipick.data.folderProtectionScope
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
 import com.hebi.gallipick.domain.storageVolumeLabel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 
 internal val FileFolderKeySaver = Saver<FileFolderKey?, List<String>>(
@@ -61,6 +66,8 @@ internal fun rememberFileFolderIndex(
 internal fun FolderLocation(
     current: FileFolderKey?, folderCount: Int?, onBack: () -> Unit, onExit: () -> Unit,
     protectedFolders: Set<String> = emptySet(), setProtection: ((String, Boolean) -> Unit)? = null,
+    items: List<MediaItem> = emptyList(), individualProtection: Flow<Set<String>>? = null,
+    defaultFolders: Boolean = false, setDefaultFolders: ((Boolean) -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget),
@@ -82,8 +89,14 @@ internal fun FolderLocation(
                     color = Ink)
                 Text(current.location, style = MaterialTheme.typography.bodySmall, color = Muted)
             }
-            if (setProtection != null) FolderProtectionAction(current, protectedFolders, setProtection)
+            if (setProtection != null) {
+                FolderProtectionAction(current, protectedFolders, items, individualProtection, setProtection)
+            }
         }
+    }
+    if (current == null && setDefaultFolders != null) {
+        TextAction(if (defaultFolders) "기본 폴더 보기 해제" else "항상 폴더로 열기",
+            { setDefaultFolders(!defaultFolders) }, Modifier.heightIn(min = 48.dp))
     }
 }
 
@@ -91,6 +104,8 @@ internal fun FolderLocation(
 private fun FolderProtectionAction(
     folder: FileFolderKey,
     protectedFolders: Set<String>,
+    items: List<MediaItem>,
+    individualProtection: Flow<Set<String>>?,
     setProtection: (String, Boolean) -> Unit,
 ) {
     val path = normalizeUiFolder(folder.path)
@@ -101,30 +116,93 @@ private fun FolderProtectionAction(
         parent != null -> "상위 폴더 보호 중"
         else -> "폴더 보호"
     }
-    var confirming by remember(folder, protectedFolders) { mutableStateOf(false) }
+    var confirming by remember(folder, protectedFolders, items) { mutableStateOf(false) }
     TextAction(label, { confirming = true }, Modifier.heightIn(min = 48.dp))
-    if (confirming) AlertDialog(
-        onDismissRequest = { confirming = false },
-        title = { Text(label) },
+    if (confirming) FolderProtectionDialog(
+        path, protectedFolders, items, individualProtection,
+        onChange = setProtection, dismiss = { confirming = false },
+    )
+}
+
+@Composable
+internal fun FolderProtectionDialog(
+    path: String,
+    protectedFolders: Set<String>,
+    items: List<MediaItem>,
+    individualProtection: Flow<Set<String>>?,
+    onChange: (String, Boolean) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val direct = path in protectedFolders
+    val parent = protectedFolders.firstOrNull { it.isNotEmpty() && it != path && path.startsWith(it) }
+    val inheritedOnly = !direct && parent != null
+    val scopeKey = remember(path, protectedFolders, items, individualProtection) { Any() }
+    var scope by remember(scopeKey) { mutableStateOf<FolderProtectionScope?>(null) }
+    var failed by remember(scopeKey) { mutableStateOf(false) }
+    LaunchedEffect(scopeKey) {
+        suspend fun calculate(individual: Set<String>) {
+            scope = null
+            scope = withContext(Dispatchers.Default) {
+                folderProtectionScope(path, items, protectedFolders, individual)
+            }
+        }
+        try {
+            when {
+                !direct -> calculate(emptySet())
+                individualProtection != null -> individualProtection.collect { calculate(it) }
+                else -> failed = true
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            scope = null
+            failed = true
+        }
+    }
+    val impact = scope
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(when {
+            direct -> "폴더 보호 해제"
+            inheritedOnly -> "상위 폴더 보호 중"
+            else -> "폴더 보호"
+        }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(folder.path.ifBlank { "기본 폴더" }, style = MaterialTheme.typography.titleMedium)
+                Text(path.trimEnd('/').ifBlank { "기본 폴더" }, style = MaterialTheme.typography.titleMedium)
                 Text(if (path.isEmpty()) "모든 기기 저장소에서 기본 폴더에 바로 들어 있는 파일에만 적용해요."
                     else "모든 기기 저장소에서 같은 경로와 하위 폴더에 적용해요.")
+                when {
+                    failed -> Text("보호 범위를 확인하지 못했어요. 닫고 다시 시도해 주세요.")
+                    impact == null -> Text("보호 범위를 확인하고 있어요.")
+                    else -> {
+                        Text("현재 접근 가능한 파일 기준", style = MaterialTheme.typography.bodyMedium, color = Muted)
+                        Text("저장소 ${impact.volumes.size}곳 · 하위 폴더 ${impact.subfolders}개 · 파일 ${impact.files}개")
+                        if (impact.volumes.isNotEmpty()) {
+                            Text(impact.volumes.joinToString(", ", transform = ::storageVolumeLabel),
+                                style = MaterialTheme.typography.bodyMedium, color = Muted)
+                        }
+                        if (direct) {
+                            Text("보호 해제 ${impact.released}개 · 다른 보호 유지 ${impact.files - impact.released}개",
+                                style = MaterialTheme.typography.titleSmall)
+                            if (impact.releasedFavorites > 0) Text("해제할 파일 중 즐겨찾기 ${impact.releasedFavorites}개는 계속 정리에서 제외돼요.")
+                        }
+                    }
+                }
                 Text(when {
                     parent != null -> "상위 폴더 ${parent.trimEnd('/')}의 보호가 유지돼요. 상위 보호는 설정에서 관리할 수 있어요."
-                    direct -> "폴더 보호를 해제해도 개별 파일 보호와 즐겨찾기는 유지돼요."
+                    direct -> "개별 파일 보호와 즐겨찾기는 유지돼요. 파일을 옮기지 않아요."
                     else -> "사진과 영상은 계속 볼 수 있고 정리 후보에서 제외돼요. 파일을 옮기지 않아요."
                 })
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                confirming = false
-                if (direct || parent == null) setProtection(path, !direct)
-            }) { Text(if (!direct && parent != null) "확인" else if (direct) "보호 해제" else "보호하기") }
+            TextButton(enabled = impact != null, onClick = {
+                dismiss()
+                if (!inheritedOnly && impact != null && scope == impact) onChange(path, !direct)
+            }) { Text(if (inheritedOnly) "확인" else if (direct) "보호 해제" else "보호하기") }
         },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("취소") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("취소") } },
     )
 }
 

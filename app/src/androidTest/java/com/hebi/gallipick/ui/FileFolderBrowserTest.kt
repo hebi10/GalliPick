@@ -42,7 +42,10 @@ class FileFolderBrowserTest {
     private val reviewed = mutableListOf<List<MediaItem>>()
     private val camera = "내부 저장공간 · DCIM/Camera 열기"
 
-    private fun show(direct: Boolean = false, largeText: Boolean = false, search: Boolean = false, cloud: Boolean = false) {
+    private fun show(
+        direct: Boolean = false, largeText: Boolean = false, search: Boolean = false,
+        cloud: Boolean = false, folderShortcut: Boolean = false,
+    ) {
         val actions = FilesScreenActions(
             setFilter = { filter ->
                 state.value = state.value.copy(filter = filter, filtered = MediaQuery.apply(media, filter))
@@ -52,6 +55,7 @@ class FileFolderBrowserTest {
             clearSelection = { state.value = state.value.copy(selected = emptySet()) },
             savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
             setFileFolderView = { state.value = state.value.copy(fileFolderView = it) },
+            individualProtection = kotlinx.coroutines.flow.flowOf(setOf(photo(4).uri)),
             setFolderProtection = { path, enabled ->
                 val current = state.value.protectedFolders
                 state.value = state.value.copy(protectedFolders = if (enabled) current + path else current - path)
@@ -62,11 +66,18 @@ class FileFolderBrowserTest {
                 Box(Modifier.requiredSize(320.dp, 740.dp)) {
                     FilesScreenContent(
                         state.value, false, { reviewed.add(it) }, {}, {}, actions,
-                        showSearch = search, openFilesDirectly = direct, cloudFiles = CloudFilesUiState(enabled = cloud),
+                        showSearch = search, openFilesDirectly = direct, openFoldersDirectly = folderShortcut,
+                        cloudFiles = CloudFilesUiState(enabled = cloud),
                     )
                 }
             }
         } }
+    }
+
+    private fun waitForImpact() {
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("저장소 2곳 · 하위 폴더 1개 · 파일 6개").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun waitForCamera() {
@@ -84,7 +95,7 @@ class FileFolderBrowserTest {
         compose.onNodeWithText("선택 가능", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription(camera).assertHeightIsAtLeast(48.dp).performClick()
         compose.runOnIdle {
-            assertTrue(state.value.fileFolderView)
+            assertTrue(!state.value.fileFolderView)
             assertTrue(state.value.selected.isEmpty())
             assertTrue(reviewed.isEmpty())
         }
@@ -109,10 +120,12 @@ class FileFolderBrowserTest {
         compose.onNodeWithContentDescription(camera).performClick()
         compose.onNodeWithText("폴더 보호").performClick()
         compose.onNodeWithText("같은 경로와 하위 폴더", substring = true).assertExists()
+        waitForImpact()
         compose.onNodeWithText("취소").performClick()
         compose.runOnIdle { assertTrue(state.value.protectedFolders.isEmpty()) }
         compose.onNodeWithContentDescription("선택 가능한 파일 2개 모두 선택").performClick()
         compose.onNodeWithText("폴더 보호").performClick()
+        waitForImpact()
         compose.onNodeWithText("보호하기").performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("폴더 보호 해제").fetchSemanticsNodes().isNotEmpty()
@@ -124,6 +137,11 @@ class FileFolderBrowserTest {
             assertTrue(reviewed.isEmpty())
         }
         compose.onNodeWithText("폴더 보호 해제").performClick()
+        compose.onNodeWithText("취소").performClick()
+        compose.runOnIdle { assertEquals(setOf("DCIM/Camera/"), state.value.protectedFolders) }
+        compose.onNodeWithText("폴더 보호 해제").performClick()
+        waitForImpact()
+        compose.onNodeWithText("보호 해제 5개 · 다른 보호 유지 1개").assertExists()
         compose.onNodeWithText("보호 해제").performClick()
         compose.runOnIdle { assertTrue(state.value.protectedFolders.isEmpty()) }
     }
@@ -175,6 +193,30 @@ class FileFolderBrowserTest {
         compose.runOnIdle {
             assertTrue(state.value.selected.isEmpty())
             assertTrue(reviewed.isEmpty())
+        }
+    }
+
+    @Test fun folderShortcutUsesTemporaryFiltersAndOnlySavesAnExplicitPreference() {
+        val saved = MediaFilter(query = "missing")
+        state.value = state.value.copy(filter = saved, filtered = emptyList())
+        show(search = true, folderShortcut = true)
+        waitForCamera()
+        compose.runOnIdle {
+            assertTrue(!state.value.fileFolderView)
+            assertEquals(saved, state.value.filter)
+        }
+        val query = compose.onNodeWithContentDescription("파일 이름 또는 폴더 검색")
+        query.performTextInput("image-1")
+        query.performImeAction()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription(camera).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithContentDescription("내부 저장공간 · DCIM/Camera/Trip 열기")
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("항상 폴더로 열기").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(state.value.fileFolderView)
+            assertEquals(saved, state.value.filter)
         }
     }
 

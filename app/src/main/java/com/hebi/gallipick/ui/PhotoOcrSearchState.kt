@@ -58,7 +58,7 @@ internal fun rememberPhotoOcrSearch(
 
     if (metadataFailed) return PhotoOcrSearchState(failed = true)
     val current = index ?: return PhotoOcrSearchState(pending = true)
-    if (query.isBlank()) return PhotoOcrSearchState(summary = current.summary)
+    if (query.isBlank() && category?.requiresOcr != true) return PhotoOcrSearchState(summary = current.summary)
     var state by remember(current, query, category) {
         mutableStateOf(PhotoOcrSearchState(summary = current.summary, pending = true))
     }

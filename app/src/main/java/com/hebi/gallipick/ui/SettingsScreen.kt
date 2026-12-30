@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -23,6 +24,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,6 +35,7 @@ import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
+import com.hebi.gallipick.data.individualProtection
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -74,11 +78,15 @@ internal fun SettingsScreen(
     var cacheCleared by remember { mutableStateOf(false) }
     var confirmEmptyMonth by remember { mutableStateOf(false) }
     var confirmClearOcr by remember { mutableStateOf(false) }
-    var showProtectedFolders by remember { mutableStateOf(false) }
+    var showProtectedFolders by rememberSaveable { mutableStateOf(false) }
+    var showAccess by rememberSaveable { mutableStateOf(false) }
     var showSupport by rememberSaveable(cloudAccount?.uid) { mutableStateOf(false) }
-    val folders = remember(state.items, state.protectedFolders) {
-        val observed = state.items.groupBy { normalizeUiFolder(it.relativePath) }
-        (observed.keys + state.protectedFolders).associateWith { observed[it].orEmpty() }.toSortedMap()
+    if (showProtectedFolders) {
+        ProtectedFolderSettings(
+            state, remember(vm) { vm.repository.individualProtection() }, vm::protectFolder,
+            close = { showProtectedFolders = false },
+        )
+        return
     }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -92,33 +100,53 @@ internal fun SettingsScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GalliBrandMark(Modifier.size(32.dp))
-                SectionTitle("설정", "화면·권한·파일 관리")
+                SectionTitle("설정")
             }
-            SettingsSection("미디어 접근") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GalliIcon(Icons.Outlined.Shield, null, Modifier.size(26.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(when (state.access) {
-                            MediaAccess.NONE -> "접근 권한 없음"
-                            MediaAccess.PARTIAL -> "일부 사진·동영상 접근 허용"
-                            MediaAccess.FULL -> "전체 사진·동영상 접근 허용"
-                        }, style = MaterialTheme.typography.bodyMedium)
-                        Text("기기 미디어 분석은 기기에서만 처리합니다. 클라우드 백업은 사용자가 별도로 선택해야 합니다.",
-                            color = Muted, style = MaterialTheme.typography.bodySmall)
+            SettingsGroupTitle("개인정보")
+            Column(Modifier.fillMaxWidth().galliCardSurface(AppSurface)) {
+                SettingsShortcut(
+                    "미디어 접근", Icons.Outlined.PhotoLibrary, when (state.access) {
+                        MediaAccess.NONE -> "권한 없음"
+                        MediaAccess.PARTIAL -> "일부 허용"
+                        MediaAccess.FULL -> "전체 허용"
+                    }, expanded = showAccess,
+                ) { showAccess = !showAccess }
+                if (showAccess) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("사진과 영상은 기기에서 분석해요. 클라우드 백업은 별도로 선택할 수 있어요.",
+                            color = Muted, style = MaterialTheme.typography.bodyMedium)
+                        ActionButton("접근 범위 변경", requestAccess, Modifier.fillMaxWidth())
+                        ActionButton("앱 권한 설정", openSettings, Modifier.fillMaxWidth())
                     }
                 }
-                ActionButton("접근 범위 변경", requestAccess, Modifier.fillMaxWidth())
-                ActionButton("앱 권한 설정", openSettings, Modifier.fillMaxWidth())
-            }
-            SettingsSection("홈 미리보기") {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GalliIcon(Icons.Outlined.VisibilityOff, null, Modifier.size(24.dp))
                     Text("홈 미리보기 숨기기", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     Switch(checked = state.homePreviewHidden, onCheckedChange = vm::setHomePreviewHidden,
                         modifier = Modifier.semantics { contentDescription = "홈 미리보기 숨기기" })
                 }
-                Text("홈에서는 사진과 영상, 촬영 정보를 가려요. 비교 화면에서는 그대로 볼 수 있어요.",
-                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (state.homePreviewHidden) {
+                    Text("홈의 사진과 촬영 정보를 가렸어요. 비교 화면에서는 볼 수 있어요.",
+                        Modifier.padding(horizontal = 12.dp), color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+                SettingsShortcut("보호 폴더", Icons.Outlined.Lock, "${state.protectedFolders.size}개") {
+                    showProtectedFolders = true
+                }
+            }
+            if (onHistory != null || onInbox != null) {
+                SettingsGroupTitle("기록")
+                Column(Modifier.fillMaxWidth().galliCardSurface(AppSurface)) {
+                    onHistory?.let {
+                        SettingsShortcut("정리 기록과 복원", Icons.Outlined.History,
+                            "${state.cleanupHistory.size}건", onClick = it)
+                    }
+                    onInbox?.let {
+                        SettingsShortcut("검토 기록 관리", Icons.Outlined.CollectionsBookmark,
+                            "결정 ${state.reviewEntries.size}건", onClick = it)
+                    }
+                }
             }
             if (vm.memoryExperiment) SettingsSection("추억 보기 실험") {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -135,45 +163,6 @@ internal fun SettingsScreen(
                         modifier = Modifier.semantics { contentDescription = "1년 전 오늘" })
                 }
                 Text("허용한 사진 중 정확히 1년 전 오늘 촬영한 사진을 찾아요. 홈 미리보기를 숨기면 두 모음 모두 표시하지 않아요.",
-                    color = Muted, style = MaterialTheme.typography.bodySmall)
-            }
-            SettingsSection("보호 폴더") {
-                Text("직접 보호한 폴더 ${state.protectedFolders.size}개", style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GalliIcon(Icons.Outlined.Folder, null, Modifier.size(26.dp))
-                    Text("선택한 경로와 하위 폴더를 모든 기기 저장소에서 보호합니다. 즐겨찾기도 정리에서 제외해요.", color = Muted,
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                }
-                if (folders.isEmpty()) Text("미디어를 불러오면 폴더가 표시됩니다.", color = Muted)
-                else ActionButton(
-                    if (showProtectedFolders) "폴더 목록 접기" else "보호 폴더 관리 · ${folders.size}개",
-                    { showProtectedFolders = !showProtectedFolders },
-                    Modifier.fillMaxWidth(),
-                )
-                if (showProtectedFolders) folders.forEach { (path, items) ->
-                    val protected = path in state.protectedFolders
-                    val inherited = state.protectedFolders.firstOrNull { it.isNotEmpty() && it != path && path.startsWith(it) }
-                    Column(
-                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val label = if (protected) "보호 해제" else if (inherited != null) "상위 보호" else "보호"
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(path.trimEnd('/').ifEmpty { "기본 폴더" }, style = MaterialTheme.typography.bodyMedium)
-                            Text("${items.size}개 · ${bytesLabel(items.sumOf { it.sizeBytes })}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            if (inherited != null) Text("상위 ${inherited.trimEnd('/')} 폴더에서 보호 중", color = Muted, style = MaterialTheme.typography.labelSmall)
-                        }
-                        ActionButton(
-                            label, { vm.protectFolder(path, !protected) }, Modifier.fillMaxWidth(),
-                            enabled = protected || inherited == null,
-                        )
-                    }
-                }
-            }
-            if (onHistory != null || onInbox != null) SettingsSection("기록 관리") {
-                onHistory?.let { ActionButton("정리 기록과 복원", it, Modifier.fillMaxWidth(), icon = Icons.Outlined.History) }
-                onInbox?.let { ActionButton("저장한 검토", it, Modifier.fillMaxWidth(), icon = Icons.Outlined.CollectionsBookmark) }
-                Text("옮긴 파일은 정리 기록에서 확인하고, 남김·보류·후보 결정은 검토함에서 관리해요.",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
             if (openAdRemoval != null) {
@@ -334,7 +323,7 @@ internal fun SettingsScreen(
             SettingsSection("고객 지원") {
                 ActionButton("문의하기", { showSupport = true }, Modifier.fillMaxWidth())
             }
-            SettingsSection("개인정보") {
+            SettingsSection("개인정보 안내") {
                 Text("기기 파일 정리·검색·중복 분석은 기기에서 처리합니다. 클라우드 백업을 선택하면 해당 사진·동영상 원본과 파일 정보가 서버에 전송됩니다.", style = MaterialTheme.typography.bodyMedium)
                 if (adsPrivacyOptionsRequired || onChangeAdvertisingAge != null) {
                     Text("광고 요청에 쓰이는 정보와 처리 기준은 개인정보처리방침을 참고해 주세요.",
@@ -397,9 +386,45 @@ internal fun ClearAnalysisCacheDialog(onConfirm: () -> Unit, onDismiss: () -> Un
 }
 
 @Composable
+private fun SettingsShortcut(
+    title: String, icon: ImageVector, summary: String, expanded: Boolean? = null, onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .semantics {
+                role = Role.Button
+                heading()
+                if (expanded != null) stateDescription = if (expanded) "펼침" else "접힘"
+            }
+            .plainClick(action = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        GalliIcon(icon, null, Modifier.size(24.dp))
+        BoxWithConstraints(Modifier.weight(1f)) {
+            if (maxWidth < 210.dp * LocalDensity.current.fontScale) {
+                Column {
+                    Text(title, style = MaterialTheme.typography.bodyLarge)
+                    Text(summary, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text(summary, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        GalliIcon(when (expanded) {
+            null -> Icons.Outlined.ChevronRight
+            true -> Icons.Outlined.ExpandLess
+            false -> Icons.Outlined.ExpandMore
+        }, null, Modifier.size(20.dp), tint = Muted)
+    }
+}
+
+@Composable
 private fun SettingsGroupTitle(title: String) {
     Text(title, Modifier.padding(top = 4.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleSmall, color = Ink)
+        style = MaterialTheme.typography.titleSmall, color = Primary)
 }
 
 @Composable
@@ -407,9 +432,7 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
     val icon = when (title) {
         "화면 테마" -> Icons.Outlined.DarkMode
         "파일 보기" -> Icons.Outlined.GridView
-        "미디어 접근" -> Icons.Outlined.PhotoLibrary
         "휴지통" -> Icons.Outlined.RestoreFromTrash
-        "보호 폴더" -> Icons.Outlined.Folder
         "분석 캐시" -> Icons.Outlined.CleaningServices
         "사진 글자 검색 데이터" -> Icons.Outlined.TextFields
         "고객 지원" -> Icons.Outlined.Email

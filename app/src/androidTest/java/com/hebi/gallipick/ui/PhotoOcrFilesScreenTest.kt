@@ -129,7 +129,7 @@ class PhotoOcrFilesScreenTest {
                     ?.isVisible(WindowInsetsCompat.Type.ime()) == false
             }
         }
-        compose.onNodeWithText("글자 분석 완료").assertIsNotEnabled()
+        compose.onNodeWithText("글자 분석 완료").assertHasNoClickAction()
         compose.onNodeWithText("사진 다시 분석").assertDoesNotExist()
         compose.onNode(hasContentDescription("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()
         compose.onNode(hasContentDescription("passport.jpg") and hasText("인식된 글자: 서울 여권 증명")).assertExists()
@@ -326,6 +326,37 @@ class PhotoOcrFilesScreenTest {
         compose.runOnIdle { state.value = state.value.copy(access = MediaAccess.NONE) }
         compose.onNodeWithContentDescription("new.jpg").assertDoesNotExist()
         compose.onNodeWithText("미디어 접근이 필요합니다").assertExists()
+    }
+
+    @Test fun pinnedReceiptSearchKeepsScopeUntilTheUserRemovesIt() {
+        val receipt = item("paid", "paid.jpg")
+        val booking = item("reservation", "booking.jpg")
+        val items = listOf(receipt, booking)
+        val source = sampleOcrSource(items.map {
+            PhotoOcrEntry(it.uri, it.fingerprint, it.volumeVersion,
+                if (it == receipt) "카페 승인번호 123" else "카페 예약번호 123", OcrResultStatus.SUCCESS)
+        })
+        val state = AppUiState(access = MediaAccess.FULL, catalogReady = true, items = items)
+        compose.setContent { GalliPickTheme {
+            CompositionLocalProvider(LocalDensity provides Density(.7f)) {
+                Surface(Modifier.requiredSize(400.dp, 780.dp)) {
+                    FilesScreenContent(state, false, {}, {}, {},
+                        FilesScreenActions({ error("Category search changed the saved filter") }, {}, {}, {},
+                            {}, {}, { _, _ -> }, {}, ocrSource = source),
+                        startCategory = SmartCategory.PAYMENT,
+                        categoryFilter = SmartCategory.PAYMENT.searchFilter(MediaFilter()), showSearch = true)
+                }
+            }
+        } }
+        awaitPhoto("paid.jpg")
+        val query = compose.onNodeWithContentDescription("사진 속 글자 검색")
+        query.performTextReplacement("카페 ")
+        query.performImeAction()
+        awaitPhoto("paid.jpg")
+        compose.onNodeWithContentDescription("booking.jpg").assertDoesNotExist()
+        compose.onNodeWithContentDescription("영수증 분류 해제").performClick()
+        awaitPhoto("booking.jpg")
+        query.assertTextContains("카페 ")
     }
 
     private fun awaitPhoto(name: String) {

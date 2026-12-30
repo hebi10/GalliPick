@@ -28,6 +28,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.AppSettings
+import com.hebi.gallipick.data.individualProtection
+import kotlinx.coroutines.flow.Flow
 import com.hebi.gallipick.AppThemeMode
 import com.hebi.gallipick.AppViewModel
 import com.hebi.gallipick.MediaAccess
@@ -77,6 +79,7 @@ internal data class FilesScreenActions(
     val ocrSource: PhotoOcrSource? = null,
     val removeSelected: (Set<String>) -> Unit = { uris -> uris.forEach(toggleSelection) },
     val setFileFolderView: (Boolean) -> Unit = {},
+    val individualProtection: Flow<Set<String>>? = null,
     val setFolderProtection: ((String, Boolean) -> Unit)? = null,
 )
 
@@ -97,6 +100,7 @@ internal fun FilesScreen(
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
     onOpenCart: () -> Unit = {},
     openFilesDirectly: Boolean = false,
+    openFoldersDirectly: Boolean = false,
     startCategory: SmartCategory? = null,
     categoryFilter: MediaFilter? = null,
     returnToCategory: () -> Unit = {},
@@ -107,6 +111,7 @@ internal fun FilesScreen(
         vm::refresh, vm::startOcrIndex, vm::pauseOcrIndex, vm::resumeOcrIndex,
         setFileListView = vm::setFileListView,
         setFileFolderView = vm::setFileFolderView,
+        individualProtection = remember(vm) { vm.repository.individualProtection() },
         setFolderProtection = vm::protectFolder,
         addSelected = vm::addFileSelection,
         removeSelected = vm::removeFileSelection,
@@ -119,6 +124,7 @@ internal fun FilesScreen(
         meteredThumbnailConsent = meteredThumbnailConsent,
         onGalleryVisibilityChange = onGalleryVisibilityChange,
         cart = vm.galleryCart, onOpenCart = onOpenCart, openFilesDirectly = openFilesDirectly,
+        openFoldersDirectly = openFoldersDirectly,
         startCategory = startCategory, categoryFilter = categoryFilter, returnToCategory = returnToCategory)
 }
 
@@ -145,6 +151,7 @@ internal fun FilesScreenContent(
     cart: GalleryCart? = null,
     onOpenCart: () -> Unit = {},
     openFilesDirectly: Boolean = false,
+    openFoldersDirectly: Boolean = false,
     startCategory: SmartCategory? = null,
     categoryFilter: MediaFilter? = null,
     returnToCategory: () -> Unit = {},
@@ -156,39 +163,45 @@ internal fun FilesScreenContent(
     var searchMode by rememberSaveable(startCategory) {
         mutableStateOf(if (startsInOcr) FileSearchMode.OCR else FileSearchMode.FILES)
     }
-    var ocrQuery by rememberSaveable(startCategory) { mutableStateOf(if (startsInOcr) startCategory?.label.orEmpty() else "") }
+    var ocrQuery by rememberSaveable(startCategory) { mutableStateOf("") }
+    var keepCategory by rememberSaveable(startCategory) { mutableStateOf(startCategory != null) }
+    val pinnedCategory = startCategory?.takeIf {
+        keepCategory && it.requiresOcr == (searchMode == FileSearchMode.OCR)
+    }
+    val temporaryScope = startCategory != null || openFoldersDirectly
     var ocrFilter by rememberSaveable(startCategory, stateSaver = fileFilterSaver) {
         mutableStateOf(categoryFilter?.copy(query = "") ?: MediaFilter())
     }
-    var categoryScope by rememberSaveable(startCategory, stateSaver = fileFilterSaver) {
-        mutableStateOf(if (startsInOcr) MediaFilter(kind = MediaKind.PHOTO, deviceOnly = true)
-            else categoryFilter ?: MediaFilter())
+    var visitFilter by rememberSaveable(startCategory, openFoldersDirectly, stateSaver = fileFilterSaver) {
+        mutableStateOf(categoryFilter?.copy(query = "") ?: MediaFilter())
     }
     // Deep links should open their requested files without changing the user's preferred view.
-    var folderView by rememberSaveable(openedFromCloudLibrary, openFilesDirectly) {
-        mutableStateOf(state.fileFolderView && !openFilesDirectly && !openedFromCloudLibrary && resumeDetailVersion == null)
+    var folderView by rememberSaveable(openedFromCloudLibrary, openFilesDirectly, openFoldersDirectly) {
+        mutableStateOf((openFoldersDirectly || state.fileFolderView) && !openFilesDirectly &&
+            startCategory == null && !openedFromCloudLibrary && resumeDetailVersion == null)
     }
-    var openedFolder by rememberSaveable(openedFromCloudLibrary, openFilesDirectly, stateSaver = FileFolderKeySaver) {
+    var openedFolder by rememberSaveable(openedFromCloudLibrary, openFilesDirectly, openFoldersDirectly,
+        stateSaver = FileFolderKeySaver) {
         mutableStateOf<FileFolderKey?>(null)
     }
     var folderOrder by rememberSaveable { mutableStateOf(FileFolderOrder.RECENT) }
     val browsingFolders = folderView && searchMode == FileSearchMode.FILES
     val showFolders = browsingFolders && openedFolder == null
-    var requestedSource by rememberSaveable(openedFromCloudLibrary, startCategory) {
+    var requestedSource by rememberSaveable(openedFromCloudLibrary, startCategory, openFoldersDirectly) {
         mutableStateOf(when {
             openedFromCloudLibrary -> GallerySourceFilter.CLOUD
-            startCategory != null || state.filter.deviceOnly -> GallerySourceFilter.DEVICE
+            temporaryScope || state.filter.deviceOnly -> GallerySourceFilter.DEVICE
             else -> GallerySourceFilter.ALL
         })
     }
-    val sourceFilter = if (browsingFolders) GallerySourceFilter.DEVICE else requestedSource
+    val sourceFilter = if (browsingFolders || pinnedCategory != null) GallerySourceFilter.DEVICE else requestedSource
     var libraryFilter by rememberSaveable(openedFromCloudLibrary, cloudFiles.accountUid, stateSaver = fileFilterSaver) {
         mutableStateOf(MediaFilter())
     }
     val useLibraryFilter = openedFromCloudLibrary && sourceFilter == GallerySourceFilter.CLOUD
     val filesFilter = when {
         useLibraryFilter -> libraryFilter
-        startCategory != null -> categoryScope
+        temporaryScope -> visitFilter
         else -> state.filter
     }
     val activeFilter = if (searchMode == FileSearchMode.OCR) ocrFilter else filesFilter
@@ -205,7 +218,7 @@ internal fun FilesScreenContent(
             }
             when {
                 searchMode == FileSearchMode.OCR -> ocrFilter = filter
-                startCategory != null -> categoryScope = filter
+                temporaryScope -> visitFilter = filter
                 filter.deviceOnly -> {
                     requestedSource = GallerySourceFilter.DEVICE
                     actions.setFilter(filter)
@@ -250,7 +263,6 @@ internal fun FilesScreenContent(
         pendingCloudSource = false
         openFolder(null)
         folderView = enabled
-        actions.setFileFolderView(enabled)
     }
     val changeSource: (GallerySourceFilter) -> Unit = { option ->
         pendingCloudSource = false
@@ -277,6 +289,7 @@ internal fun FilesScreenContent(
         if (pendingCloudSource && !cloudFiles.checkingCatalogAccess) switchLocation(GallerySourceFilter.CLOUD)
     }
     val clearConditions = {
+        keepCategory = false
         updateFilter(MediaFilter())
         if (searchMode == FileSearchMode.OCR) {
             ocrQuery = ""
@@ -317,7 +330,17 @@ internal fun FilesScreenContent(
     val catalogVisible = !state.loading && state.catalogError == null && state.access != MediaAccess.NONE
     val deviceCatalogPending = state.access != MediaAccess.NONE && state.catalogError == null &&
         (state.loading || (!state.catalogReady && state.items.isEmpty()))
-    val visibleItems = if (catalogVisible) state.items else emptyList()
+    val verifySearchProtection = searchMode == FileSearchMode.OCR || startCategory != null
+    val visibleItems = remember(catalogVisible, state.items, state.protectedFolders, verifySearchProtection) {
+        when {
+            !catalogVisible -> emptyList()
+            !verifySearchProtection || state.protectedFolders.isEmpty() -> state.items
+            // Folder rules and the merged catalog can update on different frames.
+            else -> state.items.map {
+                if (!it.isProtected && it.hasFolderProtection(state.protectedFolders)) it.copy(isProtected = true) else it
+            }
+        }
+    }
     LaunchedEffect(resumeDetailVersion, catalogVisible, state.catalogReady) {
         if (resumeDetailVersion != null && catalogVisible && state.catalogReady) {
             detailVersion = resumeDetailVersion.takeIf { version -> visibleItems.any { it.matchesDetailVersion(version) } }
@@ -331,23 +354,22 @@ internal fun FilesScreenContent(
     }
     val ocr = if (showOcrIndex && actions.ocrSource != null)
         rememberPhotoOcrSearch(actions.ocrSource, visibleItems, activeFilter, state.ocrScan.phase, ocrQuery,
-            category = startCategory?.takeIf { it.requiresOcr && ocrQuery == it.label }, folder = textFolder)
+            category = pinnedCategory, folder = textFolder)
     else null
     val ocrRows = ocr?.results?.entries.orEmpty()
-    // Keep the temporary classification scope separate from the saved default file filter.
-    val categoryRows = if (startCategory != null && searchMode == FileSearchMode.FILES && catalogVisible) {
-        val rows = remember(visibleItems, activeFilter, startCategory) { mutableStateOf<List<MediaItem>?>(null) }
+    // Folder shortcuts and classification sessions never replace the persisted file filter.
+    val visitRows = if (temporaryScope && searchMode == FileSearchMode.FILES && catalogVisible) {
+        val rows = remember(visibleItems, activeFilter, pinnedCategory) { mutableStateOf<List<MediaItem>?>(null) }
         LaunchedEffect(rows) {
             rows.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                if (!startCategory.requiresOcr && activeFilter.query == startCategory.label)
-                    startCategory.metadataFiles(visibleItems, activeFilter)
-                else MediaQuery.apply(visibleItems, activeFilter)
+                if (pinnedCategory == null) MediaQuery.apply(visibleItems.filterNot { it.isTrashed }, activeFilter)
+                else pinnedCategory.metadataFiles(visibleItems, activeFilter).filter(MediaQuery.predicate(activeFilter))
             }
         }
         rows.value
     } else null
-    val deviceRows = if (startCategory == null) state.filtered else categoryRows.orEmpty()
-    val localPending = if (startCategory == null) state.filterPending else categoryRows == null
+    val deviceRows = if (temporaryScope) visitRows.orEmpty() else state.filtered
+    val localPending = if (temporaryScope) visitRows == null else state.filterPending
     val folderIndex = if (browsingFolders && catalogVisible && state.catalogReady && !localPending) {
         rememberFileFolderIndex(visibleItems, deviceRows, state.protectedFolders)
     } else null
@@ -474,7 +496,7 @@ internal fun FilesScreenContent(
         }
     }
     val dragSelectionSession = Triple(
-        Triple(activeFilter, searchMode, ocrQuery),
+        Triple(activeFilter, searchMode, ocrQuery) to pinnedCategory,
         Triple(sourceFilter, cloudFiles.accountUid, state.access),
         useUnified to (browsingFolders to openedFolder),
     )
@@ -543,7 +565,7 @@ internal fun FilesScreenContent(
             }
             ScrollAwayHeaderLayout(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                resetKey = (Triple(activeFilter, searchMode, ocrQuery) to showSearch) to
+                resetKey = (Triple(activeFilter, searchMode, ocrQuery) to showSearch to pinnedCategory) to
                     Triple(state.catalogError != null || state.access == MediaAccess.NONE,
                         sourceFilter, cloudFiles.accountUid) to (browsingFolders to openedFolder),
                 header = {
@@ -552,19 +574,22 @@ internal fun FilesScreenContent(
                             val protectedCount = remember(filtered, state.protectedFolders) {
                                 filtered.count { !SimilarPhotoReviewPolicy.allowed(it, state.protectedFolders) }
                             }
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                IconAction("생활 자료 분류로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack,
-                                    onClick = returnToCategory)
-                                Text(if (resultsPending || !catalogVisible) "기기 파일 확인 중" else
-                                    "전체 ${filtered.size}개 · 보호·즐겨찾기 ${protectedCount}개는 정리에서 제외",
-                                    Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.bodySmall)
+                            CategorySearchSummary(
+                                pinnedCategory, activeFilter,
+                                if (resultsPending || !catalogVisible || ocr?.failed == true) null else filtered.size,
+                                protectedCount, returnToCategory,
+                            ) {
+                                clearSelection()
+                                keepCategory = false
                             }
                         }
                         if (folderAvailable || browsingFolders &&
                             (showFolders || openedFolder?.let { folderIndex?.contains(it) } == true)) {
                             FolderLocation(openedFolder, folderIndex?.let { folders.size },
                                 onBack = backToFolders, onExit = { changeFolderView(false) },
-                                protectedFolders = state.protectedFolders,
+                                protectedFolders = state.protectedFolders, items = visibleItems,
+                                individualProtection = actions.individualProtection,
+                                defaultFolders = state.fileFolderView, setDefaultFolders = actions.setFileFolderView,
                                 setProtection = actions.setFolderProtection?.let { protect ->
                                     { path, enabled ->
                                         clearSelection()
@@ -593,7 +618,7 @@ internal fun FilesScreenContent(
                                     ocrQuery = query
                                 }
                             },
-                            sourceFilter = sourceFilter, showSourceFilter = cloudFiles.enabled,
+                            sourceFilter = sourceFilter, showSourceFilter = cloudFiles.enabled && pinnedCategory == null,
                             onSourceFilterChange = switchLocation,
                             onClearConditions = clearConditions,
                             folderView = browsingFolders, onFolderViewChange = changeFolderView,
@@ -670,7 +695,7 @@ internal fun FilesScreenContent(
                                     availableBodyHeight * .60f,
                                 )
                                 Box(
-                                    Modifier.fillMaxWidth().height(panelHeight)
+                                    Modifier.fillMaxWidth().heightIn(max = panelHeight)
                                         .verticalScroll(rememberScrollState()),
                                 ) {
                                     PhotoOcrIndexPanel(
@@ -844,7 +869,7 @@ internal fun FilesScreenContent(
                                 showFolders -> FileFolderBrowser(
                                     folders, gridView, folderGrid, { openFolder(it) }, Modifier.weight(1f), state.protectedFolders,
                                 )
-                                searchMode == FileSearchMode.OCR && ocrQuery.isBlank() ->
+                                searchMode == FileSearchMode.OCR && ocrQuery.isBlank() && pinnedCategory == null ->
                                     Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                                         EmptyState("검색어를 입력해 주세요",
                                             "사진 속 글자 모드입니다. 분석을 마친 사진에서 한국어·영문 단어를 검색합니다.",
@@ -1077,7 +1102,7 @@ internal fun FilesScreenContent(
         if (showFilter) FilterDialog(activeFilter, visibleItems, {
             updateFilter(MediaFilterActions.sort(it, it.sortField, it.sortDirection)); showFilter = false
         }, { showFilter = false }, cloudItems = if (searchMode == FileSearchMode.FILES) cloudFiles.snapshot?.originals.orEmpty() else emptyList(),
-            sourceFilter = sourceFilter.takeIf { cloudFiles.enabled && searchMode == FileSearchMode.FILES },
+            sourceFilter = sourceFilter.takeIf { cloudFiles.enabled && searchMode == FileSearchMode.FILES && pinnedCategory == null },
             onSourceFilterChange = changeSource, searchMode = searchMode, presets = state.presets,
             onRequestCloudSubscription = if (cloudFiles.canOpenCatalog) null else {
                 {
@@ -1091,7 +1116,7 @@ internal fun FilesScreenContent(
                 current != null -> actions.savePresetForFilter(name, filesFilter.copy(
                     folder = current.path.ifEmpty { "/" }, volume = current.volume, deviceOnly = true,
                 ))
-                useLibraryFilter -> actions.savePresetForFilter(name, filesFilter)
+                useLibraryFilter || temporaryScope -> actions.savePresetForFilter(name, filesFilter)
                 else -> actions.savePreset(name)
             }
             showSave = false
@@ -1158,6 +1183,39 @@ internal fun FilesScreenContent(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategorySearchSummary(
+    category: SmartCategory?, filter: MediaFilter, total: Int?, excluded: Int,
+    onBack: () -> Unit, removeCategory: () -> Unit,
+) {
+    val unit = if (category == SmartCategory.MESSENGER || filter.kind != MediaKind.PHOTO) "개" else "장"
+    val scope = remember(filter) {
+        listOfNotNull(
+            filter.fromDateMs?.let { dateLabel(it).substringBefore(" ") +
+                (filter.toDateMs?.let { end -> " – " + dateLabel(end).substringBefore(" ") } ?: " 이후") },
+            if (filter.category == CleanupCategory.SCREENSHOT) "스크린샷" else null,
+        ).joinToString(" · ")
+    }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        IconAction("생활 자료 분류로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack)
+        if (category != null) {
+            InputChip(
+                selected = true, onClick = removeCategory,
+                label = { Text(category.shortTitle) },
+                trailingIcon = { GalliIcon(Icons.Outlined.Close, null, Modifier.size(18.dp)) },
+                modifier = Modifier.semantics { contentDescription = "${category.shortTitle} 분류 해제" },
+            )
+        }
+        if (total != null) Text("전체 $total$unit", style = MaterialTheme.typography.titleMedium)
+        if (excluded > 0 && total != null) {
+            Text("보호·즐겨찾기 $excluded$unit 제외", color = Primary, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (scope.isNotEmpty()) Text(scope, color = Muted, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

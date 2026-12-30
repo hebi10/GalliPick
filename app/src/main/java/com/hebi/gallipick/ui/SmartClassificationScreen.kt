@@ -199,7 +199,7 @@ internal fun SmartClassificationResults(
     }
 }
 
-private val SmartCategory.shortTitle: String
+internal val SmartCategory.shortTitle: String
     get() = when (this) {
         SmartCategory.PAYMENT -> "영수증"
         SmartCategory.COUPON -> "쿠폰"
@@ -295,6 +295,11 @@ private fun SmartScopeOverview(
             val status = when {
                 category.requiresOcr && summary.indexed == 0 && summary.failures > 0 -> "읽기 실패"
                 category.requiresOcr && summary.indexed == 0 && summary.pendingCount > 0 -> "미분석"
+                category.requiresOcr && summary.total == 0 -> "분석 대상 없음"
+                matches.total != matches.eligible.size -> {
+                    val unit = if (category == SmartCategory.MESSENGER) "개" else "장"
+                    "정리 ${matches.eligible.size}$unit · 검색 ${matches.total}$unit"
+                }
                 category == SmartCategory.MESSENGER -> "${matches.eligible.size}개"
                 else -> "${matches.eligible.size}장"
             }
@@ -302,8 +307,12 @@ private fun SmartScopeOverview(
                 .plainClick { onSelect(category) }.padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GalliIcon(icon, null, Modifier.size(24.dp), Primary)
-                Text(category.shortTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text(status, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                val explain = matches.total != matches.eligible.size
+                Column(Modifier.weight(1f)) {
+                    Text(category.shortTitle, style = MaterialTheme.typography.titleMedium)
+                    if (explain) Text(status, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (!explain) Text(status, color = Muted, style = MaterialTheme.typography.bodyMedium)
                 GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))
             }
         }
@@ -325,7 +334,10 @@ private fun SmartScopeOverview(
                 Text("이 범위에서 찾지 못했어요.", style = MaterialTheme.typography.bodyMedium)
             }
         }
-        if (!showPanelFirst) item("index") { ocrPanel() }
+        if (!showPanelFirst && (summary.pendingCount > 0 || summary.failures > 0 || summary.total == 0 ||
+            period != SmartPeriod.ALL || type != SmartType.ALL)) {
+            item("index") { ocrPanel() }
+        }
     }
     if (choosing) {
         AlertDialog(
