@@ -48,6 +48,8 @@ data class AppUiState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val fileGridColumns: Int? = null,
     val fileListView: Boolean = false,
+    val homePreviewHidden: Boolean = false,
+    val hasReviewedMedia: Boolean = false,
     val secretCloudVisible: Boolean = false,
     val catalogReady: Boolean = false,
     val filterPending: Boolean = false,
@@ -74,6 +76,7 @@ class AppViewModel(
         filter = settings.loadFilter(), presets = settings.loadPresets(), themeMode = settings.loadThemeMode(),
         fileGridColumns = settings.loadFileGridColumns(), fileListView = settings.loadFileListView(),
         secretCloudVisible = settings.loadSecretCloudVisible(),
+        homePreviewHidden = settings.homePreviewHidden(), hasReviewedMedia = settings.hasReviewedMedia(),
     ))
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
     internal val galleryCart = com.hebi.gallipick.ui.GalleryCart()
@@ -361,6 +364,17 @@ class AppViewModel(
         _ui.update { it.copy(fileGridColumns = columns) }
     }
 
+    fun setHomePreviewHidden(hidden: Boolean) {
+        settings.saveHomePreviewHidden(hidden)
+        _ui.update { it.copy(homePreviewHidden = hidden) }
+    }
+
+    internal fun noteMediaReview() {
+        if (_ui.value.hasReviewedMedia) return
+        settings.noteMediaReview()
+        _ui.update { it.copy(hasReviewedMedia = true) }
+    }
+
     fun setFileListView(listView: Boolean) {
         settings.saveFileListView(listView)
         _ui.update { it.copy(fileListView = listView) }
@@ -560,6 +574,7 @@ class AppViewModel(
                 groupId, uri, item.fingerprint, item.volumeVersion,
                 choice, System.currentTimeMillis(),
             ))
+            noteMediaReview()
         }
     }
 

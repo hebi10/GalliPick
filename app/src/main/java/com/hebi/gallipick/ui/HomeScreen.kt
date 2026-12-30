@@ -21,6 +21,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,8 +74,7 @@ import com.hebi.gallipick.domain.SortField
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-// The home tab only needs aggregates and a shortcut filter. Never retain the review
-// lists, item paths, or the StorageOverview itself in the tab's saved state.
+// Project on a background dispatcher. Never put catalog data in saved instance state.
 internal class HomeOverview(source: StorageOverview) {
     val usage = source.usage
     val bytes = usage.fold(0L) { sum, row -> sum + row.bytes.coerceAtMost(Long.MAX_VALUE - sum) }
@@ -85,6 +86,14 @@ internal class HomeOverview(source: StorageOverview) {
     } / total else null
     fun share(row: MediaUsage): String? = if (total > 0) galleryPercent(row.bytes / total) else null
     val hasLargeVideo = source.hasLargeVideo
+    val firstVideo = source.eligible.asSequence().filter { it.kind == MediaKind.VIDEO }
+        .minWithOrNull(compareByDescending<com.hebi.gallipick.domain.MediaItem> { it.sizeBytes }.thenBy { it.uri })
+    val photoCount = usage.filter { it.kind == MediaKind.PHOTO }.sumOf { it.count }
+    val shortCount = source.eligible.count { it.kind == MediaKind.PHOTO }.coerceAtMost(20)
+    val hasEqualSize = run {
+        val sizes = hashSetOf<Long>()
+        source.eligible.any { it.sizeBytes > 0L && !sizes.add(it.sizeBytes) }
+    }
     val hasDuplicateGroups = source.hasDuplicateGroups
     val scanCount = source.scanCopies.size
     val scanBytes = source.scanBytes
@@ -114,76 +123,136 @@ internal fun HomeScreen(
     onRefresh: () -> Unit = {},
     onLargeVideos: () -> Unit = {},
     storageLoad: OverviewResult<HomeOverview> = rememberOverviewResult(state, active = true, project = ::HomeOverview),
+    onReview: (HomeRecommendation) -> Unit = { resumeReview?.invoke() },
+    onAnalyze: () -> Unit = cleanup,
+    onSwipe: () -> Unit = cleanup,
+    onFolders: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
+    extra: @Composable () -> Unit = {},
 ) {
+    var later by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val storage = storageLoad.value.takeIf { state.access != MediaAccess.NONE && state.catalogReady &&
+        !state.loading && state.catalogError == null }
+    val recommendation = remember(storage, state.access, state.catalogReady, state.loading, state.catalogError,
+        state.scan.phase, state.photoAnalysis.phase, state.storageTight(), state.reviewEntries) {
+        homeRecommendation(state, storage)
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val windowWidth = maxWidth
-        val tabletLayout = maxWidth >= 940.dp * fontScale
-        val wide = maxWidth >= 720.dp * fontScale
-        val twoColumns = maxWidth >= 330.dp * fontScale
-        val catalogReady = state.catalogAvailability == MediaCatalogAvailability.READY
-        val storage = storageLoad.value.takeIf { catalogReady }
-        val waiting = state.catalogAvailability == MediaCatalogAvailability.LOADING ||
-            (catalogReady && state.items.isNotEmpty() && storage == null && !storageLoad.failed)
-        val compact = maxHeight < 520.dp * fontScale || maxWidth < 340.dp * fontScale
-        val nextAction = if (catalogReady && storageLoad.failed) {
-            HomeAction("정리 후보를 확인하지 못했어요", "다시 시도", storageLoad.retry, scene = GalliScene.ERROR)
-        } else homeAction(state, storage, requestAccess, openPermissionSettings, onRefresh,
-            duplicates, onLargeVideos, browse)
-        val mainCards: @Composable () -> Unit = {
-            HomeStorageSummary(state, storage, cloudStorage, requestAccess)
-            HomeWelcome(nextAction, compact, windowWidth)
+        val wide = maxWidth >= 740.dp * fontScale
+        val compact = maxHeight < 510.dp * fontScale || maxWidth < 340.dp * fontScale
+        val first = recommendation.task == HomeTask.ACCESS && !later && openPermissionSettings == null
+        val waiting = recommendation.task == HomeTask.READ
+        val action = if (storageLoad.failed && state.catalogReady && !state.loading) {
+            HomeAction("정리 후보를 확인하지 못했어요", "다시 시도", storageLoad.retry)
+        } else homeAction(state, recommendation, storage, requestAccess, openPermissionSettings, onRefresh,
+            duplicates, onLargeVideos, browse, onAnalyze, onReview)
+        val primary: @Composable ColumnScope.() -> Unit = {
+            HomeFeature(state, action, recommendation, windowWidth, onSettings, onRefresh)
         }
-        val details: @Composable (Modifier) -> Unit = { modifier ->
-            HomeStorageDetails(storage, waiting, browse, windowWidth, modifier)
+        val secondary: @Composable ColumnScope.() -> Unit = {
+            if (storage != null && storage.shortCount > 0) {
+                HomeLink("오늘 ${storage.shortCount}장 고르기", Icons.Outlined.PhotoLibrary, onSwipe)
+            }
+            onFolders?.let { HomeLink("폴더별로 보기", Icons.Outlined.Folder, it) }
+            HomeLink("모든 정리 도구", Icons.Outlined.GridView, cleanup)
+            if (state.access == MediaAccess.PARTIAL && !expanded && !waiting && recommendation.task != HomeTask.EMPTY) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("허용한 사진과 영상만 표시해요", Modifier.weight(1f), color = Muted,
+                        style = MaterialTheme.typography.bodySmall)
+                    TextAction("접근 변경", openPermissionSettings ?: requestAccess)
+                }
+            }
+            extra()
+            HomeRecentActivity(state, openHistory, openTrash, resumeReview, windowWidth)
         }
         Column(
             Modifier.align(Alignment.TopCenter).fillMaxHeight()
-                .widthIn(max = 1220.dp).fillMaxWidth()
+                .widthIn(max = if (wide && !first) 1100.dp else 620.dp).fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                // The fixed banner and navigation are already outside the scrolling viewport.
-                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
+                .padding(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (tabletLayout) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(
-                        Modifier.weight(1.1f),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        mainCards()
-                        details(Modifier)
-                    }
-                    HomeQuickActions(
-                        browse, duplicates, Modifier.weight(1f),
-                        twoColumns = true, tabletTiles = true,
-                    )
+            if (first) {
+                Column(Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    GalliIllustration(GalliScene.WELCOME, Modifier.size(if (compact) 116.dp else 196.dp))
+                    Text("어떤 사진을 남길까요?", color = Ink, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { heading() })
+                    Text("선택한 사진과 영상을 이 기기에서 비교해요.\n휴지통으로 옮기기 전에 꼭 물어봐요.",
+                        style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = Muted)
+                    Spacer(Modifier.height(if (compact) 0.dp else 12.dp))
+                    ActionButton("사진과 영상 선택", { later = true; requestAccess() },
+                        Modifier.fillMaxWidth().heightIn(min = 54.dp), filled = true,
+                        labelStyle = MaterialTheme.typography.titleMedium)
+                    TextAction("나중에", { later = true }, Modifier.fillMaxWidth())
                 }
             } else {
-                mainCards()
+                val measured = state.totalStorageBytes > 0 && state.freeStorageBytes in 0..state.totalStorageBytes
+                val free = if (measured) "남은 공간 ${bytesLabel(state.freeStorageBytes)}" else "저장공간 상세"
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .semantics { role = Role.Button; contentDescription = "저장공간 상세 보기"; stateDescription = if (expanded) "펼침" else "접힘" }
+                    .plainClick { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val tone = if (state.storageTight()) GalliTone.Caution.colors.accent else Muted
+                    GalliIcon(Icons.Outlined.Storage, null, Modifier.size(19.dp), tint = tone)
+                    Text(free, Modifier.weight(1f), color = tone, style = MaterialTheme.typography.bodyMedium)
+                    GalliIcon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = tone)
+                }
+                if (expanded) {
+                    HomeStorageSummary(state, storage, cloudStorage, requestAccess)
+                    HomeStorageDetails(storage, waiting, browse, windowWidth, Modifier)
+                    if (storage != null) {
+                        when (state.scan.phase) {
+                            ScanPhase.FAILED -> {
+                                Text("중복 검사를 마치지 못했어요", color = Ink)
+                                if (state.scan.message.isNotBlank()) Text(state.scan.message, color = Muted)
+                                TextAction("다시 시도", duplicates)
+                            }
+                            ScanPhase.COMPLETE -> when {
+                                state.scan.skipped > 0 -> {
+                                    Text("읽지 못한 파일 ${state.scan.skipped}개", color = Muted)
+                                    TextAction("결과 확인", duplicates)
+                                }
+                                storage.scanCount > 0 -> Unit
+                                storage.hasDuplicateGroups -> Text("보호된 중복 사본은 제외했어요", color = Muted)
+                                state.access == MediaAccess.PARTIAL -> Text("허용한 파일 중에 중복이 없어요", color = Muted)
+                                else -> Text("중복 파일이 없어요", color = Muted)
+                            }
+                            else -> Unit
+                        }
+                    }
+                    HomeQuickActions(browse, duplicates, twoColumns = windowWidth >= 360.dp * fontScale, tabletTiles = wide)
+                }
                 if (wide) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        details(Modifier.weight(1f))
-                        HomeQuickActions(browse, duplicates, Modifier.weight(1f), twoColumns = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column(Modifier.weight(1.15f), content = primary)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), content = secondary)
                     }
                 } else {
-                    details(Modifier)
-                    HomeQuickActions(browse, duplicates, twoColumns = twoColumns)
+                    primary()
+                    secondary()
+                }
+                if (openAdRemoval != null && state.hasReviewedMedia) {
+                    CloudActionGroup(CloudRoute.BILLING_SIGN_IN) { openAdRemoval() }
                 }
             }
-            HomeRecentActivity(state, openHistory, openTrash, resumeReview, windowWidth)
-            if (openAdRemoval != null) {
-                CloudActionGroup(CloudRoute.BILLING_SIGN_IN) { openAdRemoval() }
-            }
         }
+    }
+}
+
+@Composable
+private fun HomeLink(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).galliCardSurface()
+        .semantics { role = Role.Button }.plainClick(action = open).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        GalliIcon(icon, null, Modifier.size(22.dp), tint = Primary)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Ink)
+        GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = Muted)
     }
 }
 
@@ -275,21 +344,16 @@ private fun HomeRecentActivity(
     }
 }
 
-private const val SCAN_INTRO = "같은 사진과 동영상을 찾아요"
-
 private data class HomeAction(
     val title: String,
     val label: String? = null,
     val open: () -> Unit = {},
     val detail: String? = null,
-    val scene: GalliScene = GalliScene.ORGANIZE,
 )
-
-private fun AppUiState.hasEmptyGallery(overview: HomeOverview?) =
-    catalogAvailability == MediaCatalogAvailability.READY && (items.isEmpty() || overview?.usage?.isEmpty() == true)
 
 private fun homeAction(
     state: AppUiState,
+    pick: HomeRecommendation,
     overview: HomeOverview?,
     requestAccess: () -> Unit,
     openPermissionSettings: (() -> Unit)?,
@@ -297,100 +361,93 @@ private fun homeAction(
     duplicates: () -> Unit,
     onLargeVideos: () -> Unit,
     browse: (MediaFilter) -> Unit,
-): HomeAction {
-    when (state.catalogAvailability) {
-        MediaCatalogAvailability.PERMISSION_REQUIRED -> return HomeAction(
-            "사진·동영상 접근이 필요합니다",
-            if (openPermissionSettings == null) "사진·동영상 선택" else "앱 권한 설정",
-            openPermissionSettings ?: requestAccess,
-            "허용한 사진과 동영상만 표시해요. 파일을 옮길 때는 Android에서 다시 확인해요.",
-            GalliScene.PROTECT,
-        )
-        MediaCatalogAvailability.LOADING -> return HomeAction("사진·동영상 목록 확인 중", scene = GalliScene.SEARCH)
-        MediaCatalogAvailability.ERROR -> return HomeAction(
-            "파일 목록을 확인하지 못했어요", "다시 시도", onRefresh,
-            "다시 시도하면 기기에서 목록을 새로 읽어요.", GalliScene.ERROR,
-        )
-        MediaCatalogAvailability.READY -> Unit
+    onAnalyze: () -> Unit,
+    onReview: (HomeRecommendation) -> Unit,
+): HomeAction = when (pick.task) {
+    HomeTask.ACCESS -> HomeAction("사진과 영상을 선택하면 여기에서 비교할 수 있어요.",
+        if (openPermissionSettings == null) "사진과 영상 선택" else "앱 권한 설정",
+        openPermissionSettings ?: requestAccess)
+    HomeTask.READ -> HomeAction("선택한 항목을 확인하고 있어요.")
+    HomeTask.RETRY -> HomeAction("파일 목록을 확인하지 못했어요", "다시 시도", onRefresh,
+        "접근 권한과 저장소를 확인해 주세요.")
+    HomeTask.EMPTY -> if (state.access == MediaAccess.PARTIAL) HomeAction(
+        "지금 볼 수 있는 사진과 영상이 없어요.", "다시 선택", requestAccess)
+        else HomeAction("기기에 사진·영상이 없어요", "목록 새로고침", onRefresh)
+    HomeTask.SCAN -> if (state.scan.phase == ScanPhase.PAUSED)
+        HomeAction("검사를 잠시 멈췄어요.", "이어서 검사", duplicates, state.scan.message.ifBlank { null })
+        else HomeAction("같은 파일을 찾고 있어요.", "진행 보기", duplicates,
+            state.scan.total.takeIf { it > 0 }?.let { "${state.scan.completed} / ${it}개 확인" })
+    HomeTask.ANALYSIS -> if (state.photoAnalysis.phase == com.hebi.gallipick.domain.PhotoAnalysisPhase.PAUSED)
+        HomeAction("사진 분석을 잠시 멈췄어요.", "이어서 분석", onAnalyze)
+        else HomeAction("비슷한 사진을 찾고 있어요.", "진행 보기", onAnalyze)
+    HomeTask.RESUME -> HomeAction(if (pick.deferred) "보류한 사진을 이어 볼까요?" else "고르던 사진이 있어요",
+        "이어서 보기", { onReview(pick) }, "${pick.ids.size}묶음 · ${pick.photoCount}장")
+    HomeTask.COPIES -> HomeAction("어디에 남길까요?", "같은 사본 확인", duplicates,
+        "내용이 같은 사본 ${overview?.scanCount}개 · ${bytesLabel(overview?.scanBytes ?: 0L)}")
+    HomeTask.PAIRS -> HomeAction("어떤 사진을 남길까요?", "${pick.ids.size}묶음 비교하기", { onReview(pick) },
+        "비슷한 사진 ${pick.photoCount}장 · 여러 장을 남길 수 있어요.")
+    HomeTask.VIDEO -> {
+        val file = pick.preview.first()
+        HomeAction("큰 영상부터 살펴볼까요?", "시작·중간·끝 보기", onLargeVideos,
+            listOfNotNull(bytesLabel(file.sizeBytes), file.durationMs.takeIf { it > 0 }?.let(::durationLabel)).joinToString(" · "))
     }
-    if (state.hasEmptyGallery(overview)) {
-        return if (state.access == MediaAccess.PARTIAL) {
-            HomeAction("허용된 항목이 없어요", "접근 변경", requestAccess,
-                "갤러리픽에서 볼 사진과 동영상을 선택해 주세요.", GalliScene.EMPTY)
-        } else {
-            HomeAction("기기에 사진·영상이 없어요", "목록 새로고침", onRefresh, scene = GalliScene.EMPTY)
-        }
-    }
-    val scan = state.scan
-    return when (scan.phase) {
-        ScanPhase.IDLE -> HomeAction(SCAN_INTRO, "중복 검사 시작하기", duplicates)
-        ScanPhase.QUEUED, ScanPhase.RUNNING -> {
-            val processed = scan.completed.toLong() + scan.skipped
-            val progress = if (scan.total > 0 && scan.completed >= 0 && scan.skipped >= 0 && processed <= scan.total) {
-                "${scan.total}개 중 ${processed}개 처리"
-            } else null
-            HomeAction(
-                if (scan.phase == ScanPhase.QUEUED) "중복 검사 대기 중" else "중복 검사 중",
-                "진행 보기", duplicates, progress, GalliScene.SEARCH,
-            )
-        }
-        ScanPhase.PAUSED -> HomeAction("중복 검사 일시정지", "이어서 검사", duplicates,
-            scan.message.takeIf { it.isNotBlank() }, GalliScene.SEARCH)
-        ScanPhase.FAILED -> HomeAction("중복 검사를 마치지 못했어요", "다시 시도", duplicates,
-            scan.message.ifBlank { "검사 화면에서 다시 시도할 수 있어요." }, GalliScene.ERROR)
-        ScanPhase.COMPLETE -> {
-            if (overview == null) return HomeAction("중복 사본 확인 중", scene = GalliScene.SEARCH)
-            val count = overview.scanCount
-            val skipped = if (scan.skipped > 0) "읽지 못한 파일 ${scan.skipped}개" else null
-            when {
-                count > 0 -> HomeAction("중복 사본 ${count}개 · ${bytesLabel(overview.scanBytes)}",
-                    "후보 ${count}개 검토", duplicates, skipped, GalliScene.COMPLETE)
-                skipped != null -> HomeAction(skipped, "결과 확인", duplicates,
-                    "일부 파일은 중복 여부를 확인하지 못했어요.", GalliScene.SEARCH)
-                else -> {
-                    val title = when {
-                        overview.hasDuplicateGroups -> "보호된 중복 사본은 제외했어요"
-                        state.access == MediaAccess.PARTIAL -> "허용한 파일 중에 중복이 없어요"
-                        else -> "중복 파일이 없어요"
+    HomeTask.CHECK -> HomeAction("같은 크기의 파일이 있어요.\n내용까지 확인할까요?", "검사 범위 확인", duplicates)
+    HomeTask.FIND -> HomeAction("비슷한 순간을 나란히 볼까요?", "비슷한 사진 찾기", onAnalyze,
+        "허용된 사진 ${overview?.photoCount}장 중 분석 범위를 먼저 확인해요.")
+    HomeTask.BROWSE -> HomeAction("지금 확인할 항목이 없어요.", "파일 둘러보기",
+        { browse(MediaFilter(deviceOnly = true)) })
+}
+
+@Composable
+private fun HomeFeature(
+    state: AppUiState,
+    action: HomeAction,
+    pick: HomeRecommendation,
+    width: Dp,
+    onSettings: (() -> Unit)?,
+    onRefresh: () -> Unit,
+) {
+    var once by remember(pick, state.homePreviewHidden) { mutableStateOf(false) }
+    val hidden = state.homePreviewHidden && !once
+    var delayed by remember(pick.task) { mutableStateOf(false) }
+    if (action.label == null) LaunchedEffect(Unit) { delay(8000); delayed = true }
+    Column(Modifier.fillMaxWidth().keepHomeHeight(action.label == null, width),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(action.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+            color = Ink, modifier = Modifier.semantics { heading() })
+        if (pick.preview.isNotEmpty()) {
+            if (hidden) {
+                Column(Modifier.fillMaxWidth().background(Panel, MaterialTheme.shapes.medium).padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    GalliIcon(Icons.Outlined.VisibilityOff, null, tint = Muted)
+                    Text("미리보기를 가렸어요.", style = MaterialTheme.typography.bodyMedium, color = Muted)
+                    TextAction("이번에 보기", { once = true })
+                    onSettings?.let { TextAction("설정에서 변경", it) }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pick.preview.forEachIndexed { index, item ->
+                        val video = item.kind == MediaKind.VIDEO
+                        MediaThumbnail(item, Modifier.weight(1f).aspectRatio(if (video) 1.78f else .86f).background(Panel),
+                            contentDescription = if (video) "추천 영상 미리보기" else "비교할 사진 ${index + 1}")
                     }
-                    val scene = if (overview.hasDuplicateGroups) GalliScene.PROTECT else GalliScene.COMPLETE
-                    if (overview.hasLargeVideo) HomeAction(title, "큰 동영상 검토", onLargeVideos, scene = scene)
-                    else HomeAction(title, "파일 둘러보기", { browse(MediaFilter(deviceOnly = true)) }, scene = scene)
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun HomeWelcome(action: HomeAction, compact: Boolean, windowWidth: Dp) {
-    val headingStyle = MaterialTheme.typography.titleSmall
-    GalliCard(Modifier.fillMaxWidth().keepHomeHeight(action.label == null, windowWidth)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            GalliIllustration(action.scene, Modifier.size(if (compact) 48.dp else 72.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(action.title, style = headingStyle, color = Ink, modifier = Modifier.fillMaxWidth()
-                    .reserveHomeText(SCAN_INTRO, headingStyle).semantics { heading() })
-                if (!compact) HomeActionButton(action)
-            }
+        if ((!hidden || pick.preview.isEmpty()) && action.detail != null) {
+            Text(action.detail, style = MaterialTheme.typography.bodyLarge, color = Muted)
         }
-        action.detail?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.fillMaxWidth())
+        if (action.label != null) {
+            ActionButton(action.label, action.open, Modifier.fillMaxWidth().heightIn(min = 54.dp), filled = true,
+                labelStyle = MaterialTheme.typography.titleMedium)
+        } else {
+            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = Primary, trackColor = Panel)
+            if (delayed) TextAction("다시 시도", onRefresh)
         }
-        if (compact) HomeActionButton(action)
-    }
-}
-
-@Composable
-private fun HomeActionButton(action: HomeAction) {
-    val labelStyle = MaterialTheme.typography.titleSmall
-    if (action.label != null) {
-        ActionButton(action.label, action.open, Modifier.fillMaxWidth(), filled = true, labelStyle = labelStyle)
-    } else {
-        Spacer(Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
-            .background(Panel, MaterialTheme.shapes.small).padding(horizontal = 15.dp, vertical = 11.dp)
-            .reserveHomeText("중복 검사 시작하기", labelStyle))
+        if ((pick.task == HomeTask.EMPTY || pick.task == HomeTask.ACCESS) && onSettings != null) {
+            TextAction("설정 열기", onSettings)
+        }
     }
 }
 
@@ -485,7 +542,7 @@ private fun HomeStorageSummary(
                 if (state.catalogAvailability == MediaCatalogAvailability.LOADING) {
                     Spacer(Modifier.heightIn(min = GalliUiMetrics.touchTarget).padding(10.dp)
                         .reserveHomeText("접근 변경", MaterialTheme.typography.labelLarge))
-                } else if (!state.hasEmptyGallery(overview)) {
+                } else if (overview != null && overview.count > 0) {
                     TextAction("접근 변경", requestAccess)
                 }
             }

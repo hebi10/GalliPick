@@ -340,6 +340,10 @@ internal fun GalliPickApp(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     homeVisible = homeVisible,
                     homeLoading = state.loading,
+                    previewHidden = state.homePreviewHidden,
+                    togglePreview = if (state.access == MediaAccess.NONE) null else {
+                        { vm.setHomePreviewHidden(!state.homePreviewHidden) }
+                    },
                     screenState = screenState,
                     resetKey = Triple(destination, subscreen, state.filter),
                 ) {
@@ -543,6 +547,24 @@ internal fun GalliPickApp(
                                             openPermissionSettings = onOpenSettings.takeIf { mediaPermissionSettingsRequired },
                                             cloudStorage = homeCloudStorage,
                                             storageLoad = homeOverview,
+                                            onAnalyze = ::openPhotoAnalysis,
+                                            onSettings = { navigate(Destination.SETTINGS) },
+                                            onSwipe = {
+                                                navigate(Destination.CLEANUP)
+                                                vm.clearSelection()
+                                                subscreen = AppSubscreen.Tool(GalleryTool.SWIPE)
+                                            },
+                                            onReview = { pick ->
+                                                val id = pick.ids.firstOrNull()
+                                                val mode = if (state.burstGroups.any { it.id == id })
+                                                    PhotoReviewMode.BURST else PhotoReviewMode.SIMILAR
+                                                if (id != null) {
+                                                    vm.prepareSimilarReview()
+                                                    selectedDestination = Destination.CLEANUP
+                                                    subscreen = AppSubscreen.PhotoCompare(mode, id,
+                                                        if (pick.task == HomeTask.RESUME) PhotoCompareSource.INBOX else PhotoCompareSource.RESULTS)
+                                                }
+                                            },
                                             onRefresh = vm::refresh,
                                             onLargeVideos = {
                                                 navigate(Destination.CLEANUP)
@@ -624,6 +646,8 @@ internal fun GalliPickApp(
                                             adRemoval = adRemoval,
                                             photoListView = state.fileListView,
                                             onPhotoListViewChange = vm::setFileListView,
+                                            onHistory = { openCleanupHistory(Destination.SETTINGS) },
+                                            onInbox = ::openReviewInbox,
                                             cloudConnection = cloudConnection,
                                         )
                                     }
@@ -757,6 +781,8 @@ internal fun GalliTabHeader(title: String, actions: @Composable () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        GalliBrandMark(Modifier.size(32.dp))
+        Spacer(Modifier.width(8.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, color = Ink,
             modifier = Modifier.weight(1f).semantics { heading() })
         actions()
@@ -788,13 +814,15 @@ private fun AppScreenLayout(
     modifier: Modifier,
     homeVisible: Boolean,
     homeLoading: Boolean,
+    previewHidden: Boolean,
+    togglePreview: (() -> Unit)?,
     screenState: SaveableStateHolder,
     resetKey: Any,
     content: @Composable () -> Unit,
 ) {
     if (homeVisible) {
         screenState.SaveableStateProvider(Destination.HOME.name) {
-            ScrollAwayHeaderLayout(modifier, header = { GalliAppHeader(homeLoading) }, content = content)
+            ScrollAwayHeaderLayout(modifier, header = { GalliAppHeader(homeLoading, previewHidden, togglePreview) }, content = content)
         }
     } else {
         ScrollAwayHeaderLayout(modifier, resetKey, header = {}, content = content)
@@ -802,7 +830,7 @@ private fun AppScreenLayout(
 }
 
 @Composable
-internal fun GalliAppHeader(loading: Boolean) {
+internal fun GalliAppHeader(loading: Boolean, previewHidden: Boolean = false, togglePreview: (() -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.headerHeight)
             .padding(horizontal = 16.dp, vertical = 2.dp),
@@ -814,7 +842,11 @@ internal fun GalliAppHeader(loading: Boolean) {
             stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = Ink,
             maxLines = 1, modifier = Modifier.weight(1f),
         )
-        if (loading) Text("불러오는 중", style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1)
+        if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Muted, strokeWidth = 2.dp)
+        togglePreview?.let {
+            IconAction(if (previewHidden) "홈 미리보기 표시" else "홈 미리보기 숨기기",
+                if (previewHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, onClick = it)
+        }
     }
 }
 

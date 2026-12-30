@@ -326,6 +326,10 @@ class ReferenceNavigationFlowTest {
                     refreshCloudAccessInAppUi = false)
             }
         }
+        compose.onNodeWithText("나중에").performScrollTo().performClick()
+        val details = compose.onNodeWithContentDescription("저장공간 상세 보기")
+        details.assert(hasStateDescription("접힘")).performScrollTo().performClick()
+        details.assert(hasStateDescription("펼침"))
         compose.onNodeWithText("내부 저장공간", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
 
@@ -334,6 +338,7 @@ class ReferenceNavigationFlowTest {
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         tab("홈").performClick()
 
+        details.assert(hasStateDescription("펼침"))
         val checking = compose.onNodeWithText("클라우드 저장공간 확인 중")
         compose.runOnIdle { cloudAccess.beginPlanLookup(owner.uid) }
         checking.performScrollTo().assertIsDisplayed()
@@ -409,6 +414,9 @@ class ReferenceNavigationFlowTest {
             GalliPickTheme { HomeScreen(deviceState, {}, {}, {}, {}, cloudStorage = HomeCloudStorage(cloudStorage.value)) }
         }
 
+        compose.onNodeWithContentDescription("클라우드 저장공간 사용률").assertDoesNotExist()
+        compose.onNodeWithContentDescription("저장공간 상세 보기").assert(hasStateDescription("접힘"))
+            .performScrollTo().performClick()
         val usages = listOf(
             Triple(0L, 0, 0f),
             Triple(1_300_000_000L, 13, 0.13f),
@@ -1032,6 +1040,10 @@ class ReferenceNavigationFlowTest {
             }
         }
 
+        compose.onNodeWithText("나중에").performScrollTo().performClick()
+        compose.onNodeWithText("사진·동영상 중복 찾기").assertDoesNotExist()
+        compose.onNodeWithContentDescription("저장공간 상세 보기").assert(hasStateDescription("접힘"))
+            .performScrollTo().performClick()
         compose.onNode(hasText("사진·동영상 중복 찾기") and hasClickAction())
             .performScrollTo().performClick()
         tab("정리").assertIsSelected()

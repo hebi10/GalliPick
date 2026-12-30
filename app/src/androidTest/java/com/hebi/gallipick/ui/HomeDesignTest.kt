@@ -46,6 +46,12 @@ class HomeDesignTest {
     @Test fun subscribedHomeLight() = captureHome(dark = false, subscribed = true)
     @Test fun subscribedHomeDark() = captureHome(dark = true, subscribed = true)
 
+    private fun expandStorage() {
+        val row = compose.onNodeWithContentDescription("저장공간 상세 보기")
+        row.assert(hasStateDescription("접힘")).performScrollTo().assertHasClickAction().performClick()
+        row.assert(hasStateDescription("펼침"))
+    }
+
     private val photo = MediaItem("content://media/1", 1, "external_primary", "photo.jpg", MediaKind.PHOTO,
         "image/jpeg", "Pictures/", 6L shl 20, 1440, 1080, 0, 1, 2, 3)
     private val video = MediaItem("content://media/2", 2, "external_primary", "video.mp4", MediaKind.VIDEO,
@@ -71,26 +77,33 @@ class HomeDesignTest {
             }
         } }
         compose.onNodeWithText("기기에 사진·영상이 없어요").assertIsDisplayed()
+        compose.onNodeWithText("남은 공간 11.0 GB").assertIsDisplayed()
         compose.onNodeWithText("접근 변경").assertDoesNotExist()
-        compose.onNodeWithText("사진·동영상 선택").assertDoesNotExist()
+        compose.onNodeWithText("사진과 영상 선택").assertDoesNotExist()
         compose.onNodeWithText("정리 관리").assertDoesNotExist()
-        compose.onNodeWithText("89.0 GB / 100.0 GB (89%)").assertExists()
+        compose.onNodeWithText("기기 사용량").assertDoesNotExist()
         compose.captureDesignEvidence("01-home-empty", dark = false)
-        compose.onNodeWithText("목록 새로고침").performClick()
+        expandStorage()
+        compose.onNodeWithText("89.0 GB / 100.0 GB (89%)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("목록 새로고침").performScrollTo().performClick()
         compose.runOnIdle { state.value = empty.copy(access = MediaAccess.PARTIAL, freeStorageBytes = 10L shl 30) }
-        compose.onNodeWithText("허용된 항목이 없어요").assertIsDisplayed()
         compose.onNodeWithText("목록 새로고침").assertDoesNotExist()
         compose.onNodeWithText("기기에 사진·영상이 없어요").assertDoesNotExist()
-        compose.onNodeWithText("90%").assertIsDisplayed()
+        compose.onNodeWithText("90%").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("(90%)", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("접근 변경").assertIsDisplayed()
-        compose.captureDesignEvidence("01-home-partial-empty", dark = false)
-        compose.onNodeWithText("접근 변경").performClick()
-        compose.runOnIdle { state.value = empty.copy(access = MediaAccess.NONE) }
+        compose.onNodeWithText("허용한 사진·동영상만 집계").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("저장공간 상세 보기").performScrollTo().performClick()
+        compose.onNodeWithText("남은 공간 10.0 GB").assertIsDisplayed()
+        compose.onNodeWithText("지금 볼 수 있는 사진과 영상이 없어요.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("접근 변경").assertDoesNotExist()
+        compose.onNodeWithText("다시 선택").assertIsDisplayed().assertHasClickAction()
+        compose.captureDesignEvidence("01-home-partial-empty", dark = false)
+        compose.onNodeWithText("다시 선택").performClick()
+        compose.runOnIdle { state.value = empty.copy(access = MediaAccess.NONE) }
+        compose.onNodeWithText("다시 선택").assertDoesNotExist()
         compose.onNodeWithText("목록 새로고침").assertDoesNotExist()
-        compose.onNodeWithText("허용된 항목이 없어요").assertDoesNotExist()
-        compose.onNodeWithText("사진·동영상 선택").assertIsDisplayed().performClick()
+        compose.onNodeWithText("지금 볼 수 있는 사진과 영상이 없어요.").assertDoesNotExist()
+        compose.onNodeWithText("사진과 영상 선택").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(2, changes)
             assertEquals(1, refreshes)
@@ -106,6 +119,7 @@ class HomeDesignTest {
         val year = 365L * 86_400_000L
         val earliest = System.currentTimeMillis() - year
         compose.setContent { GalliPickTheme { HomeScreen(state, {}, { opened.add(it) }, {}, {}) } }
+        expandStorage()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("큰 동영상 보기").fetchSemanticsNodes().isNotEmpty() }
         for (label in listOf("큰 동영상 보기", "100 MB 이상", "365일 이전")) {
             compose.onNodeWithText(label).assertHasClickAction().performScrollTo().performClick()
@@ -151,7 +165,8 @@ class HomeDesignTest {
                 }
             }
         } }
-        waitForUsage("621.9 MB")
+        expandStorage()
+        awaitHome("621.9 MB")
         val body = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("파일 둘러보기")))
         val review = compose.onNodeWithText("사진 검토 이어서")
         val banner = compose.onNodeWithTag("ad-preview-bottom")
@@ -175,6 +190,8 @@ class HomeDesignTest {
         review.performScrollTo().assertIsDisplayed()
         assertTrue(review.getUnclippedBoundsInRoot().bottom <= banner.assertIsDisplayed().getUnclippedBoundsInRoot().top)
         compose.runOnIdle { offer.value = true }
+        payment.assertDoesNotExist()
+        compose.runOnIdle { state.value = ready.copy(hasReviewedMedia = true) }
         payment.performScrollTo()
         body.performTouchInput { swipeUp() }
         val bounds = banner.assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -228,13 +245,16 @@ class HomeDesignTest {
                 }
             }
         } }
-        waitForUsage("6.0 MB")
+        compose.onNodeWithText("이어서 검사").assertHasClickAction()
+        expandStorage()
+        awaitHome("6.0 MB")
         compose.onNodeWithText("95.0 GB / 100.0 GB (95%)").assertExists()
         compose.onNodeWithText("95%").assertDoesNotExist()
         assertEquals(5, tabs.size)
         tabs.forEach { compose.onNodeWithText(it.title).assertIsDisplayed().assertHasClickAction() }
         val scan = compose.onNodeWithText("이어서 검사").performScrollTo().assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithText("중복 검사 일시정지").assertIsDisplayed()
+        compose.onNodeWithText("검사를 잠시 멈췄어요.").performScrollTo().assertIsDisplayed()
+        scan.assertIsDisplayed()
         compose.onNodeWithText("중복 검사가 일시정지됐어요.").assertDoesNotExist()
         compose.captureDesignEvidence("01-home-paused-large-text", dark = true)
         scan.performClick()
@@ -259,7 +279,8 @@ class HomeDesignTest {
                 }
             }
         } }
-        waitForUsage("16.0 MB")
+        expandStorage()
+        awaitHome("16.0 MB")
         compose.onNodeWithContentDescription("갤러리 용량 비율, 동영상 50%, 사진 50%").assertExists()
         compose.onNodeWithText("허용한 사진·동영상만 집계").assertExists()
         val card = compose.onNodeWithText("사진 1개 · 2.0 MB")
@@ -281,7 +302,9 @@ class HomeDesignTest {
                 HomeScreen(state.value, {}, {}, {}, {})
             }
         } }
-        val shortcut = compose.onNodeWithText("파일 둘러보기")
+        compose.onNodeWithText("선택한 항목을 확인하고 있어요.").assertIsDisplayed()
+        expandStorage()
+        val shortcut = compose.onAllNodes(hasText("파일 둘러보기") and hasClickAction()).onFirst()
         val device = compose.onNodeWithText("기기 사용량")
         val gallery = compose.onNodeWithText("갤러리 사용량")
         val deviceHeight = device.fetchSemanticsNode().size.height
@@ -291,7 +314,7 @@ class HomeDesignTest {
         share.assertDoesNotExist()
         compose.captureDesignEvidence("01-home-loading", dark = false)
         compose.runOnIdle { state.value = ready }
-        waitForUsage("6.0 MB")
+        awaitHome("6.0 MB")
         share.assertExists()
         compose.onNodeWithText("동영상 없음").assertHasNoClickAction()
         compose.captureDesignEvidence("01-home-photo-only", dark = false)
@@ -317,7 +340,7 @@ class HomeDesignTest {
         share.assertDoesNotExist()
         assertEquals("Refresh", initial, shortcut.getUnclippedBoundsInRoot())
         compose.runOnIdle { state.value = ready.copy(items = listOf(photo.copy(sizeBytes = 0))) }
-        waitForUsage("0 B")
+        awaitHome("0 B")
         compose.onNodeWithContentDescription("갤러리 용량 비율", substring = true).assertDoesNotExist()
         compose.onNodeWithText("사진 1개 · 0 B").assertHasClickAction()
         compose.runOnIdle { state.value = ready.copy(access = MediaAccess.NONE) }
@@ -340,7 +363,8 @@ class HomeDesignTest {
                 }
             }
         } }
-        val shortcut = compose.onNode(hasText("파일 둘러보기") and hasClickAction())
+        expandStorage()
+        val shortcut = compose.onAllNodes(hasText("파일 둘러보기") and hasClickAction()).onFirst()
         val gallery = compose.onNodeWithText("갤러리 사용량")
         fun mediaTitleBounds(labels: List<String>) = labels.map { label ->
             compose.onAllNodesWithText(label, useUnmergedTree = true).fetchSemanticsNodes()
@@ -351,10 +375,14 @@ class HomeDesignTest {
             val initial = shortcut.getUnclippedBoundsInRoot()
             val galleryTop = gallery.getUnclippedBoundsInRoot().top
             val loadingTitles = mediaTitleBounds(listOf("동영상", "사진"))
-            compose.onNodeWithText("중복 검사 시작하기").assertDoesNotExist()
+            compose.onNodeWithText("선택한 항목을 확인하고 있어요.").assertExists()
+            compose.onNodeWithText("검사 범위 확인").assertDoesNotExist()
+            compose.onNodeWithText("시작·중간·끝 보기").assertDoesNotExist()
             compose.onNodeWithText("0 B", substring = true).assertDoesNotExist()
             compose.runOnIdle { state.value = loaded }
             compose.waitUntil(5_000) { compose.onAllNodesWithText("동영상 1개 · 4 KB").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("시작·중간·끝 보기").assertHasClickAction()
+            compose.onNodeWithText("검사 범위 확인").assertDoesNotExist()
             assertEquals("Gallery heading after initial load at $size", galleryTop, gallery.getUnclippedBoundsInRoot().top)
             val resolved = shortcut.getUnclippedBoundsInRoot()
             if (initial != resolved) {
@@ -369,12 +397,14 @@ class HomeDesignTest {
         }
     }
 
-    private fun waitForUsage(size: String) {
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(size).fetchSemanticsNodes().isNotEmpty() }
+    private fun awaitHome(label: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun captureHome(dark: Boolean, subscribed: Boolean = false) {
         var opened: MediaFilter? = null
+        var videoOpens = 0
+        val hidden = mutableStateOf(false)
         val cloud = if (subscribed) HomeCloudStorage(
             usage = CloudSubscriptionStorageUsage(2_400_000_000L, 10_000_000_000L, Long.MAX_VALUE),
         ) else HomeCloudStorage()
@@ -391,10 +421,12 @@ class HomeDesignTest {
                         val compact = maxWidth < 380.dp * LocalDensity.current.fontScale
                         val wide = maxWidth >= 650.dp
                         Column(Modifier.fillMaxSize()) {
-                            GalliAppHeader(loading = false)
+                            GalliAppHeader(loading = false, previewHidden = hidden.value,
+                                togglePreview = { hidden.value = !hidden.value })
                             Row(Modifier.weight(1f)) {
                                 if (wide) AppDestinationRail(Destination.HOME, {}, destinations = destinations)
-                                HomeScreen(state, {}, { opened = it }, {}, {}, cloudStorage = cloud)
+                                HomeScreen(state.copy(homePreviewHidden = hidden.value), {}, { opened = it }, {}, {},
+                                    cloudStorage = cloud, onLargeVideos = { videoOpens++ })
                             }
                             if (!wide) AppBottomNavigation(Destination.HOME, {}, destinations, compact)
                         }
@@ -402,35 +434,57 @@ class HomeDesignTest {
                 }
             }
         }
-        waitForUsage("615.9 MB")
-        compose.onNodeWithText("내부 저장공간 5.2 GB 남음").assertIsDisplayed()
-        compose.onNodeWithText("95%").assertIsDisplayed()
-        compose.onNodeWithText("122.8 GB / 128.0 GB").assertIsDisplayed()
-        compose.onNodeWithText("중복 검사 시작하기").assertIsDisplayed()
-        compose.onNodeWithText("615.9 MB").assertIsDisplayed()
-        compose.onNodeWithContentDescription("갤러리 용량 비율, 동영상 99%, 사진 1%").assertIsDisplayed()
-        compose.onNodeWithText("동영상 1개 · 609.9 MB").assert(hasStateDescription("갤러리의 99%"))
-            .assertIsDisplayed().assertHasClickAction()
-        compose.onNodeWithText("사진 1개 · 6.0 MB").assert(hasStateDescription("갤러리의 1%"))
-            .assertIsDisplayed().assertHasClickAction()
-        val videos = compose.onNodeWithText("큰 동영상 보기").assertIsDisplayed().assertHasClickAction()
-        compose.onNodeWithText("500 MB 이상").assertIsDisplayed()
-        compose.onNodeWithText("중복 집계 제외", substring = true).assertIsDisplayed()
-        val candidate = videos.getUnclippedBoundsInRoot()
-        val homeTab = compose.onNodeWithText("홈").getUnclippedBoundsInRoot()
-        assertTrue("The entire shortcut must fit above navigation", candidate.bottom <= homeTab.top)
+        awaitHome("큰 영상부터 살펴볼까요?")
+        compose.onNodeWithText("남은 공간 5.2 GB").assertIsDisplayed()
+        compose.onNodeWithText("기기 사용량").assertDoesNotExist()
+        compose.onNodeWithText("609.9 MB · 1:30").assertIsDisplayed()
+        val review = compose.onNodeWithText("시작·중간·끝 보기")
+        review.assertHasClickAction().performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("검사 범위 확인").assertDoesNotExist()
+        if (!subscribed) compose.captureDesignEvidence("01-home", dark)
+        review.performClick()
+        compose.runOnIdle {
+            assertEquals(1, videoOpens)
+            assertEquals(null, opened)
+        }
+        compose.onNodeWithContentDescription("홈 미리보기 숨기기").performClick()
+        compose.onNodeWithText("미리보기를 가렸어요.").assertExists()
+        compose.onNodeWithText("609.9 MB · 1:30").assertDoesNotExist()
+        compose.onNodeWithContentDescription("추천 영상 미리보기").assertDoesNotExist()
+        compose.onNodeWithText("이번에 보기").performScrollTo().performClick()
+        compose.onNodeWithText("609.9 MB · 1:30").assertExists()
+        compose.runOnIdle { assertTrue(hidden.value) }
+        compose.onNodeWithContentDescription("홈 미리보기 표시").performClick()
+        expandStorage()
+        awaitHome("615.9 MB")
+        compose.onNodeWithText("내부 저장공간 5.2 GB 남음").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("95%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("122.8 GB / 128.0 GB").performScrollTo().assertIsDisplayed()
         val cloudBar = compose.onNodeWithContentDescription("클라우드 저장공간 사용률")
         if (subscribed) {
             val device = compose.onNodeWithContentDescription("기기 저장공간 사용률").getUnclippedBoundsInRoot()
             val cloudBounds = cloudBar.assertIsDisplayed().getUnclippedBoundsInRoot()
-            val welcome = compose.onNodeWithText("같은 사진과 동영상을 찾아요").getUnclippedBoundsInRoot()
-            assertTrue(device.bottom <= cloudBounds.top && cloudBounds.bottom <= welcome.top)
+            val gallery = compose.onNodeWithText("갤러리 사용량").getUnclippedBoundsInRoot()
+            assertTrue(device.bottom <= cloudBounds.top && cloudBounds.bottom <= gallery.top)
             compose.onNodeWithText("(24%)", substring = true).assertIsDisplayed()
+            compose.captureDesignEvidence("01-home-cloud", dark)
         } else {
             cloudBar.assertDoesNotExist()
             compose.onNodeWithText("클라우드 저장공간").assertDoesNotExist()
         }
-        compose.captureDesignEvidence(if (subscribed) "01-home-cloud" else "01-home", dark)
+        compose.onNodeWithText("615.9 MB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("갤러리 용량 비율, 동영상 99%, 사진 1%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("동영상 1개 · 609.9 MB").assert(hasStateDescription("갤러리의 99%"))
+            .performScrollTo().assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithText("사진 1개 · 6.0 MB").assert(hasStateDescription("갤러리의 1%"))
+            .performScrollTo().assertIsDisplayed().assertHasClickAction()
+        val videos = compose.onNodeWithText("큰 동영상 보기").performScrollTo().assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithText("500 MB 이상").assertIsDisplayed()
+        compose.onNodeWithText("중복 집계 제외", substring = true).performScrollTo().assertIsDisplayed()
+        val candidate = videos.performScrollTo().getUnclippedBoundsInRoot()
+        val homeTab = compose.onNodeWithText("홈").getUnclippedBoundsInRoot()
+        assertTrue("The shortcut must clear the navigation bar or rail",
+            candidate.bottom <= homeTab.top || homeTab.right <= candidate.left)
         videos.performClick()
         compose.runOnIdle {
             assertEquals(MediaKind.VIDEO, opened?.kind)

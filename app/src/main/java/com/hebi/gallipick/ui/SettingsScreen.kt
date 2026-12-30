@@ -50,6 +50,8 @@ internal fun SettingsScreen(
     onPhotoListViewChange: (Boolean) -> Unit = {},
     cloudConnection: CloudAccountConnection? = null,
     onChangeAdvertisingAge: (() -> Unit)? = null,
+    onHistory: (() -> Unit)? = null,
+    onInbox: (() -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val appName = stringResource(R.string.app_name)
@@ -87,7 +89,75 @@ internal fun SettingsScreen(
                 .padding(horizontal = if (compact) 12.dp else 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
         ) {
-            SectionTitle("설정", "화면·권한·파일 관리")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GalliBrandMark(Modifier.size(32.dp))
+                SectionTitle("설정", "화면·권한·파일 관리")
+            }
+            SettingsSection("미디어 접근") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GalliIcon(Icons.Outlined.Shield, null, Modifier.size(26.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(when (state.access) {
+                            MediaAccess.NONE -> "접근 권한 없음"
+                            MediaAccess.PARTIAL -> "일부 사진·동영상 접근 허용"
+                            MediaAccess.FULL -> "전체 사진·동영상 접근 허용"
+                        }, style = MaterialTheme.typography.bodyMedium)
+                        Text("기기 미디어 분석은 기기에서만 처리합니다. 클라우드 백업은 사용자가 별도로 선택해야 합니다.",
+                            color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                ActionButton("접근 범위 변경", requestAccess, Modifier.fillMaxWidth())
+                ActionButton("앱 권한 설정", openSettings, Modifier.fillMaxWidth())
+            }
+            SettingsSection("홈 미리보기") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("홈 미리보기 숨기기", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = state.homePreviewHidden, onCheckedChange = vm::setHomePreviewHidden,
+                        modifier = Modifier.semantics { contentDescription = "홈 미리보기 숨기기" })
+                }
+                Text("홈에서는 사진과 영상, 촬영 정보를 가려요. 비교 화면에서는 그대로 볼 수 있어요.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            SettingsSection("보호 폴더") {
+                Text("직접 보호한 폴더 ${state.protectedFolders.size}개", style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GalliIcon(Icons.Outlined.Folder, null, Modifier.size(26.dp))
+                    Text("선택한 경로와 하위 폴더를 모든 기기 저장소에서 보호합니다. 즐겨찾기도 정리에서 제외해요.", color = Muted,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                }
+                if (folders.isEmpty()) Text("미디어를 불러오면 폴더가 표시됩니다.", color = Muted)
+                else ActionButton(
+                    if (showProtectedFolders) "폴더 목록 접기" else "보호 폴더 관리 · ${folders.size}개",
+                    { showProtectedFolders = !showProtectedFolders },
+                    Modifier.fillMaxWidth(),
+                )
+                if (showProtectedFolders) folders.forEach { (path, items) ->
+                    val protected = path in state.protectedFolders
+                    val inherited = state.protectedFolders.firstOrNull { it.isNotEmpty() && it != path && path.startsWith(it) }
+                    Column(
+                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val label = if (protected) "보호 해제" else if (inherited != null) "상위 보호" else "보호"
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(path.trimEnd('/').ifEmpty { "기본 폴더" }, style = MaterialTheme.typography.bodyMedium)
+                            Text("${items.size}개 · ${bytesLabel(items.sumOf { it.sizeBytes })}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            if (inherited != null) Text("상위 ${inherited.trimEnd('/')} 폴더에서 보호 중", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        ActionButton(
+                            label, { vm.protectFolder(path, !protected) }, Modifier.fillMaxWidth(),
+                            enabled = protected || inherited == null,
+                        )
+                    }
+                }
+            }
+            if (onHistory != null || onInbox != null) SettingsSection("기록 관리") {
+                onHistory?.let { ActionButton("정리 기록과 복원", it, Modifier.fillMaxWidth(), icon = Icons.Outlined.History) }
+                onInbox?.let { ActionButton("저장한 검토", it, Modifier.fillMaxWidth(), icon = Icons.Outlined.CollectionsBookmark) }
+                Text("옮긴 파일은 정리 기록에서 확인하고, 남김·보류·후보 결정은 검토함에서 관리해요.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
             if (openAdRemoval != null) {
                 SettingsSection("광고 및 구독") {
                     Text(
@@ -174,60 +244,10 @@ internal fun SettingsScreen(
                 }
             }
             SettingsGroupTitle("파일 관리")
-            SettingsSection("미디어 접근") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GalliIcon(Icons.Outlined.Shield, null, Modifier.size(26.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(when (state.access) {
-                            MediaAccess.NONE -> "접근 권한 없음"
-                            MediaAccess.PARTIAL -> "일부 사진·동영상 접근 허용"
-                            MediaAccess.FULL -> "전체 사진·동영상 접근 허용"
-                        }, style = MaterialTheme.typography.bodyMedium)
-                        Text("기기 미디어 분석은 기기에서만 처리합니다. 클라우드 백업은 사용자가 별도로 선택해야 합니다.",
-                            color = Muted, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                ActionButton("접근 범위 변경", requestAccess, Modifier.fillMaxWidth())
-                ActionButton("앱 권한 설정", openSettings, Modifier.fillMaxWidth())
-            }
             SettingsSection("휴지통") {
                 Text("보관 중 ${state.trashed.size}개 · 파일 용량 ${bytesLabel(state.trashed.sumOf { it.sizeBytes })}", style = MaterialTheme.typography.bodyMedium)
                 Text("복원은 Android 시스템 확인을 거쳐 진행합니다. 영구 삭제 기능은 제공하지 않습니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 ActionButton("휴지통 열기", openTrash, Modifier.fillMaxWidth(), icon = Icons.Outlined.RestoreFromTrash)
-            }
-            SettingsSection("보호 폴더") {
-                Text("직접 보호한 폴더 ${state.protectedFolders.size}개", style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GalliIllustration(GalliScene.PROTECT, Modifier.size(44.dp))
-                    Text("폴더를 보호하면 해당 파일의 정리 선택이 차단됩니다. 즐겨찾기도 기본으로 보호합니다.", color = Muted,
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                }
-                if (folders.isEmpty()) Text("미디어를 불러오면 폴더가 표시됩니다.", color = Muted)
-                else ActionButton(
-                    if (showProtectedFolders) "폴더 목록 접기" else "보호 폴더 관리 · ${folders.size}개",
-                    { showProtectedFolders = !showProtectedFolders },
-                    Modifier.fillMaxWidth(),
-                )
-                if (showProtectedFolders) folders.forEach { (path, items) ->
-                    val protected = path in state.protectedFolders
-                    val inherited = state.protectedFolders.firstOrNull { it.isNotEmpty() && it != path && path.startsWith(it) }
-                    Column(
-                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner)).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val label = if (protected) "보호 해제" else if (inherited != null) "상위 보호" else "보호"
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(path.trimEnd('/').ifEmpty { "기본 폴더" }, style = MaterialTheme.typography.bodyMedium)
-                            Text("${items.size}개 · ${bytesLabel(items.sumOf { it.sizeBytes })}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            if (inherited != null) Text("상위 ${inherited.trimEnd('/')} 폴더에서 보호 중", color = Muted, style = MaterialTheme.typography.labelSmall)
-                        }
-                        ActionButton(
-                            label, { vm.protectFolder(path, !protected) }, Modifier.fillMaxWidth(),
-                            enabled = protected || inherited == null,
-                        )
-                    }
-                }
             }
             SettingsSection("분석 캐시") {
                 Text("중복 분석 결과와 해시 캐시를 비웁니다. 사진·동영상 원본은 유지됩니다.", color = Muted, style = MaterialTheme.typography.bodySmall)
