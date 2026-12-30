@@ -245,12 +245,11 @@ internal fun CloudScreen(
     val routeScroll = key(accountUid, route) { rememberScrollState() }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (overview) {
-            Box(Modifier.widthIn(max = 660.dp).fillMaxWidth()) {
-                GalliTabHeader(route.title) {
-                    if (storageUid != null && storageState?.canRefresh == true) {
-                        GalliTabRefreshAction("저장공간 사용량 새로고침", checking = storageState.checking) {
-                            connection.storageUsage.refreshOverview(storageUid)
-                        }
+            // Keep the refresh target aligned with Files. Only the reading column is width-limited.
+            GalliTabHeader(route.title) {
+                if (storageUid != null && storageState?.canRefresh == true) {
+                    GalliTabRefreshAction("저장공간 사용량 새로고침", checking = storageState.checking) {
+                        connection.storageUsage.refreshOverview(storageUid)
                     }
                 }
             }

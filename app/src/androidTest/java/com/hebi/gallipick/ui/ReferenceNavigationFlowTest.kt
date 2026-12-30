@@ -471,11 +471,11 @@ class ReferenceNavigationFlowTest {
         tab("보관").performClick()
         val account = compose.onNodeWithText(accountName).assertIsDisplayed()
         val accountTop = account.getUnclippedBoundsInRoot().top
-        compose.onNodeWithText("클라우드 요금제는 준비 중입니다.").assertIsDisplayed()
         val storageTop = compose.onNodeWithText("저장공간 사용량").getUnclippedBoundsInRoot().top
         val billingTop = compose.onNodeWithTag("cloud-route-BILLING").getUnclippedBoundsInRoot().top
         assertTrue("Account should be above storage", accountTop < storageTop)
         assertTrue("Account should be above billing", accountTop < billingTop)
+        compose.onNodeWithText("클라우드 요금제는 준비 중입니다.").performScrollTo().assertIsDisplayed()
 
         // External backup needs neither a subscription nor permission to see this entry.
         compose.onNodeWithText("외부 원본 백업 시작").performScrollTo().performClick()
@@ -980,7 +980,7 @@ class ReferenceNavigationFlowTest {
         tab("정리").assertIsSelected()
 
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").assertIsDisplayed()
+        compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("정리로 돌아가기").assertDoesNotExist()
         tab("정리").assertIsSelected()
 
@@ -1049,7 +1049,7 @@ class ReferenceNavigationFlowTest {
         tab("정리").assertIsSelected()
         compose.onNodeWithContentDescription("정리로 돌아가기").assertIsDisplayed()
         compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
-        compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").assertIsDisplayed()
+        compose.onNodeWithContentDescription("사진·동영상 중복 검사 열기").performScrollTo().assertIsDisplayed()
         compose.onAllNodes(tabMatcher).assertCountEquals(4)
     }
 }

@@ -119,7 +119,7 @@ class CleanupResultDialogTest {
         compose.onNodeWithText("1개 이동 · 1개 실패 · 1개 확인 필요").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("정리 기록과 복원").performScrollTo().performClick()
         compose.onNodeWithText("다음 정리 후보 확인").assertDoesNotExist()
-        compose.onNodeWithText("오늘은 여기까지").performScrollTo().performClick()
+        compose.onNodeWithText("오늘은 여기까지").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals("operation-12", operation)
             assertEquals(true, finished)
