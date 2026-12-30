@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
           val adsSession = rememberGalliAdsSession(
               this@MainActivity, cloudAccount, cloudAdPlan, billingScreenVisible,
               underAgeOrUnknown = advertisingAge != AdvertisingAge.ADULT,
-              ageScreenAnswered = advertisingAge != null,
+              ageScreenAnswered = uiState.hasReviewedMedia && advertisingAge != null,
           )
           fun saveAdvertisingAge(age: AdvertisingAge) {
               appSettings.saveAdvertisingAge(age)
@@ -265,17 +265,17 @@ class MainActivity : ComponentActivity() {
                         }
                     } else null,
                     homeBanner = {
-                        if (adsEnabled && advertisingAge == null && adsSession.removal == AdRemovalStatus.NOT_PURCHASED &&
+                        if (uiState.hasReviewedMedia && adsEnabled && advertisingAge == null && adsSession.removal == AdRemovalStatus.NOT_PURCHASED &&
                             !requestingMediaPermissions && pending == null
                         ) {
                             LaunchedEffect(Unit) { showAdvertisingAge = true }
                         }
-                        GalliHomeBanner(this@MainActivity, adsSession)
+                        if (uiState.hasReviewedMedia) GalliHomeBanner(this@MainActivity, adsSession)
                     },
                     refreshCloudAccessInAppUi = false,
                     adRemovalSalesEnabled = adRemovalSalesEnabled,
                     adRemoval = adsSession.removal,
-                    adPreviewEnabled = isDebuggable && adsSession.previewOnly,
+                    adPreviewEnabled = uiState.hasReviewedMedia && isDebuggable && adsSession.previewOnly,
                     onConfirmExit = { finish() },
                     onBillingScreenVisible = { billingScreenVisible = it },
                     adsPrivacyOptionsRequired = adsSession.privacyOptionsRequired,

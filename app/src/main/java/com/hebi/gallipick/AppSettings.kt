@@ -10,6 +10,14 @@ class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("filters", Context.MODE_PRIVATE)
     fun loadThemeMode(): AppThemeMode = AppThemeMode.fromStored(prefs.getString("theme_mode", null))
     fun loadFileGridColumns(): Int? = prefs.getInt("file_grid_columns", 0).takeIf { it in 2..6 }
+    fun homePreviewHidden(): Boolean = prefs.getBoolean("home_preview_hidden", false)
+    fun saveHomePreviewHidden(hidden: Boolean) {
+        prefs.edit().putBoolean("home_preview_hidden", hidden).apply()
+    }
+
+    fun hasReviewedMedia(): Boolean = prefs.getBoolean("review_started", false)
+    fun noteMediaReview() { prefs.edit().putBoolean("review_started", true).apply() }
+
     fun loadFileListView(): Boolean = prefs.getBoolean("file_list_view", false)
     fun loadSecretCloudVisible(): Boolean = prefs.getBoolean("secret_cloud_visible", false)
 
