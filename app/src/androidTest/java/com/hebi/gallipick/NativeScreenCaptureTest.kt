@@ -159,6 +159,7 @@ class NativeScreenCaptureTest {
         val originalFilter = prefs.getString("default_filter", null)
         val originalTheme = prefs.getString("theme_mode", null)
         val originalFileListView = prefs.getBoolean("file_list_view", false).takeIf { prefs.contains("file_list_view") }
+        val folderView = prefs.getBoolean("file_folder_view", false).takeIf { prefs.contains("file_folder_view") }
         var scenario: ActivityScenario<MainActivity>? = null
         var testFailure: Throwable? = null
         try {
@@ -168,7 +169,7 @@ class NativeScreenCaptureTest {
             recordStage("grant-media-access")
             if (!playStoreProfile && !storeListingProfile) grantMediaAccess()
             prefs.edit().remove("default_filter").putString("theme_mode", captureTheme.name)
-                .putBoolean("file_list_view", false).commit()
+                .putBoolean("file_list_view", false).putBoolean("file_folder_view", false).commit()
             recordStage("seed-example-media")
             seedExampleMedia()
             recordStage("load-example-catalog")
@@ -382,6 +383,7 @@ class NativeScreenCaptureTest {
                 prefs.edit().apply {
                     if (originalFilter == null) remove("default_filter") else putString("default_filter", originalFilter)
                     if (originalTheme == null) remove("theme_mode") else putString("theme_mode", originalTheme)
+                    if (folderView == null) remove("file_folder_view") else putBoolean("file_folder_view", folderView)
                     if (originalFileListView == null) remove("file_list_view") else putBoolean("file_list_view", originalFileListView)
                 }.commit()
             }
@@ -487,19 +489,38 @@ class NativeScreenCaptureTest {
             else hasText(label)
 
         val play = playbackAction("재생")
-        compose.waitUntil(timeoutMillis = 25_000) {
-            compose.onAllNodes(play).fetchSemanticsNodes()
-                .any { !it.config.contains(SemanticsProperties.Disabled) }
-        }
-        compose.onNode(play).performClick()
         val pause = playbackAction("일시정지")
-        compose.waitUntil(timeoutMillis = 12_000) {
-            compose.onAllNodes(pause).fetchSemanticsNodes().isNotEmpty() &&
-                listOf("0:01 /", "0:02 /").any { elapsed ->
-                    compose.onAllNodesWithText(elapsed, substring = true).fetchSemanticsNodes().isNotEmpty()
-                }
+        val elapsed = hasText("0:01 /", substring = true) or hasText("0:02 /", substring = true)
+        val opening = hasContentDescription("영상을 여는 중")
+        // The player can be ready before the gallery's TextureView receives its first frame.
+        compose.waitUntil(timeoutMillis = 25_000) {
+            val nodes = compose.onAllNodes(play or opening).fetchSemanticsNodes()
+            nodes.none { opening.matches(it) } &&
+                nodes.any { play.matches(it) && !it.config.contains(SemanticsProperties.Disabled) }
         }
-        compose.onNode(pause).performClick()
+        compose.onNode(play).assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick) {
+            assertTrue("The visible play control must accept the action", it())
+        }
+        // Read both conditions from one UI snapshot. Multiple idle synchronizations can
+        // miss the short capture window on a busy runner, while Media3 uses wall time.
+        var sawPlaying = false
+        var sawProgress = false
+        try {
+            compose.waitUntil(timeoutMillis = 12_000) {
+                val snapshot = compose.onAllNodes(pause or elapsed).fetchSemanticsNodes()
+                val playing = snapshot.any { pause.matches(it) }
+                val progressed = snapshot.any { elapsed.matches(it) }
+                sawPlaying = sawPlaying || playing
+                sawProgress = sawProgress || progressed
+                playing && progressed
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Playback check failed at $screen (pause=$sawPlaying, time=$sawProgress)", timeout)
+        }
+        compose.onNode(pause).assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick) {
+            assertTrue("The visible pause control must accept the action", it())
+        }
+        compose.onNode(play).assertIsDisplayed()
         compose.onNodeWithContentDescription("영상을 여는 중").assertDoesNotExist()
         compose.onNodeWithText("영상을 재생할 수 없습니다.", substring = true).assertDoesNotExist()
         val surface = sampleNames.map { hasContentDescription("영상 미리보기: $it") }.reduce { a, b -> a or b }
