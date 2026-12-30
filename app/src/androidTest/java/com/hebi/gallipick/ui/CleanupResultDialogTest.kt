@@ -79,10 +79,10 @@ class CleanupResultDialogTest {
         compose.setContent { GalliPickTheme {
             CleanupResultDialog(result.value, {}, {}, {})
         } }
-        compose.onNodeWithText("휴지통 이동 완료").assertIsDisplayed()
-        compose.onNodeWithText("2개를 휴지통에 옮겼어요", substring = false).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("요청 2개 · 확인 완료 2개").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("휴지통 이동 확인 파일 크기").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("2개를 휴지통에 옮겼어요").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
+        compose.onNodeWithText("요청 2개 · 확인 완료 2개").assertDoesNotExist()
+        compose.onNodeWithText("옮긴 파일").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("8 KB").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("내부 여유 공간 확인 필요").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("실제 확보된 저장공간이 아닙니다", substring = true).performScrollTo().assertIsDisplayed()
@@ -90,21 +90,21 @@ class CleanupResultDialogTest {
         compose.runOnIdle { result.value = CleanupOperationResult.verified(TrashOutcome(1, 1, 0, 4_096L), false, 2, 8_192L) }
         compose.onNodeWithText("일부 파일만 처리 확인").assertIsDisplayed()
         compose.onNodeWithText("1개 실패", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
+        compose.onNodeWithText("휴지통에 옮겼어요", substring = true).assertDoesNotExist()
 
         compose.runOnIdle { result.value = CleanupOperationResult.cancelled(false, 2, 8_192L) }
         compose.onNodeWithText("작업 취소").assertIsDisplayed()
         compose.onNodeWithText("내부 여유 공간", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
+        compose.onNodeWithText("휴지통에 옮겼어요", substring = true).assertDoesNotExist()
 
         compose.runOnIdle { result.value = CleanupOperationResult.failed(false, 2, 8_192L) }
         compose.onNodeWithText("작업 완료 실패").assertIsDisplayed()
-        compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
+        compose.onNodeWithText("휴지통에 옮겼어요", substring = true).assertDoesNotExist()
 
         compose.runOnIdle { result.value = CleanupOperationResult.unknown(false, 2, 8_192L) }
         compose.onNodeWithText("파일 상태 확인 불가").assertIsDisplayed()
         compose.onNodeWithText("2개 확인 필요").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
+        compose.onNodeWithText("휴지통에 옮겼어요", substring = true).assertDoesNotExist()
     }
 
     @Test fun confirmedHistoryOpensTheExactOperationAndAnEmptyQueueOnlyOffersHome() {
@@ -131,7 +131,7 @@ class CleanupResultDialogTest {
             CleanupResultDialog(CleanupOperationResult.unknown(false, 1, 1_024L), {}, {}, {})
         } }
         compose.onNodeWithText("파일 상태 확인 불가").assertIsDisplayed()
-        compose.onNodeWithText("휴지통 이동 완료").assertDoesNotExist()
+        compose.onNodeWithText("휴지통에 옮겼어요", substring = true).assertDoesNotExist()
         compose.onNodeWithText("1개 확인 필요").assertIsDisplayed()
     }
 }

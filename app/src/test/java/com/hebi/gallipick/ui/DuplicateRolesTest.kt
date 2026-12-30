@@ -135,6 +135,44 @@ class DuplicateRolesTest {
         assertEquals(0, duplicateGroupAdditionCount(0, 0, 0))
     }
 
+    @Test fun confirmingLocationsReplacesOnlyThatGroupsChoicesAndNeverNominatesTheOldKeeper() {
+        val camera = item(1, "DCIM/Camera/")
+        val download = item(2)
+        val copy = item(3, "Pictures/Chat/")
+        val previous = DuplicateGroup("same", listOf(camera, download, copy))
+        val rest = DuplicateGroup("rest", listOf(item(4, "DCIM/Camera/"), item(5)))
+        val all = listOf(previous, rest)
+        val selection = listOf(download, rest.items.last())
+        fun apply(candidates: Set<String>) = confirmDuplicateLocation(
+            previous, download.uri, candidates, selection, all, all.flatMap { it.items },
+            mapOf(previous.hash to download.uri), emptySet(),
+        )
+        assertEquals(listOf(rest.items.last(), copy), apply(setOf(copy.uri)))
+        assertEquals(listOf(rest.items.last()), apply(emptySet()))
+        assertNull(apply(setOf(download.uri)))
+        assertNull(apply(setOf(rest.items.first().uri)))
+        assertEquals(listOf(download, rest.items.last()), selection)
+    }
+
+    @Test fun confirmingLocationsRefusesChangedOrProtectedCopiesAndNeverPartiallyAppliesOverTheLimit() {
+        val keeper = item(1, "DCIM/Camera/")
+        val copy = item(2)
+        val group = DuplicateGroup("one", listOf(keeper, copy))
+        fun confirm(current: MediaItem, folders: Set<String> = emptySet()) = confirmDuplicateLocation(
+            group, null, setOf(copy.uri), emptyList(), listOf(group), listOf(keeper, current), emptyMap(), folders,
+        )
+        assertEquals(listOf(copy), confirm(copy))
+        assertNull(confirm(copy.copy(isFavorite = true)))
+        assertNull(confirm(copy.copy(isProtected = true)))
+        assertNull(confirm(copy.copy(generationModified = 2)))
+        assertNull(confirm(copy.copy(volumeVersion = "new")))
+        assertNull(confirm(copy, setOf("Download/")))
+        val other = (1..SelectionPolicy.MAX_SELECTION_SIZE).map { item(100L + it) }
+        val elsewhere = DuplicateGroup("other", listOf(item(9, "DCIM/Camera/")) + other)
+        assertNull(confirmDuplicateLocation(group, null, setOf(copy.uri), other, listOf(group, elsewhere),
+            group.items + elsewhere.items, emptyMap(), emptySet()))
+    }
+
     private fun item(id: Long, path: String = "Download/") = MediaItem(
         "content://fixture/$id", id, "external_primary", "same-name.mp4", MediaKind.VIDEO, "video/mp4", path,
         1024, 1920, 1080, 60_000, id, id, id,

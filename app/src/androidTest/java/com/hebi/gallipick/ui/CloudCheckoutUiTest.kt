@@ -95,13 +95,15 @@ class CloudCheckoutUiTest {
             }
         }
 
-        compose.onNodeWithText("Google 계정 변경").performClick()
+        compose.onNodeWithText("계정 보기").performScrollTo().performClick()
+        compose.onNodeWithText("Google 계정 변경").performScrollTo().performClick()
         compose.onNodeWithTag("cloud-account-loading").assertIsDisplayed()
         check(selections.trySend(Result.failure(CloudAccountFailure(CloudAccountNotice.CANCELLED))).isSuccess)
         compose.onNodeWithText("기존 테스트 계정").assertIsDisplayed()
         compose.onNodeWithText("Google 계정 선택을 취소했습니다.").assertIsDisplayed()
 
-        compose.onNodeWithText("Google 계정 변경").performClick()
+        compose.onNodeWithText("계정 보기").performScrollTo().performClick()
+        compose.onNodeWithText("Google 계정 변경").performScrollTo().performClick()
         compose.onNodeWithTag("cloud-account-loading").assertIsDisplayed()
         check(selections.trySend(Result.success("replacement-test-token")).isSuccess)
         compose.onNodeWithText("새 테스트 계정").assertIsDisplayed()

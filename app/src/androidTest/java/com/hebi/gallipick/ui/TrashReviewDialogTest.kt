@@ -35,8 +35,9 @@ class TrashReviewDialogTest {
                 }
             }
         } }
-        compose.onNodeWithText("남길 사진 1장 · 이동할 사진 1장").assertIsDisplayed()
-        compose.onNodeWithText("남김 확인 1개 · 이동 요청 1개 · 제외 0개").assertIsDisplayed()
+        compose.onNodeWithText("사진 1장을 휴지통으로 옮길까요?").assertIsDisplayed()
+        compose.onNodeWithText("1 KB · 1장 남김").assertIsDisplayed()
+        compose.onNodeWithText("제외 0개", substring = true).assertDoesNotExist()
         compose.onNodeWithText("남길 파일 · 유지").assertIsDisplayed()
         compose.onNodeWithText("keep.jpg").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 대상").assertIsDisplayed()
@@ -57,7 +58,8 @@ class TrashReviewDialogTest {
         compose.onNodeWithText("move.mp4").assertIsDisplayed()
         compose.onNodeWithText("keep.mp4").assertDoesNotExist()
         compose.onNodeWithText("검토한 묶음 3개").assertIsDisplayed()
-        compose.onNodeWithText("남김 확인 2개 · 이동 요청 2개 · 제외 1개").assertIsDisplayed()
+        compose.onNodeWithText("파일 2개를 휴지통으로 옮길까요?").assertIsDisplayed()
+        compose.onNodeWithText("변경되었거나 보호된 1개는 제외했어요.").assertIsDisplayed()
         compose.onNodeWithText("이동 2개").assertIsDisplayed()
         compose.onNodeWithText("남김 2개").performClick()
         compose.onNodeWithText("keep.mp4").assertIsDisplayed()
@@ -77,6 +79,21 @@ class TrashReviewDialogTest {
         compose.onNodeWithText("keep.mp4").assertIsDisplayed()
         compose.onNodeWithContentDescription("이동할 파일 확인 목록").performScrollToNode(hasText("move.mp4"))
         compose.onNodeWithText("move.mp4").assertIsDisplayed()
+    }
+
+    @Test fun removingOneCopyUpdatesTheTargetAndBytesWithoutMovingAnything() {
+        val moving = mutableStateOf(listOf(item(1, "move1.mp4"), item(2, "move2.mp4")))
+        compose.setContent { GalliPickTheme {
+            TrashReviewContent(moving.value, listOf(item(3, "keep.mp4")), false, 0, {}, { error("Unexpected request") },
+                onRemove = { uri -> moving.value = moving.value.filterNot { it.uri == uri } })
+        } }
+        compose.onNodeWithText("2 KB · 1개 남김").assertExists()
+        compose.onNodeWithContentDescription("Movies · move1.mp4 이동 목록에서 빼기").performScrollTo().performClick()
+        compose.onNodeWithText("파일 1개를 휴지통으로 옮길까요?").assertExists()
+        compose.onNodeWithText("1 KB · 1개 남김").assertExists()
+        compose.onNodeWithText("move1.mp4").assertDoesNotExist()
+        compose.onNodeWithContentDescription("이동할 파일 확인 목록").performScrollToNode(hasText("keep.mp4"))
+        compose.onNodeWithText("keep.mp4").assertIsDisplayed()
     }
 
     @Test fun removingOnlyTheLastItemHidesTheAndroidRequestAndKeepsTheWayBack() {

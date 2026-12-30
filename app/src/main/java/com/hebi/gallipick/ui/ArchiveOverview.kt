@@ -1,6 +1,7 @@
 package com.hebi.gallipick.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material3.HorizontalDivider
@@ -9,11 +10,40 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.hebi.gallipick.data.cloud.VerifiedGalleryUpload
+import com.hebi.gallipick.domain.MediaItem
+import com.hebi.gallipick.domain.MediaKind
+
+/** A preview is a recent upload receipt, never authority to remove the local copy. */
+internal fun archivePreviews(
+    owner: CloudManualUploadOwner,
+    receipts: List<VerifiedGalleryUpload>,
+    readable: List<MediaItem>,
+    protectedFolders: Set<String>,
+): List<MediaItem> {
+    if (readable.isEmpty() || receipts.isEmpty()) return emptyList()
+    val matches = receipts.asSequence().filter {
+        it.namespace == owner.namespace && it.match.accountUid == owner.uid
+    }.map { it.match }.toList()
+    if (matches.isEmpty()) return emptyList()
+    val uris = matches.mapTo(hashSetOf()) { it.localUri }
+    val current = readable.asSequence().filter { it.uri in uris }.associateBy { it.uri }
+    val folders = protectedFolders.mapTo(hashSetOf(), ::normalizeUiFolder)
+    return matches.asSequence().mapNotNull { match ->
+        current[match.localUri]?.takeIf { item ->
+            item.kind == MediaKind.PHOTO && !item.isTrashed && !item.isProtected &&
+                !item.hasFolderProtection(folders) && item.volumeVersion.isNotBlank() &&
+                item.generationModified > 0 && item.volumeVersion == match.localVolumeVersion &&
+                item.fingerprint == match.localFingerprint
+        }
+    }.distinctBy { it.uri }.take(3).toList()
+}
 
 @Composable
 internal fun ArchiveNotice() {
@@ -38,31 +68,43 @@ internal fun ArchiveSteps(
     mayUpload: Boolean?,
     onNavigate: (CloudRoute) -> Unit,
     awaitingVerification: Boolean = false,
+    verifiedCount: Int? = null,
+    previews: List<MediaItem> = emptyList(),
 ) {
     CloudAccountCard {
-        ArchiveHeading("1단계 · 원본 복사")
+        Text("내가 고른 원본 보관", Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge)
+        if (canRead && verifiedCount != null && verifiedCount > 0) {
+            Text("백업 확인 ${verifiedCount}개", style = MaterialTheme.typography.titleMedium, color = Primary)
+        }
+        if (canRead && previews.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                previews.forEachIndexed { index, item ->
+                    MediaThumbnail(item, Modifier.weight(1f).height(86.dp)
+                        .clip(RoundedCornerShape(GalliUiMetrics.buttonCorner)),
+                        contentDescription = "최근 백업한 사진 ${index + 1} / ${previews.size}")
+                }
+            }
+        }
         Text(
             when (mayUpload) {
-                true -> "백업할 파일을 선택한 뒤 계정과 용량을 확인하고 전송해요. 폴더별 자동 백업은 별도로 설정할 수 있어요."
+                true -> "선택한 원본만 계정과 용량을 확인한 뒤 전송해요."
                 false -> if (canRead) "보관한 파일을 열 수 있습니다. 새 백업은 요금제와 남은 공간을 확인하세요."
                     else "백업 설정과 요금제 상태를 확인하세요."
                 null -> "현재 계정의 백업 권한을 다시 확인해 주세요."
             },
-            style = MaterialTheme.typography.bodySmall, color = Muted,
+            style = MaterialTheme.typography.bodyMedium, color = Muted,
         )
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth < 268.dp * LocalDensity.current.fontScale) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArchiveAction(CloudRoute.BACKUP, onNavigate, Modifier.fillMaxWidth(), mayUpload == true)
-                    ArchiveAction(CloudRoute.AUTO_BACKUP, onNavigate, Modifier.fillMaxWidth())
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArchiveAction(CloudRoute.BACKUP, onNavigate, Modifier.weight(1f), mayUpload == true)
-                    ArchiveAction(CloudRoute.AUTO_BACKUP, onNavigate, Modifier.weight(1f))
-                }
-            }
-        }
+        ActionButton(
+            if (mayUpload == true) "백업할 파일 선택" else "원본 백업 상태 확인",
+            { onNavigate(CloudRoute.BACKUP) },
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("cloud-route-BACKUP"),
+            filled = mayUpload == true,
+        )
+        TextAction("폴더별 자동 백업", { onNavigate(CloudRoute.AUTO_BACKUP) },
+            Modifier.fillMaxWidth().testTag("cloud-route-AUTO_BACKUP"))
+        Text("원본 복사만으로는 기기 공간이 늘어나지 않습니다.",
+            style = MaterialTheme.typography.bodyMedium, color = Muted)
         if (awaitingVerification) {
             Text("백업이 확인된 원본만 기기 사본과 비교할 수 있어요.",
                 style = MaterialTheme.typography.bodySmall, color = Muted)
@@ -80,7 +122,7 @@ internal fun ArchiveSteps(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArchiveHeading("2단계 · 기기 사본 검토", Modifier.weight(1f))
+                    ArchiveHeading("기기 사본 검토", Modifier.weight(1f))
                     if (inline) ArchiveAction(CloudRoute.SPACE, onNavigate, Modifier)
                 }
                 if (canReview) {
@@ -102,8 +144,8 @@ private fun ArchiveHeading(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ArchiveAction(route: CloudRoute, onNavigate: (CloudRoute) -> Unit, modifier: Modifier, filled: Boolean = false) {
-    ActionButton(route.title, { onNavigate(route) }, modifier.testTag("cloud-route-${route.name}"), filled = filled)
+private fun ArchiveAction(route: CloudRoute, onNavigate: (CloudRoute) -> Unit, modifier: Modifier) {
+    ActionButton(route.title, { onNavigate(route) }, modifier.testTag("cloud-route-${route.name}"))
 }
 
 @Composable
@@ -117,6 +159,6 @@ internal fun ExternalBackupCard(open: () -> Unit) {
             color = Muted, style = MaterialTheme.typography.bodySmall)
         Text("복사 후 다시 읽어 확인합니다. 기기 원본은 그대로 남습니다.",
             style = MaterialTheme.typography.bodyMedium, color = Ink)
-        ActionButton("외부 원본 백업 시작", open, Modifier.fillMaxWidth(), filled = true)
+        ActionButton("외부 원본 백업 시작", open, Modifier.fillMaxWidth())
     }
 }

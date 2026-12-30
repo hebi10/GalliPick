@@ -41,21 +41,59 @@ internal fun DuplicateLocationDialog(
     selectedUris: Set<String>,
     actionsEnabled: Boolean,
     onDismiss: () -> Unit,
-    onDetails: (MediaItem) -> Unit,
-    onChooseKeeper: (DuplicateGroup, String) -> Unit,
-    onToggle: (String) -> Unit,
-    onKeepAll: (Set<String>) -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    onProtect: (MediaItem, Boolean) -> Unit,
+    onApply: (DuplicateGroup, String?, Set<String>) -> Boolean,
 ) {
-    val copies = remember(roles) { (roles.kept + roles.candidates).distinctBy { it.uri } }
-    val selected = roles.candidates.filter { it.uri in selectedUris }
+    // Location choices, including edits made from the detail view, stay local until confirmed.
+    var preferred by rememberSaveable(group, roles, selectedUris) { mutableStateOf(roles.preferredUri) }
+    var checked by rememberSaveable(group, roles, selectedUris) {
+        mutableStateOf(ArrayList(roles.candidateUris.intersect(selectedUris)))
+    }
+    var detailUri by rememberSaveable(group.hash) { mutableStateOf<String?>(null) }
+    var rejected by remember { mutableStateOf(false) }
+    val staged = remember(group, roles, preferred) {
+        if (preferred == roles.preferredUri) roles else duplicateRoles(group, preferred, roles.protectedFolders)
+    }
+    val copies = remember(staged) { (staged.kept + staged.candidates).distinctBy { it.uri } }
+    val outside = remember(group, selectedUris) { selectedUris - group.items.map { it.uri }.toSet() }
+    val selected = staged.candidates.filter { it.uri in checked }
+    val draft = outside + selected.map { it.uri }
     val photos = copies.all { it.kind == MediaKind.PHOTO }
     val unit = if (photos) "장" else "개"
     val kind = if (photos) "사진" else "파일"
-    val keeper = roles.keeper
-    val missingKeeper = roles.preferredUri != null && copies.none { it.uri == roles.preferredUri }
-    val atLimit = selectedUris.size >= SelectionPolicy.MAX_SELECTION_SIZE
+    val keeper = staged.keeper
+    val missingKeeper = preferred != null && copies.none { it.uri == preferred }
+    val atLimit = draft.size >= SelectionPolicy.MAX_SELECTION_SIZE
     val listState = rememberLazyListState()
     var choosing by rememberSaveable(group.hash, missingKeeper) { mutableStateOf(missingKeeper) }
+    fun chooseKeeper(uri: String) {
+        preferred = uri
+        checked = arrayListOf()
+        rejected = false
+        choosing = false
+    }
+    fun toggle(uri: String) {
+        if (uri !in staged.candidateUris) return
+        checked = ArrayList(checked).apply {
+            if (!remove(uri) && outside.size + size < SelectionPolicy.MAX_SELECTION_SIZE) add(uri)
+        }
+        rejected = false
+    }
+    fun confirm(uris: Set<String>) {
+        if (!actionsEnabled) return
+        if (onApply(group, preferred, uris)) onDismiss() else rejected = true
+    }
+
+    if (detailUri != null) {
+        DuplicateCompareDialog(
+            group, preferred, draft, roles.protectedFolders,
+            onDismiss = { detailUri = null }, onOpen = onOpen,
+            onChooseKeeper = { _, uri -> chooseKeeper(uri) }, onToggleSelection = ::toggle,
+            onProtect = onProtect, initialItemUri = detailUri, actionsEnabled = actionsEnabled,
+        )
+        return
+    }
     LaunchedEffect(choosing, keeper.uri) {
         if (choosing) listState.scrollToItem(1) else listState.scrollToItem(0)
     }
@@ -79,7 +117,7 @@ internal fun DuplicateLocationDialog(
                             MediaThumbnail(keeper, Modifier.fillMaxWidth().height(previewHeight)
                                 .clip(RoundedCornerShape(GalliUiMetrics.cardCorner))
                                 .semantics { contentDescription = "${keeper.displayName} 상세 비교" }
-                                .plainClick { onDetails(keeper) }, contentDescription = null)
+                                .plainClick { detailUri = keeper.uri }, contentDescription = null)
                         }
                     }
                     item("directions") {
@@ -94,33 +132,31 @@ internal fun DuplicateLocationDialog(
                     }
                     items(copies, key = { it.uri }) { file ->
                         DuplicateLocationRow(
-                            file = file, roles = roles, choosing = choosing || missingKeeper,
-                            selected = file.uri in selectedUris && file.uri in roles.candidateUris,
+                            file = file, roles = staged, choosing = choosing || missingKeeper,
+                            selected = file.uri in draft && file.uri in staged.candidateUris,
                             enabled = actionsEnabled, atLimit = atLimit, missingKeeper = missingKeeper,
-                            onDetails = { onDetails(file) },
-                            onChoose = {
-                                onChooseKeeper(group, file.uri)
-                                choosing = false
-                            },
-                            onToggle = { onToggle(file.uri) },
+                            onDetails = { detailUri = file.uri },
+                            onChoose = { chooseKeeper(file.uri) },
+                            onToggle = { toggle(file.uri) },
                         )
                     }
                     item("finish") {
                         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!missingKeeper) TextAction(if (choosing) "위치 변경 취소" else "남길 위치 변경",
                                 { choosing = !choosing }, Modifier.fillMaxWidth())
-                            if (!choosing && !missingKeeper) {
-                                val label = if (selected.isEmpty()) "정리할 후보를 골라 주세요" else "후보 ${selected.size}$unit 담기"
-                                ActionButton(label, onDismiss,
+                            if (rejected) Text("파일이나 선택 한도가 바뀌었어요. 목록에서 다시 확인해 주세요.",
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                style = MaterialTheme.typography.bodyMedium)
+                            if (!choosing && !missingKeeper && selected.isNotEmpty()) {
+                                ActionButton("후보 ${selected.size}$unit 담기", { confirm(selected.mapTo(hashSetOf()) { it.uri }) },
                                     Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics {
                                         liveRegion = LiveRegionMode.Polite
                                         stateDescription = "후보 ${selected.size}$unit, ${bytesLabel(duplicateBytes(selected))}"
-                                    }, filled = true, enabled = actionsEnabled && selected.isNotEmpty())
+                                    }, filled = true, enabled = actionsEnabled)
                             }
-                            TextAction("모두 남기기", {
-                                onKeepAll(copies.mapTo(hashSetOf()) { it.uri })
-                                onDismiss()
-                            }, Modifier.fillMaxWidth())
+                            if (!missingKeeper && !choosing) {
+                                TextAction("모두 남기기", { confirm(emptySet()) }, Modifier.fillMaxWidth())
+                            }
                         }
                     }
                 }

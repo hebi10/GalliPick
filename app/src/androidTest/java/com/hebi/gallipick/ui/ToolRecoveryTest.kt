@@ -87,7 +87,8 @@ class ToolRecoveryTest {
             compose.onAllNodesWithText(video.displayName).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(empty).assertDoesNotExist()
-        compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
+        compose.onNodeWithText("이동 후보를 지정해 주세요").assertDoesNotExist()
+        compose.onNodeWithText("정리 후보에 담기").assertIsEnabled()
         compose.runOnIdle { state.value = populated.copy(access = MediaAccess.NONE) }
         compose.onNodeWithText(video.displayName).assertDoesNotExist()
         compose.onNodeWithText("동영상 접근 권한이 필요합니다.").assertIsDisplayed()

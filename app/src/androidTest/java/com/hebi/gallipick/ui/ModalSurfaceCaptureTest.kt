@@ -133,7 +133,7 @@ class ModalSurfaceCaptureTest {
             compose.onNodeWithText("분석 캐시를 비울까요?").assertIsDisplayed()
             screenshot(output, "11-cache-confirm")
             compose.runOnIdle { current = Screen.RESULT_SUCCESS }
-            compose.onNodeWithText("휴지통 이동 완료").assertIsDisplayed()
+            compose.onNodeWithText("1개를 휴지통에 옮겼어요").assertIsDisplayed()
             screenshot(output, "12-cleanup-result")
             compose.runOnIdle { current = Screen.RESULT_PARTIAL }
             compose.onNodeWithText("일부 파일만 처리 확인").assertIsDisplayed()
