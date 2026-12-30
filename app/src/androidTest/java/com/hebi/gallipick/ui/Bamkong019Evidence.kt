@@ -183,12 +183,33 @@ internal fun capture019Scenes(compose: ComposeTestRule, host: ComponentActivity,
     }
     fun tap(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
     if (focused) {
-        shot("01a-start")
-        listOf("01b-start", "09a-full", "09a-private", "03a-warning", "03b-video", "07a-move", "07b-result",
-            "06b-receipts", "06a-summary").forEach { go(it) }
-        compose.onNodeWithText("영수증").performScrollTo().performClick()
-        shot("06a-receipts")
-        compose.onNodeWithText("정리 가능 8장 · 파일에서 9장").assertExists()
+        // The virtual Compose frame clock, not the host's wall clock, drives the
+        // scene decoder delay and OCR search debounce. Observe each terminal state.
+        fun ready(name: String, visible: () -> Boolean) {
+            compose.runOnIdle { scene = name }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(800L)
+            compose.waitUntil(30_000) { visible() }
+            compose.mainClock.advanceTimeBy(500L)
+            shot(name)
+        }
+        fun has(label: String) = compose.onAllNodesWithText(label, substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty()
+        ready("03b-decoded") {
+            has("시작") || has("장면을 불러오지 못했어요")
+        }
+        ready("06b-results") { has("전체 9개") }
+        compose.onNodeWithText("전체 9개 · 보호·즐겨찾기 1개는 정리에서 제외").assertExists()
+        ready("03a-loaded") {
+            compose.onAllNodesWithTag("media-thumbnail-ready", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        go("02a-side")
+        compose.onNodeWithText("위아래").performScrollTo().performClick()
+        shot("02a-vertical")
+        go("05a-deck")
+        repeat(6) { tap(if (it % 2 == 0) "남김" else "보류") }
+        shot("05a-seven")
+        go("05b-filter")
         return
     }
     shot(scene)
