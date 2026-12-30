@@ -34,6 +34,28 @@ class FileFolderIndexTest {
         assertTrue(index.items(FileFolderKey("unavailable", "")).isEmpty())
     }
 
+    @Test fun textSearchOnlyLoadsTheCurrentFolderIncludingItsOwnVolume() = kotlinx.coroutines.runBlocking {
+        val visible = file(1, "DCIM/Camera/")
+        val files = listOf(visible, file(2, "DCIM/Camera/", "SD"), file(3, "DCIM/Camera/Trip/"),
+            file(4, "DCIM/Camera/").copy(isTrashed = true))
+        val rows = files.map {
+            com.hebi.gallipick.domain.PhotoOcrEntry(it.uri, it.fingerprint, it.volumeVersion,
+                "여행", com.hebi.gallipick.domain.OcrResultStatus.SUCCESS)
+        }
+        val source = com.hebi.gallipick.domain.PhotoOcrSearchIndex.prepare(
+            files, rows.map { com.hebi.gallipick.domain.PhotoOcrMetadata(
+                it.uri, it.fingerprint, it.volumeVersion, it.status.name) }, MediaFilter()
+        ) { uris ->
+            assertEquals(listOf(visible.uri), uris)
+            rows.filter { it.uri in uris }
+        }
+        val folder = FileFolderKey(internal, "DCIM/Camera")
+        val scoped = source.restrictedTo(folder::contains)
+        assertEquals(3, scoped.summary.total)
+        assertEquals(listOf(visible), scoped.search("여행").items)
+        assertFalse(folder.contains(files.last()))
+    }
+
     @Test fun filteredRowsRetainFileOrderAndGiveSeparatePhotoAndVideoPreviews() {
         val video = file(7, "Travel/").copy(
             displayName = "film.mp4", kind = MediaKind.VIDEO, mimeType = "video/mp4",

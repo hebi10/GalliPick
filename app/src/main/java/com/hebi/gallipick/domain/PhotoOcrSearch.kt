@@ -1,5 +1,6 @@
 package com.hebi.gallipick.domain
 
+import java.time.LocalDate
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -20,7 +21,9 @@ internal class PhotoOcrSource(
     val load: suspend (List<String>) -> List<PhotoOcrEntry>,
 )
 
-internal data class PhotoOcrSummary(val total: Int, val indexed: Int, val failures: Int)
+internal data class PhotoOcrSummary(val total: Int, val indexed: Int, val failures: Int) {
+    val pendingCount: Int get() = (total - indexed - failures).coerceAtLeast(0)
+}
 
 internal data class PhotoOcrResults(
     val items: List<MediaItem>,
@@ -38,7 +41,14 @@ internal class PhotoOcrSearchIndex private constructor(
     private val mutex = Mutex()
     private var cachedChars = 0
 
-    suspend fun search(query: String): PhotoOcrResults = mutex.withLock {
+    // Keep the consent panel's total scoped to the entire allowed library. Restrict only
+    // the candidates whose recognized text will be read for a particular folder search.
+    fun restrictedTo(matches: (MediaItem) -> Boolean): PhotoOcrSearchIndex =
+        PhotoOcrSearchIndex(summary, candidates.filter(matches), load)
+
+    suspend fun search(query: String, category: SmartCategory? = null): PhotoOcrResults = mutex.withLock {
+        val intent = category?.takeIf { it.requiresOcr && query == it.label }
+        val today = LocalDate.now()
         val terms = PhotoOcrIndexPolicy.terms(query)
         if (terms.isEmpty()) return PhotoOcrResults(emptyList(), emptyMap())
         val items = mutableListOf<MediaItem>()
@@ -52,7 +62,9 @@ internal class PhotoOcrSearchIndex private constructor(
             for (item in batch) {
                 context.ensureActive()
                 val text = cache[item.uri] ?: read(item, rows[item.uri]) ?: continue
-                if (terms.all(text.normalized::contains)) {
+                val matches = if (intent == null) terms.all(text.normalized::contains)
+                    else intent in smartCategories(item, text.entry, today)
+                if (matches) {
                     items += item
                     val original = text.entry.recognizedText
                     entries[item.uri] = if (original.length <= 450) text.entry else
@@ -91,10 +103,11 @@ internal class PhotoOcrSearchIndex private constructor(
             var count = 0
             var indexed = 0
             var failures = 0
+            val seen = hashSetOf<String>()
             val candidates = items.filter { item ->
                 context.ensureActive()
                 if (item.kind != MediaKind.PHOTO || item.isTrashed || item.sizeBytes <= 0 ||
-                    item.volumeVersion.isBlank()) return@filter false
+                    item.volumeVersion.isBlank() || !seen.add(item.uri)) return@filter false
                 count++
                 val row = byUri[item.uri] ?: return@filter false
                 if (!item.matchesOcr(row.fingerprint, row.volumeVersion)) return@filter false

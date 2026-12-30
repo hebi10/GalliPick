@@ -32,12 +32,18 @@ internal fun ArchiveNotice() {
 }
 
 @Composable
-internal fun ArchiveSteps(canRead: Boolean, canReview: Boolean, mayUpload: Boolean?, onNavigate: (CloudRoute) -> Unit) {
+internal fun ArchiveSteps(
+    canRead: Boolean,
+    canReview: Boolean,
+    mayUpload: Boolean?,
+    onNavigate: (CloudRoute) -> Unit,
+    awaitingVerification: Boolean = false,
+) {
     CloudAccountCard {
         ArchiveHeading("1단계 · 원본 복사")
         Text(
             when (mayUpload) {
-                true -> "선택한 원본을 백업하거나 폴더별 자동 백업을 설정하세요."
+                true -> "백업할 파일을 선택한 뒤 계정과 용량을 확인하고 전송해요. 폴더별 자동 백업은 별도로 설정할 수 있어요."
                 false -> if (canRead) "보관한 파일을 열 수 있습니다. 새 백업은 요금제와 남은 공간을 확인하세요."
                     else "백업 설정과 요금제 상태를 확인하세요."
                 null -> "현재 계정의 백업 권한을 다시 확인해 주세요."
@@ -56,6 +62,17 @@ internal fun ArchiveSteps(canRead: Boolean, canReview: Boolean, mayUpload: Boole
                     ArchiveAction(CloudRoute.AUTO_BACKUP, onNavigate, Modifier.weight(1f))
                 }
             }
+        }
+        if (awaitingVerification) {
+            Text("백업이 확인된 원본만 기기 사본과 비교할 수 있어요.",
+                style = MaterialTheme.typography.bodySmall, color = Muted)
+            // A previous upload's result can outlive server verification. A fresh
+            // review checks the current account and each original in CloudSpaceSection.
+            if (canRead && canReview) {
+                TextAction("기존 백업 확인", { onNavigate(CloudRoute.SPACE) },
+                    Modifier.fillMaxWidth().testTag("cloud-route-SPACE"))
+            }
+            return@CloudAccountCard
         }
         HorizontalDivider(color = Line)
         BoxWithConstraints(Modifier.fillMaxWidth()) {

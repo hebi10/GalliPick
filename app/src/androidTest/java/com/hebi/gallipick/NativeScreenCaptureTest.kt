@@ -197,8 +197,7 @@ class NativeScreenCaptureTest {
                 if (profile == "stabilization") captureStabilizationStates()
                 return
             }
-            compose.onNodeWithText("갤러리픽").assertIsDisplayed()
-            saveViewport("01-home")
+            captureHomeWithVideoPreview()
 
             // Save the primary screens first, so detail-step failures cannot erase the evidence.
             navigate("파일")
@@ -402,8 +401,7 @@ class NativeScreenCaptureTest {
             "Store captures may only show media inserted by the test."
         }
 
-        compose.onNodeWithText("갤러리픽").assertIsDisplayed()
-        saveViewport("01-home")
+        captureHomeWithVideoPreview()
 
         navigate("파일")
         val galleryVideo = Stage7aFixtureMedia.STORE_PORTRAIT_VIDEO_NAME
@@ -465,12 +463,24 @@ class NativeScreenCaptureTest {
         compose.onNodeWithContentDescription("중복 파일 목록").performScrollToNode(selectCandidates)
         compose.onNode(selectCandidates).performClick()
         compose.onNodeWithText("이번에 담은 파일 ${videoSamples.size - 1}개 확인").performClick()
+        // Opening the sheet revalidates both the selected files and the surviving copy on IO.
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithText("휴지통 이동 확인").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("휴지통 이동 확인").assertIsDisplayed()
         compose.onNodeWithText("휴지통 이동 요청").assertIsDisplayed()
         awaitStoreThumbnails(minimumReady = 1)
         saveViewport("08-trash")
         compose.onNodeWithText("돌아가기").performClick()
         assertTrue("Seven store listing scenes must be captured", captures.length() == 7)
+    }
+
+    private fun captureHomeWithVideoPreview() {
+        compose.onNodeWithText("갤러리픽").assertIsDisplayed()
+        // The catalog becomes ready before the recommended video thumbnail is decoded.
+        awaitStoreThumbnails(minimumReady = 1)
+        compose.onNodeWithContentDescription("추천 영상 미리보기", useUnmergedTree = true).assertIsDisplayed()
+        saveViewport("01-home")
     }
 
     private fun awaitStoreThumbnails(minimumReady: Int = 3) {
@@ -546,8 +556,7 @@ class NativeScreenCaptureTest {
             }
         }
 
-        compose.onNodeWithText("갤러리픽").assertIsDisplayed()
-        saveViewport("01-home")
+        captureHomeWithVideoPreview()
 
         navigate("파일")
         compose.onNodeWithContentDescription("파일 조건 선택").assertIsDisplayed()

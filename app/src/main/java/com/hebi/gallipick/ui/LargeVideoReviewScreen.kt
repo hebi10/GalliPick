@@ -65,6 +65,8 @@ internal fun LargeVideoReviewScreen(
     onRemoveCandidate: (MediaItem) -> Unit = {},
     onDecision: () -> Unit = {},
     startWithUnreviewed: Boolean = false,
+    cart: GalleryCart? = null,
+    onCartFull: () -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
     val availability = state.catalogAvailability
@@ -127,8 +129,9 @@ internal fun LargeVideoReviewScreen(
         val index = ids.indexOfFirst { it == currentKey }.coerceAtLeast(0)
         val id = ids[index]
         val file = list.getValue(id)
-        val candidates = list.values.filter { it.uri in state.selected }
-        val selected = file.uri in state.selected
+        val candidates = if (cart == null) list.values.filter { it.uri in state.selected }
+            else remember(list, cart.files, decisions) { videoCandidates(list.values.toList(), cart.files, decisions) }
+        val selected = file in candidates
         // A saved note (including a legacy candidate) can never initialize a move selection.
         val decision = if (selected) PhotoReviewDecision.CANDIDATE
             else decisions[id]?.takeUnless { it == PhotoReviewDecision.CANDIDATE }
@@ -137,17 +140,24 @@ internal fun LargeVideoReviewScreen(
 
         fun mark(choice: PhotoReviewDecision) {
             if (choice == PhotoReviewDecision.CANDIDATE && selected) {
-                onRemoveCandidate(file)
+                if (cart == null) onRemoveCandidate(file) else cart.remove(file)
                 return
             }
-            if (choice == PhotoReviewDecision.CANDIDATE) onAddCandidate(file)
+            if (cart != null) {
+                if (choice == PhotoReviewDecision.CANDIDATE) {
+                    if (cart.add(listOf(file)) == 0 && retainedCart(cart.files, listOf(file)).isEmpty()) {
+                        onCartFull()
+                        return
+                    }
+                } else cart.remove(file)
+            } else if (choice == PhotoReviewDecision.CANDIDATE) onAddCandidate(file)
             else if (selected) onRemoveCandidate(file)
             onDecision()
             val updated = updateVideoReviewNote(context, decisions, id, choice)
             notes = updated
             if (choice != decision) {
                 val next = (ids.drop(index + 1) + ids.take(index)).firstOrNull { other ->
-                    list.getValue(other).uri !in state.selected &&
+                    list.getValue(other) !in candidates &&
                         updated[other] != PhotoReviewDecision.KEEP && updated[other] != PhotoReviewDecision.DEFER
                 }
                 if (next != null) currentKey = next
@@ -176,7 +186,7 @@ internal fun LargeVideoReviewScreen(
             }
             val poster: @Composable () -> Unit = { VideoPreviewPanel(file, play) }
             val details: @Composable () -> Unit = {
-                VideoReviewDetails(file, decision, candidates.isEmpty(), ::mark)
+                VideoReviewDetails(file, decision, candidates.isEmpty()) { mark(it) }
                 Text("${scope}용량 상위 ${list.size}개 · ${bytesLabel(total)}",
                     style = MaterialTheme.typography.bodyMedium, color = Muted)
                 Text("보호 파일·즐겨찾기·남길 사본은 제외했어요. 남김과 보류는 이 기기에 기록돼요.",

@@ -31,18 +31,21 @@ internal fun rememberPhotoOcrSearch(
     filter: MediaFilter,
     phase: OcrPhase,
     query: String,
+    category: SmartCategory? = null,
+    folder: FileFolderKey? = null,
 ): PhotoOcrSearchState {
     val scanning = phase == OcrPhase.QUEUED || phase == OcrPhase.RUNNING
-    var index by remember(source, items, filter, scanning) { mutableStateOf<PhotoOcrSearchIndex?>(null) }
-    var metadataFailed by remember(source, items, filter, scanning) { mutableStateOf(false) }
-    LaunchedEffect(source, items, filter, scanning) {
+    var index by remember(source, items, filter, scanning, folder) { mutableStateOf<PhotoOcrSearchIndex?>(null) }
+    var metadataFailed by remember(source, items, filter, scanning, folder) { mutableStateOf(false) }
+    LaunchedEffect(source, items, filter, scanning, folder) {
         // Scan progress is a separate stream. Reopen the index on pause/completion, not on each write.
         val snapshots = if (scanning) source.metadata.take(1) else source.metadata
         try {
             snapshots.collectLatest { metadata ->
                 index = null
                 index = withContext(Dispatchers.Default) {
-                    PhotoOcrSearchIndex.prepare(items, metadata, filter, source.load)
+                    val prepared = PhotoOcrSearchIndex.prepare(items, metadata, filter, source.load)
+                    if (folder == null) prepared else prepared.restrictedTo(folder::contains)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -56,14 +59,14 @@ internal fun rememberPhotoOcrSearch(
     if (metadataFailed) return PhotoOcrSearchState(failed = true)
     val current = index ?: return PhotoOcrSearchState(pending = true)
     if (query.isBlank()) return PhotoOcrSearchState(summary = current.summary)
-    var state by remember(current, query) {
+    var state by remember(current, query, category) {
         mutableStateOf(PhotoOcrSearchState(summary = current.summary, pending = true))
     }
-    LaunchedEffect(current, query) {
+    LaunchedEffect(current, query, category) {
         delay(150)
         state = try {
             withContext(Dispatchers.Default) {
-                val results = current.search(query)
+                val results = current.search(query, category)
                 ensureActive()
                 PhotoOcrSearchState(current.summary, results, FileSections.local(results.items, filter))
             }

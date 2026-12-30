@@ -52,6 +52,10 @@ class FileFolderBrowserTest {
             clearSelection = { state.value = state.value.copy(selected = emptySet()) },
             savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
             setFileFolderView = { state.value = state.value.copy(fileFolderView = it) },
+            setFolderProtection = { path, enabled ->
+                val current = state.value.protectedFolders
+                state.value = state.value.copy(protectedFolders = if (enabled) current + path else current - path)
+            },
         )
         compose.setContent { GalliPickTheme {
             CompositionLocalProvider(LocalDensity provides Density(1f, if (largeText) 1.6f else 1f)) {
@@ -96,6 +100,32 @@ class FileFolderBrowserTest {
         compose.onNodeWithContentDescription("전체 파일 보기").performClick()
         compose.runOnIdle { assertTrue(!state.value.fileFolderView) }
         compose.onNodeWithContentDescription("미디어 파일 목록").assertExists()
+    }
+
+    @Test fun protectionNeedsExplicitConsentAndClearsOnlyTheSelection() {
+        show()
+        compose.onNodeWithContentDescription("기기 폴더별로 보기").performClick()
+        waitForCamera()
+        compose.onNodeWithContentDescription(camera).performClick()
+        compose.onNodeWithText("폴더 보호").performClick()
+        compose.onNodeWithText("같은 경로와 하위 폴더", substring = true).assertExists()
+        compose.onNodeWithText("취소").performClick()
+        compose.runOnIdle { assertTrue(state.value.protectedFolders.isEmpty()) }
+        compose.onNodeWithContentDescription("선택 가능한 파일 2개 모두 선택").performClick()
+        compose.onNodeWithText("폴더 보호").performClick()
+        compose.onNodeWithText("보호하기").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("폴더 보호 해제").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle {
+            assertEquals(setOf("DCIM/Camera/"), state.value.protectedFolders)
+            assertTrue(state.value.selected.isEmpty())
+            assertEquals(media, state.value.items)
+            assertTrue(reviewed.isEmpty())
+        }
+        compose.onNodeWithText("폴더 보호 해제").performClick()
+        compose.onNodeWithText("보호 해제").performClick()
+        compose.runOnIdle { assertTrue(state.value.protectedFolders.isEmpty()) }
     }
 
     @Test fun rememberedModeSupportsLargeTextAndDoesNotExposeFoldersAfterRevocation() {

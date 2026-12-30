@@ -50,6 +50,8 @@ import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.R
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.ReviewUpdate
+import com.hebi.gallipick.domain.SmartCategory
+import com.hebi.gallipick.AppSettings
 import com.hebi.gallipick.domain.summarizePicks
 import com.hebi.gallipick.domain.isSingleReview
 import com.hebi.gallipick.data.cloud.CloudAccountConnection
@@ -127,6 +129,8 @@ internal fun GalliPickApp(
     val cloudEnabled = cloudContent != null
     val destinations = remember(cloudEnabled) { visibleDestinations(cloudEnabled) }
     var selectedDestination by rememberSaveable { mutableStateOf(Destination.HOME) }
+    var fileCategory by rememberSaveable { mutableStateOf<SmartCategory?>(null) }
+    var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var openFilesDirectly by rememberSaveable { mutableStateOf(false) }
     var filesSearchVisible by rememberSaveable { mutableStateOf(false) }
     var openedFromCloudLibrary by rememberSaveable { mutableStateOf(false) }
@@ -168,6 +172,7 @@ internal fun GalliPickApp(
     var videoFromHome by rememberSaveable { mutableStateOf(false) }
     var historyEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     val picks = vm.picking
+    var collection by rememberSaveable { mutableStateOf<MemoryCollection?>(null) }
     val reviewNavigation = rememberReviewInboxNavigation()
     val inbox = remember(state.items, state.access, state.catalogReady, state.loading, state.catalogError,
         state.reviewEntries, state.similarGroups, state.burstGroups, state.photoAnalysis.phase) {
@@ -207,7 +212,13 @@ internal fun GalliPickApp(
         billingOrigin = null
         openedFromCloudLibrary = false
         openFilesDirectly = false
+        fileCategory = null
+        categoryFilter = null
         selectedDestination = destinationValue
+    }
+    fun returnToClassification() {
+        navigate(Destination.CLEANUP)
+        subscreen = AppSubscreen.Tool(GalleryTool.CLASSIFY)
     }
     fun openBilling(origin: Destination) {
         navigate(Destination.CLOUD)
@@ -286,7 +297,10 @@ internal fun GalliPickApp(
             } else inbox.mapTo(hashSetOf()) { it.id }
             val next = picks.next(eligible)
             if (next != null) showGroup(next)
-            else subscreen = AppSubscreen.Picks
+            else {
+                collection = null
+                subscreen = AppSubscreen.Picks
+            }
         }
     }
     fun confirmInboxCandidates() {
@@ -361,6 +375,8 @@ internal fun GalliPickApp(
     val storageConnection = cloudConnection.takeIf { cloudEnabled }
     val homeCloudStorage = key(storageConnection) { rememberHomeCloudStorage(storageConnection) }
     val homeVisible = destination == Destination.HOME && !secondaryScreenVisible
+    val memories = rememberMemories(state, vm.memoryExperiment &&
+        (homeVisible || (subscreen == AppSubscreen.Picks && collection != null)))
     // Only the video review screen writes the per-video notes outside AppUiState.
     val homeOverview = key(subscreen == AppSubscreen.LargeVideoReview) {
         rememberOverviewResult(state, active = homeVisible, project = ::HomeOverview)
@@ -390,6 +406,7 @@ internal fun GalliPickApp(
         (secondaryScreenVisible || destination != Destination.HOME || showHomeAdFlow || vm.galleryCart.files.isNotEmpty())) {
         when {
             secondaryScreenVisible -> closeSubscreen()
+            destination == Destination.FILES && fileCategory != null -> returnToClassification()
             destination == Destination.FILES && filesSearchVisible -> closeFilesSearch()
             destination != Destination.HOME -> navigate(Destination.HOME)
             vm.galleryCart.files.isNotEmpty() -> confirmCartExit = true
@@ -559,8 +576,21 @@ internal fun GalliPickApp(
                                     AppSubscreen.Picks -> {
                                         if (state.catalogAvailability != MediaCatalogAvailability.READY) {
                                             Column(Modifier.padding(16.dp)) {
-                                                ToolHeader("오늘 고른 사진", ::closeSubscreen, "홈으로 돌아가기")
+                                                ToolHeader(collection?.label ?: "오늘 고른 사진", ::closeSubscreen, "홈으로 돌아가기")
                                                 CatalogNotice(state.catalogAvailability, recovery)
+                                            }
+                                        } else if (collection != null) {
+                                            val photos = if (collection == MemoryCollection.MONTH) memories?.month
+                                                else memories?.anniversary
+                                            if (memories == null && !state.homePreviewHidden &&
+                                                (state.monthSince > 0 || state.anniversaryEnabled)) {
+                                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                            } else {
+                                                PicksScreen(com.hebi.gallipick.domain.PickSummary(photos.orEmpty(), emptyList(), 0, 0),
+                                                    onOpenMedia, onDone = ::closeSubscreen, onDeferred = {}, onReview = {},
+                                                    onArchive = null,
+                                                    title = if (photos.isNullOrEmpty()) "지금 볼 수 있는 사진이 없어요."
+                                                        else "${collection?.label} ${photos.size}장")
                                             }
                                         } else {
                                             val summary = remember(picks.reviewed, picks.included, state.items,
@@ -632,13 +662,27 @@ internal fun GalliPickApp(
                                         },
                                         onOpenSoftFocusResults = rewardedAnalysis.requestResults,
                                     )
-                                    is AppSubscreen.Tool -> GalleryToolScreen(
-                                        route.tool, state, vm, ::closeSubscreen, ::reviewStorageFiles,
-                                        onOpenMedia, { subscreen = AppSubscreen.Tool(it) },
-                                        backLabel = if (destination == Destination.CLOUD) "보관으로 돌아가기"
-                                        else "${destination.title}로 돌아가기",
-                                        recovery = recovery, exit = toolExit,
-                                    )
+                                    is AppSubscreen.Tool -> {
+                                        val toolContent: @Composable () -> Unit = {
+                                            GalleryToolScreen(
+                                                route.tool, state, vm, ::closeSubscreen, ::reviewStorageFiles,
+                                                onOpenMedia, { subscreen = AppSubscreen.Tool(it) },
+                                                backLabel = if (destination == Destination.CLOUD) "보관으로 돌아가기"
+                                                else "${destination.title}로 돌아가기",
+                                                recovery = recovery, exit = toolExit,
+                                                onFindAll = { category, filter ->
+                                                    navigate(Destination.FILES)
+                                                    openFilesDirectly = true
+                                                    fileCategory = category
+                                                    categoryFilter = AppSettings.encodeFilter(filter).toString()
+                                                    filesSearchVisible = true
+                                                },
+                                            )
+                                        }
+                                        if (route.tool == GalleryTool.CLASSIFY) {
+                                            screenState.SaveableStateProvider("classification", toolContent)
+                                        } else toolContent()
+                                    }
                                     AppSubscreen.StorageGoal -> StorageGoalScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
                                         onDuplicates = ::openDuplicates, onFolders = ::openFolderStorage,
@@ -646,8 +690,8 @@ internal fun GalliPickApp(
                                     )
                                     AppSubscreen.LargeVideoReview -> LargeVideoReviewScreen(
                                         state, ::closeSubscreen, ::reviewStorageFiles, onOpenMedia,
-                                        onAddCandidate = { vm.addFileSelection(listOf(it)) },
-                                        onRemoveCandidate = { vm.removeFileSelection(setOf(it.uri)) },
+                                        cart = vm.galleryCart,
+                                        onCartFull = { vm.showMessage("이번에 담을 수 있는 파일은 500개까지예요.") },
                                         onDecision = vm::noteMediaReview,
                                         startWithUnreviewed = videoFromHome,
                                         recovery = recovery,
@@ -693,6 +737,20 @@ internal fun GalliPickApp(
                                             onSettings = { navigate(Destination.SETTINGS) },
                                             onSwipe = ::openSwipe,
                                             onReview = ::openHomePick,
+                                            extra = {
+                                                if (!memories?.month.isNullOrEmpty()) {
+                                                    HomeLink("이번 달 고른 사진 ${memories?.month?.size}장", Icons.Outlined.PhotoLibrary) {
+                                                        collection = MemoryCollection.MONTH
+                                                        subscreen = AppSubscreen.Picks
+                                                    }
+                                                }
+                                                if (!memories?.anniversary.isNullOrEmpty()) {
+                                                    HomeLink("1년 전 오늘", Icons.Outlined.History) {
+                                                        collection = MemoryCollection.ANNIVERSARY
+                                                        subscreen = AppSubscreen.Picks
+                                                    }
+                                                }
+                                            },
                                             onRefresh = vm::refresh,
                                             onLargeVideos = {
                                                 navigate(Destination.CLEANUP)
@@ -709,6 +767,11 @@ internal fun GalliPickApp(
                                                     if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
                                                 },
                                                 openFilesDirectly = openFilesDirectly,
+                                                startCategory = fileCategory,
+                                                categoryFilter = remember(categoryFilter) {
+                                                    categoryFilter?.let { AppSettings.decodeFilter(org.json.JSONObject(it)) }
+                                                },
+                                                returnToCategory = ::returnToClassification,
                                                 showSearch = filesSearchVisible,
                                                 openedFromCloudLibrary = openedFromCloudLibrary,
                                                 resumeDetailVersion = resumeFileDetailVersion,

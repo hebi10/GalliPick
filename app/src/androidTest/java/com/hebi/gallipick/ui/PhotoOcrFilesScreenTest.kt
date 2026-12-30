@@ -15,6 +15,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
@@ -56,9 +58,18 @@ class PhotoOcrFilesScreenTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue(layouts.single().lineCount > 1)
         assertFalse(layouts.single().hasVisualOverflow)
-        listOf("사진 글자 분석 시작", "글자 분석 일시정지", "글자 분석 재개").forEach { label ->
+        fun tap(label: String) {
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         }
+        tap("사진 글자 분석 시작")
+        compose.onNodeWithText("취소").performClick()
+        compose.runOnIdle { assertEquals(OcrPhase.IDLE, phase.value) }
+        tap("사진 글자 분석 시작")
+        compose.onNodeWithText("기기에서 읽기").performClick()
+        tap("글자 분석 일시정지")
+        tap("글자 분석 재개")
+        compose.runOnIdle { assertEquals(OcrPhase.PAUSED, phase.value) }
+        compose.onNodeWithText("기기에서 계속 읽기").performClick()
         compose.runOnIdle { assertEquals(OcrPhase.RUNNING, phase.value) }
     }
 
@@ -109,7 +120,15 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("사진 속 글자").performClick()
         val search = compose.onNodeWithContentDescription("사진 속 글자 검색")
         search.performTextInput("서울")
+        search.performImeAction()
         awaitPhoto("trip.jpg")
+        // Finish the IME transition before switching to the full-screen gallery.
+        compose.waitUntil(5_000) {
+            compose.runOnUiThread {
+                ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+        }
         compose.onNodeWithText("글자 분석 완료").assertIsNotEnabled()
         compose.onNodeWithText("사진 다시 분석").assertDoesNotExist()
         compose.onNode(hasContentDescription("trip.jpg") and hasText("인식된 글자: 서울 여행 숙소 예약")).assertExists()
@@ -143,6 +162,64 @@ class PhotoOcrFilesScreenTest {
         compose.onNodeWithText("파일명·폴더").performClick()
         compose.runOnIdle { assertTrue(current.value.selected.isEmpty()) }
         compose.onNodeWithContentDescription("receipt.jpg").assertExists()
+    }
+
+    @Test fun folderShortcutScopesPhotoTextAndSelectionToDirectFilesOnOneVolume() {
+        val local = item("local", "camera.jpg").copy(volume = "external_primary", relativePath = "DCIM/Camera/")
+        val otherDrive = item("card", "card.jpg").copy(volume = "AB-CD", relativePath = local.relativePath)
+        val nested = item("trip", "nested.jpg").copy(volume = local.volume, relativePath = "DCIM/Camera/Trip/")
+        val images = listOf(local, otherDrive, nested)
+        val source = sampleOcrSource(images.map {
+            PhotoOcrEntry(it.uri, it.fingerprint, it.volumeVersion, "서울 영수증", OcrResultStatus.SUCCESS)
+        })
+        val current = mutableStateOf(AppUiState(
+            access = MediaAccess.FULL, catalogReady = true, items = images, filtered = images,
+            ocrScan = OcrScanState(OcrPhase.COMPLETE, completed = 3, total = 3),
+        ))
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(.65f)) {
+                    Surface(Modifier.requiredSize(400.dp, 850.dp)) {
+                        FilesScreenContent(current.value, false, { error("Review was not requested") }, {}, {},
+                            FilesScreenActions(
+                                setFilter = {}, selectAll = { results ->
+                                    current.value = current.value.copy(selected = results.map { it.uri }.toSet())
+                                },
+                                toggleSelection = {},
+                                clearSelection = { current.value = current.value.copy(selected = emptySet()) },
+                                savePreset = {}, deletePreset = {}, setProtected = { _, _ -> }, refresh = {},
+                                ocrSource = source,
+                                setFileFolderView = { current.value = current.value.copy(fileFolderView = it) },
+                            ), showSearch = true,
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("기기 폴더별로 보기").performClick()
+        val folder = "내부 저장공간 · DCIM/Camera 열기"
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription(folder).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription(folder).performClick()
+        compose.onNodeWithText("사진 속 글자").performClick()
+        compose.onNodeWithContentDescription("사진 속 글자 검색").performTextInput("영수증")
+        awaitPhoto(local.displayName)
+        compose.onNodeWithContentDescription(otherDrive.displayName).assertDoesNotExist()
+        compose.onNodeWithContentDescription(nested.displayName).assertDoesNotExist()
+        compose.onNodeWithContentDescription("선택 가능한 파일 1개 모두 선택").performClick()
+        compose.runOnIdle {
+            assertTrue(current.value.fileFolderView)
+            assertEquals(setOf(local.uri), current.value.selected)
+        }
+        compose.onNodeWithContentDescription("파일 추가 작업").performClick()
+        compose.onNodeWithText("조건 초기화").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription("폴더 목록으로").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithContentDescription("파일 이름 또는 폴더 검색").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("선택 가능한 파일 1개 모두 선택").assertExists()
+        compose.runOnIdle { assertTrue(current.value.selected.isEmpty()) }
     }
 
     @Test fun partialAccessDoesNotExposeStaleOcrText() {

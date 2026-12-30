@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
@@ -50,6 +51,30 @@ class ArchiveDesignTest {
 
     @Test fun archiveLight() = captureArchive(dark = false)
     @Test fun archiveDark() = captureArchive(dark = true)
+
+    @Test fun incompleteUploadDoesNotBlockEarlierVerifiedBackupsOrOfferCleanup() {
+        val readable = mutableStateOf(true)
+        val allowed = mutableStateOf(true)
+        var opened: CloudRoute? = null
+        compose.setContent {
+            GalliPickTheme {
+                ArchiveSteps(canRead = readable.value, canReview = allowed.value, mayUpload = true,
+                    awaitingVerification = true, onNavigate = { opened = it })
+            }
+        }
+        compose.onNodeWithText("2단계 · 기기 사본 검토").assertDoesNotExist()
+        compose.onNodeWithText("기존 백업 확인").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(CloudRoute.SPACE, opened)
+            readable.value = false
+        }
+        compose.onNodeWithTag("cloud-route-SPACE").assertDoesNotExist()
+        compose.runOnIdle {
+            readable.value = true
+            allowed.value = false
+        }
+        compose.onNodeWithTag("cloud-route-SPACE").assertDoesNotExist()
+    }
 
     private fun captureArchive(dark: Boolean) {
         showArchive(dark)

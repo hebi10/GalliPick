@@ -246,7 +246,7 @@ internal fun HomeScreen(
 }
 
 @Composable
-private fun HomeLink(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, open: () -> Unit) {
+internal fun HomeLink(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).galliCardSurface()
         .semantics { role = Role.Button }.plainClick(action = open).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

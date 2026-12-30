@@ -15,6 +15,11 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean("home_preview_hidden", hidden).apply()
     }
 
+    internal fun monthSince() = prefs.getLong("experiment_month_since", 0L)
+    internal fun anniversaryEnabled() = prefs.getBoolean("experiment_anniversary", false)
+    internal fun saveMonthSince(since: Long) { prefs.edit().putLong("experiment_month_since", since).apply() }
+    internal fun saveAnniversary(enabled: Boolean) { prefs.edit().putBoolean("experiment_anniversary", enabled).apply() }
+
     fun hasReviewedMedia(): Boolean = prefs.getBoolean("review_started", false)
     fun noteMediaReview() { prefs.edit().putBoolean("review_started", true).apply() }
 

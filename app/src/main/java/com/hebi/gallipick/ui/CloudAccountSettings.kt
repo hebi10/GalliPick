@@ -93,15 +93,39 @@ internal fun RefreshProductionCloudBackupAccess(connection: CloudAccountConnecti
     }
 }
 
+internal data class BackupProgressSummary(val verified: Int, val pending: Int, val failed: Int, val remaining: Int) {
+    val allVerified get() = verified > 0 && pending == 0 && failed == 0 && remaining == 0
+    val label get() = "확인 완료 ${verified}개 · 검증 대기 ${pending}개 · 실패 ${failed}개 · 남은 파일 ${remaining}개"
+}
+
+internal fun backupProgress(total: Int, results: List<CloudBackupResult>): BackupProgressSummary {
+    val verified = results.count { it == CloudBackupResult.VERIFIED }
+    val pending = results.count { it == CloudBackupResult.VERIFICATION_PENDING }
+    return BackupProgressSummary(verified, pending, results.size - verified - pending, (total - results.size).coerceAtLeast(0))
+}
+
 @Composable
-internal fun CloudManualUploadNotice(upload: CloudManualUploadState?) {
+internal fun CloudManualUploadNotice(
+    upload: CloudManualUploadState?,
+    batch: CloudManualUploadBatchState? = null,
+    summary: BackupProgressSummary? = null,
+) {
+    summary?.let { CloudStatusMessage(it.label) }
     val notice = when (upload?.phase) {
         CloudBackupPhase.READING_ORIGINAL -> "클라우드에 올릴 원본을 확인하는 중입니다."
         CloudBackupPhase.UPLOADING -> "클라우드에 원본을 올리는 중입니다."
         CloudBackupPhase.VERIFYING -> "서버에서 원본을 확인하는 중입니다."
         null -> when {
+            batch?.paused == true -> "백업을 잠시 멈췄어요. 원본 백업에서 이어서 올릴 수 있어요."
+            batch?.stopped == true -> "백업이 중단됐어요. 계정과 남은 파일을 확인해 주세요."
             upload?.paused == true -> "업로드가 일시중지되었습니다. 원본 백업에서 이어서 올릴 수 있습니다."
-            upload?.result == CloudBackupResult.VERIFICATION_PENDING -> null
+            upload?.result == CloudBackupResult.VERIFICATION_PENDING || summary != null && summary.pending > 0 ->
+                "전송한 원본을 검증하고 있어요. 보관함에서 결과를 확인해 주세요."
+            upload?.result == CloudBackupResult.VERIFIED && batch == null -> "선택한 원본 1개의 백업을 확인했어요."
+            upload?.result == CloudBackupResult.QUOTA_REACHED -> "보관 공간이 부족해요. 요금제와 남은 용량을 확인해 주세요."
+            upload?.result == CloudBackupResult.NETWORK_ERROR -> "연결이 끊겼어요. 네트워크를 확인한 뒤 다시 시도해 주세요."
+            upload?.result == CloudBackupResult.RATE_LIMITED -> cloudRequestLimitMessage(upload.retryAtMs)
+            summary != null && summary.failed > 0 -> "일부 원본의 백업을 확인하지 못했어요. 원본 백업에서 실패한 파일을 다시 확인해 주세요."
             upload?.result != null && upload.result != CloudBackupResult.VERIFIED ->
                 "업로드가 완료되지 않았습니다. 원본 백업에서 다시 시도할 수 있습니다."
             else -> null
@@ -140,8 +164,15 @@ internal fun CloudScreen(
     var switchingCheckoutAccount by remember { mutableStateOf(false) }
     val canOpenBilling = connection.billing != null && access != CloudAccessState.UNAVAILABLE
     val accountUid = account?.uid
-    val manualUpload = accountUid?.let { uid ->
-        LocalCloudManualUpload.current?.stateFor(CloudManualUploadOwner(uid, namespace ?: CloudBackupNamespace.DEVELOPMENT))
+    val transfers = LocalCloudManualUpload.current
+    val owner = accountUid?.let { CloudManualUploadOwner(it, namespace ?: CloudBackupNamespace.DEVELOPMENT) }
+    val manualUpload = owner?.let { transfers?.stateFor(it) }
+    val batch = owner?.let { transfers?.batchStateFor(it) }
+    val summary = batch?.let { backupProgress(it.total, it.outcomes.map { row -> row.result }) }
+    val awaitingVerification = when {
+        batch != null -> batch.running || summary?.allVerified != true
+        manualUpload != null -> manualUpload.result != CloudBackupResult.VERIFIED
+        else -> false
     }
     LaunchedEffect(accountUid, access, checkoutSignInPending, switchingCheckoutAccount) {
         if (!switchingCheckoutAccount && checkoutSignInPending && access == CloudAccessState.SIGNED_IN) {
@@ -214,12 +245,11 @@ internal fun CloudScreen(
     val routeScroll = key(accountUid, route) { rememberScrollState() }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (overview) {
-            Box(Modifier.widthIn(max = 660.dp).fillMaxWidth()) {
-                GalliTabHeader(route.title) {
-                    if (storageUid != null && storageState?.canRefresh == true) {
-                        GalliTabRefreshAction("저장공간 사용량 새로고침", checking = storageState.checking) {
-                            connection.storageUsage.refreshOverview(storageUid)
-                        }
+            // Keep the refresh target aligned with Files. Only the reading column is width-limited.
+            GalliTabHeader(route.title) {
+                if (storageUid != null && storageState?.canRefresh == true) {
+                    GalliTabRefreshAction("저장공간 사용량 새로고침", checking = storageState.checking) {
+                        connection.storageUsage.refreshOverview(storageUid)
                     }
                 }
             }
@@ -242,7 +272,7 @@ internal fun CloudScreen(
                 CloudHeader(route, onBack)
             }
             if ((route == CloudRoute.OVERVIEW || route == CloudRoute.LIBRARY) && access == CloudAccessState.SIGNED_IN) {
-                CloudManualUploadNotice(manualUpload)
+                CloudManualUploadNotice(manualUpload, batch, summary)
             }
             val onNavigate: (CloudRoute) -> Unit = {
                 checkoutUid = if (it == CloudRoute.BILLING) accountUid else null
@@ -278,6 +308,7 @@ internal fun CloudScreen(
                             ArchiveSteps(
                                 canRead = canReadBackupCatalog,
                                 canReview = canReview,
+                                awaitingVerification = awaitingVerification,
                                 mayUpload = when {
                                     observation?.checkFailure != null || grant == null -> null
                                     else -> grant.allowsManualUpload(System.currentTimeMillis())

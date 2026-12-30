@@ -44,7 +44,7 @@ internal fun PicksScreen(
                         style = MaterialTheme.typography.headlineSmall)
                     IconAction("닫기", Icons.Outlined.Close, onClick = onDone)
                 }
-                Text(if (title == null) "원본은 제자리에 있어요." else "기기에서 원본을 열어 볼 수 있어요.",
+                if (title == null || kept.isNotEmpty()) Text(if (title == null) "원본은 제자리에 있어요." else "기기에서 원본을 열어 볼 수 있어요.",
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge, color = Muted)
             }
             items(kept.chunked(3), key = { it.first().uri }) { row ->

@@ -105,6 +105,8 @@ class PhotoOcrNativeCaptureTest {
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithContentDescription(items[0].displayName).fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithContentDescription(items[0].displayName).assertIsDisplayed()
+            compose.onNodeWithContentDescription(items[1].displayName).assertDoesNotExist()
             capture(output, "02-ocr-matching-results", captures)
             File(output, "stage13a-manifest.json").writeText(JSONObject()
                 .put("profile", args.getString("captureProfile") ?: "unknown")
