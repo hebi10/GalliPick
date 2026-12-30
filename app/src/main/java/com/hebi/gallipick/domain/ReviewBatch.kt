@@ -31,6 +31,7 @@ internal fun reviewRows(
     items: List<MediaItem>,
     protectedFolders: Set<String>,
     now: Long,
+    previous: List<PhotoReviewEntry> = emptyList(),
 ): List<PhotoReviewEntry>? {
     if (updates.isEmpty() || updates.distinctBy { it.group.id }.size != updates.size) return null
     val byUri = items.associateBy { it.uri }
@@ -50,8 +51,28 @@ internal fun reviewRows(
             rows += PhotoReviewEntry(group.id, uri, current.fingerprint, current.volumeVersion, decision, now)
         }
     }
-    if (groups.any { it.photos.size > 1 && it.photos.all { p -> p.item.uri in candidates } }) return null
+    if (candidates.isNotEmpty()) {
+        val replaced = updates.mapTo(hashSetOf()) { it.group.id }
+        val retained = previous.filter { it.groupId !in replaced && byUri[it.uri]?.let { item -> it.isCurrent(item) } == true }
+        val combined = rows + retained
+        val eligible = actionableReviewUris(PhotoReviewInboxPolicy.valid(
+            groups + singleReviewGroups(items, combined), combined, protectedFolders), combined)
+        if (!eligible.containsAll(candidates)) return null
+        if (groups.any { group -> group.photos.size > 1 && group.photos.any { it.item.uri in candidates } &&
+                group.photos.all { it.item.uri in eligible } }) return null
+    }
     return rows
+}
+
+/** A hold in any current review takes priority over a candidate in another. */
+internal fun actionableReviewUris(
+    valid: List<PhotoReviewEntry>,
+    all: List<PhotoReviewEntry> = valid,
+): Set<String> {
+    val held = all.filter { it.decision != PhotoReviewDecision.CANDIDATE }
+        .mapTo(hashSetOf()) { Triple(it.uri, it.fingerprint, it.volumeVersion) }
+    return valid.filter { it.decision == PhotoReviewDecision.CANDIDATE &&
+        Triple(it.uri, it.fingerprint, it.volumeVersion) !in held }.mapTo(linkedSetOf()) { it.uri }
 }
 
 internal data class PickSummary(

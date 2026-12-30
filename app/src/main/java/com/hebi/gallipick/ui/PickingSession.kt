@@ -6,6 +6,8 @@ import com.hebi.gallipick.domain.*
 /** Lives in the activity ViewModel. Store decisions in Room only after an explicit save.
  * The queue, pending navigation and current cleanup candidates never enter saved state. */
 internal class PickingSession {
+    var visit by mutableStateOf(java.util.UUID.randomUUID().toString())
+        private set
     var order by mutableStateOf<List<String>>(emptyList())
         private set
     var position by mutableIntStateOf(0)
@@ -21,6 +23,7 @@ internal class PickingSession {
 
     fun start(ids: List<String> = emptyList(), inbox: Boolean = false) {
         if (saving) return
+        visit = java.util.UUID.randomUUID().toString()
         position = 0
         order = ids.distinct()
         reviewed = emptyList()

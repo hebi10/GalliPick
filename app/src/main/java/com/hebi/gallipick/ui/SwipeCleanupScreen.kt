@@ -47,7 +47,7 @@ internal fun swipeChoice(dx: Float, dy: Float, threshold: Float): SwipeChoice? =
 }
 
 internal fun previousSwipeFile(files: List<MediaItem>, next: Int, version: String?): MediaItem? =
-    files.getOrNull(next - 1)?.takeIf { it.canTrash() && !it.isTrashed && videoReviewKey(it) == version }
+    files.getOrNull(next - 1)?.takeIf { !it.isTrashed && it.canTrash() && videoReviewKey(it) == version }
 
 // Keep potentially large queues out of saved instance state. Store URI and version
 // only in memory for this visit, even when the activity is recreated.
@@ -58,10 +58,33 @@ internal class SwipeDeferredState : ViewModel() {
 }
 
 internal class SwipeReviewSession(val id: String) {
+    var next by mutableIntStateOf(0)
+    var previousVersion by mutableStateOf<String?>(null)
+    var lastChoice by mutableStateOf<SwipeChoice?>(null)
     var round by mutableStateOf<Map<String, String>?>(null)
         private set
     private val later = mutableStateMapOf<String, String>()
-    val decisions = mutableStateMapOf<String, SwipeChoice>()
+    private val decisions = mutableStateMapOf<String, SwipeChoice>()
+    private var last: Pair<String, SwipeChoice?>? = null
+
+    fun hasDecision(file: MediaItem) = videoReviewKey(file) in decisions
+
+    fun record(file: MediaItem, choice: SwipeChoice) {
+        val version = videoReviewKey(file)
+        last = version to decisions[version]
+        decisions[version] = choice
+        if (choice == SwipeChoice.DEFER) later[file.uri] = version else later.remove(file.uri)
+    }
+
+    fun undo(file: MediaItem) {
+        val version = videoReviewKey(file)
+        val previous = last?.takeIf { it.first == version } ?: return
+        val old = previous.second
+        if (old == null) decisions.remove(version) else decisions[version] = old
+        if (old == SwipeChoice.DEFER) later[file.uri] = version else later.remove(file.uri)
+        last = null
+    }
+
     fun changes(files: List<MediaItem>): List<ReviewUpdate> = files.mapNotNull { file ->
         val choice = when (decisions[videoReviewKey(file)]) {
             SwipeChoice.KEEP -> PhotoReviewDecision.KEEP
@@ -79,6 +102,7 @@ internal class SwipeReviewSession(val id: String) {
 
     fun repeatDeferred() {
         round = later.toMap()
+        last = null
         later.clear()
     }
 }
@@ -95,40 +119,46 @@ internal fun SwipeCleanupScreen(
     onApply: ((List<ReviewUpdate>, Boolean) -> Unit)? = null,
     saving: Boolean = false,
     previousDecision: PhotoReviewDecision? = null,
+    visitId: String? = null,
+    protectedFolders: Set<String> = emptySet(),
 ) {
-    // Save only the cursor and version digests. Never put a whole media catalog in the activity bundle.
-    var next by rememberSaveable { mutableIntStateOf(0) }
-    var previousVersion by rememberSaveable { mutableStateOf<String?>(null) }
-    var lastChoice by rememberSaveable { mutableStateOf<SwipeChoice?>(null) }
-    var preview by rememberSaveable { mutableStateOf<String?>(null) }
     val holder = viewModel<SwipeDeferredState>()
-    val visit = rememberSaveable { UUID.randomUUID().toString() }
+    val visit = visitId ?: rememberSaveable { UUID.randomUUID().toString() }
     val deferred = remember(holder, visit) { holder.session(visit) }
+    // Decisions and cursor share the same lifetime. Process death must reset both.
+    var next by deferred::next
+    var previousVersion by deferred::previousVersion
+    var lastChoice by deferred::lastChoice
+    var preview by remember { mutableStateOf<String?>(null) }
     val versions = deferred.round
     var confirmExit by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val changes = deferred.changes(files)
     val pending = changes.sumOf { it.include.size }
-    fun leave() {
-        if (saving) return
-        if (onApply != null && changes.isNotEmpty()) confirmExit = true else onBack()
+    val leave: () -> Unit = {
+        if (!saving) {
+            if (onApply != null && deferred.changes(files).isNotEmpty()) confirmExit = true else onBack()
+        }
     }
-    BackHandler(onBack = ::leave)
+    BackHandler(onBack = leave)
     val deck = remember(files, versions) {
         if (versions == null) files else files.filter { it.uri in versions && versions[it.uri] == videoReviewKey(it) }
     }
-    val previous = previousSwipeFile(deck, next, previousVersion)
+    val previous = (if (onApply == null) previousSwipeFile(deck, next, previousVersion)
+        else deck.getOrNull(next - 1)?.takeIf { !it.isTrashed && videoReviewKey(it) == previousVersion })?.takeIf {
+        onApply == null || deck.take(next).all(deferred::hasDecision)
+    }
     val position = if (previous == null) 0 else next
     val current = deck.getOrNull(position)
-    val canAdd = cartRemaining > (if (onApply != null) pending else 0)
+    val isProtected = current != null && !com.hebi.gallipick.domain.SimilarPhotoReviewPolicy.allowed(current, protectedFolders)
+    val canAdd = !isProtected && cartRemaining > (if (onApply != null) pending else 0)
     val canUndo = previous != null && lastChoice != null
 
     fun decide(choice: SwipeChoice) {
-        if (saving || current == null || current.isTrashed || !current.canTrash() || (choice == SwipeChoice.CART && !canAdd)) return
+        if (saving || current == null || current.isTrashed || (choice == SwipeChoice.CART && !canAdd)) return
         // Two taps before the next composition must not enqueue the same card twice.
         val key = videoReviewKey(current)
         if (previousVersion == key && next == position + 1) return
-        deferred.decisions[key] = choice
-        if (choice == SwipeChoice.DEFER) deferred.defer(current)
+        deferred.record(current, choice)
         previousVersion = key
         lastChoice = choice
         next = position + 1
@@ -137,9 +167,8 @@ internal fun SwipeCleanupScreen(
 
     fun undo() {
         if (saving || previous == null || lastChoice == null) return
-        deferred.decisions.remove(videoReviewKey(previous))
+        deferred.undo(previous)
         val undoCart = lastChoice == SwipeChoice.CART
-        if (lastChoice == SwipeChoice.DEFER) deferred.undoDefer(previous)
         lastChoice = null
         next = position - 1
         previousVersion = deck.getOrNull(next - 1)?.let(::videoReviewKey)
@@ -148,7 +177,7 @@ internal fun SwipeCleanupScreen(
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = ::leave)
+            IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = leave)
             Text("한 장씩 넘기기", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (onApply == null) TextAction("담은 파일", onCart)
             else Text("${minOf(position + 1, deck.size)} / ${deck.size}", color = Muted)
@@ -173,8 +202,9 @@ internal fun SwipeCleanupScreen(
                         val detail = if (current.kind == MediaKind.VIDEO) "동영상 · ${durationLabel(current.durationMs)}" else "사진"
                         Text("$detail · ${bytesLabel(current.sizeBytes)} · ${current.relativePath}",
                             style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(if (canAdd) "왼쪽은 후보, 위는 보류, 오른쪽은 남김이에요."
-                            else "장바구니가 가득 찼습니다. 후보를 비운 뒤 추가해 주세요.",
+                        Text(if (isProtected) "보호된 사진은 남김과 보류만 선택할 수 있어요."
+                            else if (canAdd) "왼쪽은 후보, 위는 보류, 오른쪽은 남김이에요."
+                            else "담을 수 있는 개수에 도달했어요. 후보를 줄여 주세요.",
                             style = MaterialTheme.typography.bodySmall, color = Muted)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             for (choice in SwipeChoice.entries) {

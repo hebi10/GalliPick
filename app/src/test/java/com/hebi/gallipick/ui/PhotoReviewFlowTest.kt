@@ -20,6 +20,23 @@ class PhotoReviewFlowTest {
         PhotoReviewEntry(group.id, it.uri, it.fingerprint, it.volumeVersion, choice, 1L)
     }
 
+    @Test fun replacingOneReviewDropsItsCandidatesButDoesNotEraseManualSources() {
+        val cart = GalleryCart()
+        val files = a.items.take(3)
+        val manual = files.take(1)
+        cart.add(manual)
+        val decision = ReviewUpdate(a, files.associate { it.uri to CANDIDATE }, files.map { it.uri }.toSet())
+        cart.replaceReview(setOf(a.id), emptySet(), listOf(decision), files)
+        assertEquals(files, cart.files)
+        cart.replaceReview(setOf(a.id), emptySet(), emptyList(), emptyList())
+        assertEquals(manual, cart.files)
+        cart.replaceReview(setOf(a.id), setOf(manual.single().uri), emptyList(), emptyList())
+        assertTrue(cart.files.isEmpty())
+        cart.replaceReview(setOf(a.id), emptySet(), listOf(decision), files)
+        cart.reconcile(emptyList())
+        assertTrue(cart.files.isEmpty())
+    }
+
     @Test fun deferredQueueSkipsCompletedAndMissingGroupsAndNeverLoopsBack() {
         val groups = listOf(a, b, c)
         val entries = marks(a, DEFER) + marks(b, KEEP) + marks(c, DEFER)

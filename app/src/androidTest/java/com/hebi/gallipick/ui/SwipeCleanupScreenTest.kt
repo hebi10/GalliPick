@@ -113,6 +113,19 @@ class SwipeCleanupScreenTest {
         compose.onNodeWithTag("swipe-cleanup-preview").performTouchInput { swipeLeft() }
         compose.runOnIdle { assertEquals(1, adds) }
     }
+    @Test fun undoInTheSecondRoundRestoresTheOriginalHold() {
+        val session = SwipeReviewSession("fixture")
+        val photo = files.first()
+        session.record(photo, SwipeChoice.DEFER)
+        session.repeatDeferred()
+        session.record(photo, SwipeChoice.KEEP)
+        session.undo(photo)
+        assertEquals(1, session.count)
+        val saved = session.changes(files).single()
+        assertEquals(com.hebi.gallipick.domain.PhotoReviewDecision.DEFER, saved.choices[photo.uri])
+        assertTrue(saved.include.isEmpty())
+    }
+
     @Test fun nothingIsAddedBeforeExplicitSaveAndBackCanDiscard() {
         var saves = 0
         var left = false

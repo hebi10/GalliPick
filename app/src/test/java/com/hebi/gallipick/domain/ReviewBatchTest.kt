@@ -41,6 +41,26 @@ class ReviewBatchTest {
         assertNull(reviewRows(listOf(make(group, 2).copy(include = setOf("u1"))), groups, items, emptySet(), 100))
     }
 
+    @Test fun aKeepOrDeferralInAnotherGroupBlocksTheSameCandidate() {
+        val entry = PhotoReviewEntry("single:u1", "u1", "f", "v", PhotoReviewDecision.CANDIDATE, 10)
+        assertEquals(setOf("u1"), actionableReviewUris(listOf(entry, entry.copy(groupId = "g"))))
+        for (choice in listOf(PhotoReviewDecision.KEEP, PhotoReviewDecision.DEFER)) {
+            assertTrue(actionableReviewUris(listOf(entry, entry.copy(groupId = "g", decision = choice))).isEmpty())
+        }
+    }
+
+    @Test fun twoSavesMustAlsoLeaveASurvivorAndHonorHoldsWhileGroupsRebuild() {
+        val first = items.take(3).map { make(it.asSingleReview(), 0) }
+        val prior = requireNotNull(reviewRows(first, groups, items, emptySet(), 1))
+        val last = listOf(make(items[3].asSingleReview(), 0))
+        assertNull(reviewRows(last, groups, items, emptySet(), 2, prior))
+        val hold = prior[0].copy(groupId = "rebuilding", decision = PhotoReviewDecision.DEFER)
+        assertFalse("u1" in actionableReviewUris(prior, prior + hold))
+        assertTrue("u1" in actionableReviewUris(prior, prior + hold.copy(volumeVersion = "old")))
+        assertNull(reviewRows(first, emptyList(), items, emptySet(), 3, listOf(hold)))
+        assertNotNull(reviewRows(last, groups, items, emptySet(), 4, prior + hold))
+    }
+
     @Test fun singletonIsBoundToOneExactVersionAndCannotBypassGroupRetention() {
         val single = items.first().asSingleReview()
         val rows = requireNotNull(reviewRows(listOf(make(single, 0)), emptyList(), items, emptySet(), 10))

@@ -497,9 +497,15 @@ internal fun GalliPickApp(
                                         }
                                     }
                                     is AppSubscreen.PhotoCompare -> {
+                                        val comparison = rememberSaveableStateHolder()
                                         val reviewGroups = if (route.mode == PhotoReviewMode.BURST) state.burstGroups else state.similarGroups
                                         val group = inbox.firstOrNull { it.id == route.groupId && !it.isSingleReview }
-                                        if (group == null) {
+                                        if (state.catalogAvailability != MediaCatalogAvailability.READY) {
+                                            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                                                ToolHeader("사진 비교", ::closeSubscreen, "목록으로 돌아가기")
+                                                CatalogNotice(state.catalogAvailability, recovery)
+                                            }
+                                        } else if (group == null) {
                                             PhotoResultsContent(
                                                 route.mode, state,
                                                 onBack = {
@@ -509,41 +515,46 @@ internal fun GalliPickApp(
                                                         AppSubscreen.ReviewInbox
                                                     } else AppSubscreen.PhotoAnalysis
                                                 },
-                                                onCompare = { subscreen = route.copy(groupId = it) },
+                                                onCompare = { id ->
+                                                    picks.start(listOf(id), route.source == PhotoCompareSource.INBOX)
+                                                    subscreen = route.copy(groupId = id)
+                                                },
                                                 onOpenMedia = onOpenMedia,
                                                 onReview = ::reviewSimilarCandidates,
                                             )
-                                        } else SimilarPhotoCompareScreen(
-                                            group = group,
-                                            groupIndex = if (route.groupId in picks.order) picks.position + 1 else reviewGroups.indexOf(group) + 1,
-                                            groupCount = if (route.groupId in picks.order) picks.order.size else reviewGroups.size,
-                                            entries = state.reviewEntries,
-                                            onApplyReview = { choices, include, moveOn ->
-                                                vm.applyReview(listOf(ReviewUpdate(group, choices, include)), moveOn)
-                                            },
-                                            saving = picks.saving,
-                                            nextLabel = if (picks.position < picks.order.lastIndex) "저장하고 다음 묶음" else "저장하고 마치기",
-                                            selectedUris = state.selected,
-                                            protectedFolders = state.protectedFolders,
-                                            onBack = ::closeSubscreen,
-                                            onToggleCandidate = { vm.toggleSimilarCandidate(group.id, it) },
-                                            onOpenMedia = onOpenMedia,
-                                            onReview = ::reviewSimilarCandidates,
-                                            title = when (route.mode) {
-                                                PhotoReviewMode.BURST -> "연속 촬영 사진 비교"
-                                                PhotoReviewMode.SOFT_FOCUS -> "선명도 비교"
-                                                PhotoReviewMode.SIMILAR -> "사진 비교"
-                                            },
-                                            groupTitle = if (route.mode == PhotoReviewMode.BURST) "연속 촬영 묶음" else "유사 사진 묶음",
-                                            explanation = when (route.mode) {
-                                                PhotoReviewMode.BURST ->
-                                                    "촬영 시각과 장면이 가까운 사진입니다. 여러 장을 남길 수 있으며 직접 정리 후보를 선택합니다."
-                                                PhotoReviewMode.SOFT_FOCUS ->
-                                                    "선명도는 추정값입니다. 원본을 확인하고 여러 장을 남길 수 있으며 정리 후보는 직접 선택합니다."
-                                                PhotoReviewMode.SIMILAR ->
-                                                    "여러 장을 남길 수 있습니다. 미리보기 선택과 정리 후보 선택은 별도 동작입니다."
-                                            },
-                                        )
+                                        } else comparison.SaveableStateProvider(picks.visit + ":" + route.groupId) {
+                                            SimilarPhotoCompareScreen(
+                                                group = group,
+                                                groupIndex = if (route.groupId in picks.order) picks.position + 1 else reviewGroups.indexOf(group) + 1,
+                                                groupCount = if (route.groupId in picks.order) picks.order.size else reviewGroups.size,
+                                                entries = state.reviewEntries,
+                                                onApplyReview = { choices, include, moveOn ->
+                                                    vm.applyReview(listOf(ReviewUpdate(group, choices, include)), moveOn)
+                                                },
+                                                saving = picks.saving,
+                                                nextLabel = if (picks.position < picks.order.lastIndex) "저장하고 다음 묶음" else "저장하고 마치기",
+                                                selectedUris = state.selected,
+                                                protectedFolders = state.protectedFolders,
+                                                onBack = ::closeSubscreen,
+                                                onToggleCandidate = { vm.toggleSimilarCandidate(group.id, it) },
+                                                onOpenMedia = onOpenMedia,
+                                                onReview = ::reviewSimilarCandidates,
+                                                title = when (route.mode) {
+                                                    PhotoReviewMode.BURST -> "연속 촬영 사진 비교"
+                                                    PhotoReviewMode.SOFT_FOCUS -> "선명도 비교"
+                                                    PhotoReviewMode.SIMILAR -> "사진 비교"
+                                                },
+                                                groupTitle = if (route.mode == PhotoReviewMode.BURST) "연속 촬영 묶음" else "유사 사진 묶음",
+                                                explanation = when (route.mode) {
+                                                    PhotoReviewMode.BURST ->
+                                                        "촬영 시각과 장면이 가까운 사진입니다. 여러 장을 남길 수 있으며 직접 정리 후보를 선택합니다."
+                                                    PhotoReviewMode.SOFT_FOCUS ->
+                                                        "선명도는 추정값입니다. 원본을 확인하고 여러 장을 남길 수 있으며 정리 후보는 직접 선택합니다."
+                                                    PhotoReviewMode.SIMILAR ->
+                                                        "여러 장을 남길 수 있습니다. 미리보기 선택과 정리 후보 선택은 별도 동작입니다."
+                                                },
+                                            )
+                                        }
                                     }
                                     AppSubscreen.Picks -> {
                                         if (state.catalogAvailability != MediaCatalogAvailability.READY) {
@@ -585,6 +596,7 @@ internal fun GalliPickApp(
                                         onAnalyze = ::openPhotoAnalysis,
                                         onMark = vm::markReviewDecision,
                                         onCompare = { id, burst ->
+                                            picks.start(listOf(id), inbox = true)
                                             vm.clearSelection()
                                             val mode = if (burst) PhotoReviewMode.BURST else PhotoReviewMode.SIMILAR
                                             subscreen = AppSubscreen.PhotoCompare(mode, id, PhotoCompareSource.INBOX)

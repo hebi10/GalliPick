@@ -121,11 +121,12 @@ internal fun SimilarPhotoCompareScreen(
             ?: current.photos.first { it.item.uri != first.uri }.item
         val focused = if (activeSlot == "A") first else second
         val list = rememberLazyListState()
-        fun exit() {
-            if (saving) return
-            if (onApplyReview != null && draft != saved) leaving = true else onBack()
+        val exit: () -> Unit = {
+            if (!saving) {
+                if (onApplyReview != null && draft != saved) leaving = true else onBack()
+            }
         }
-        BackHandler(onBack = ::exit)
+        BackHandler(onBack = exit)
         val shown = if (onApplyReview != null) draft else PhotoReviewDraft(
             draft.decisions.filterValues { it != CANDIDATE } +
                 current.photos.filter { it.item.uri in selectedUris }.associate { it.item.uri to CANDIDATE },
@@ -217,7 +218,7 @@ internal fun SimilarPhotoCompareScreen(
             }
             Column(Modifier.widthIn(max = 1220.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconAction("유사 사진 목록으로 돌아가기", Icons.Outlined.ArrowBack, onClick = ::exit)
+                    IconAction("유사 사진 목록으로 돌아가기", Icons.Outlined.ArrowBack, onClick = exit)
                     Text(if (title == "사진 비교" && onApplyReview != null) "비슷한 사진" else title,
                         Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                     Text("$groupIndex / $groupCount", style = MaterialTheme.typography.bodyLarge, color = Muted)

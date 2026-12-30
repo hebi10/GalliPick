@@ -50,14 +50,42 @@ internal class GalleryCart {
     var files by mutableStateOf(emptyList<MediaItem>())
         private set
 
+    private val manual = hashSetOf<String>()
+    private val reviewSources = mutableMapOf<String, MutableSet<String>>()
+
     fun add(items: List<MediaItem>): Int {
         val before = files.size
         files = cartWithAdditions(files, items)
+        val accepted = files.mapTo(hashSetOf()) { it.uri }
+        items.filter { it.uri in accepted }.mapTo(manual) { it.uri }
         return files.size - before
     }
 
-    fun remove(file: MediaItem) { files = files.filterNot { it.uri == file.uri } }
-    fun reconcile(current: List<MediaItem>) { files = retainedCart(files, current) }
+    fun retaining(replaced: Set<String>, held: Set<String>): List<MediaItem> = files.filter { file ->
+        file.uri !in held && (file.uri in manual || reviewSources[file.uri]?.any { it !in replaced } == true)
+    }
+
+    fun replaceReview(replaced: Set<String>, held: Set<String>, updates: List<ReviewUpdate>, additions: List<MediaItem>) {
+        val survivors = retaining(replaced, held)
+        reviewSources.values.forEach { it.removeAll(replaced) }
+        val accepted = additions.mapTo(hashSetOf()) { it.uri }
+        updates.forEach { update ->
+            update.include.filter { it in accepted && it !in held }.forEach { uri ->
+                reviewSources.getOrPut(uri) { hashSetOf() }.add(update.group.id)
+            }
+        }
+        publish(cartWithAdditions(survivors, additions.filterNot { it.uri in held }))
+    }
+
+    private fun publish(current: List<MediaItem>) {
+        val uris = current.mapTo(hashSetOf()) { it.uri }
+        manual.retainAll(uris)
+        reviewSources.keys.retainAll(uris)
+        files = current
+    }
+
+    fun remove(file: MediaItem) = publish(files.filterNot { it.uri == file.uri })
+    fun reconcile(current: List<MediaItem>) = publish(retainedCart(files, current))
 }
 
 @Composable
@@ -129,18 +157,19 @@ internal fun GalleryToolScreen(
                     val pick = vm.picking
                     val target = pick.order.getOrNull(pick.position)?.takeIf { it.startsWith("single:") }
                     val initialCart = remember { cart.files.mapTo(hashSetOf()) { it.uri } }
-                    val files = remember(snapshot, target) {
+                    val files = remember(snapshot, target, state.reviewEntries) {
                         if (target == null) snapshot.eligible.asSequence()
                             .filter { it.kind == MediaKind.PHOTO && it.uri !in initialCart }
                             .sortedByDescending { it.capturedAt }.take(20).toList()
                         else singleReviewGroups(state.items, state.reviewEntries).firstOrNull { it.id == target }
-                            ?.items.orEmpty().filter { SimilarPhotoReviewPolicy.allowed(it, state.protectedFolders) }
+                            ?.items.orEmpty()
                     }
                     val previous = state.reviewEntries.firstOrNull { it.groupId == target }?.decision
                     key(target) {
                         SwipeCleanupScreen(files, back, {}, {}, showCart, openMedia,
                             SelectionPolicy.MAX_SELECTION_SIZE - cart.files.size,
-                            onApply = vm::applyReview, saving = pick.saving, previousDecision = previous)
+                            onApply = vm::applyReview, saving = pick.saving, previousDecision = previous,
+                            visitId = pick.visit + ":" + target.orEmpty(), protectedFolders = state.protectedFolders)
                     }
                 }
             }
@@ -148,19 +177,19 @@ internal fun GalleryToolScreen(
     }
 }
 
+internal fun reviewableCart(files: List<MediaItem>, overview: StorageOverview, state: AppUiState): List<MediaItem> {
+    val notes = PhotoReviewInboxPolicy.valid(state.inboxGroups(), state.reviewEntries, state.protectedFolders)
+    val reviewed = actionableReviewUris(notes, state.reviewEntries)
+    return retainedCart(files, overview.eligible + state.items.filter { it.uri in reviewed })
+}
+
 @Composable
 internal fun CartScreen(cart: GalleryCart, state: AppUiState, back: () -> Unit,
      review: (List<MediaItem>) -> Unit, openMedia: (MediaItem) -> Unit, backLabel: String) {
     val load = rememberOverviewLoad(state)
     val overview = load.value
-    val files = remember(overview, cart.files, state.items, state.reviewEntries) {
-        if (overview == null) emptyList() else {
-            val notes = PhotoReviewInboxPolicy.valid(state.inboxGroups(), state.reviewEntries, state.protectedFolders)
-            val held = notes.filter { it.decision != PhotoReviewDecision.CANDIDATE }.mapTo(hashSetOf()) { it.uri }
-            val reviewed = notes.filter { it.decision == PhotoReviewDecision.CANDIDATE && it.uri !in held }
-                .mapTo(hashSetOf()) { it.uri }
-            retainedCart(cart.files, overview.eligible + state.items.filter { it.uri in reviewed })
-        }
+    val files = remember(overview, cart.files, state.items, state.reviewEntries, state.protectedFolders, state.similarGroups, state.burstGroups) {
+        if (overview == null) emptyList() else reviewableCart(cart.files, overview, state)
     }
     var preview by remember(files) { mutableStateOf<MediaItem?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {

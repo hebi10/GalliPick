@@ -94,8 +94,8 @@ internal fun PhotoReviewInboxScreen(
     val visible = remember(progress, filter) { progress.filter(filter::matches) }
     val ids = remember(visible) { visible.map { it.group.id } }
     val selected = visible.firstOrNull { it.group.id == navigation.selectedId }
-    val candidates = remember(valid) {
-        valid.filter { it.decision == PhotoReviewDecision.CANDIDATE }.distinctBy { it.uri }.size
+    val candidates = remember(valid, entries) {
+        com.hebi.gallipick.domain.actionableReviewUris(valid, entries).size
     }
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(ids, navigation.selectedId) {
