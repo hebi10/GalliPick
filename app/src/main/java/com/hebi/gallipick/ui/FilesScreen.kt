@@ -95,6 +95,9 @@ internal fun FilesScreen(
     onGalleryVisibilityChange: (Boolean) -> Unit = {},
     onOpenCart: () -> Unit = {},
     openFilesDirectly: Boolean = false,
+    startCategory: SmartCategory? = null,
+    categoryFilter: MediaFilter? = null,
+    returnToCategory: () -> Unit = {},
 ) {
     FilesScreenContent(state, wide, trash, open, requestAccess, FilesScreenActions(
         vm::setFilter, vm::selectVisibleFiles, vm::toggleSelection, vm::clearSelection,
@@ -112,7 +115,8 @@ internal fun FilesScreen(
         onOpenPermissionSettings = onOpenPermissionSettings, openedFromCloudLibrary = openedFromCloudLibrary,
         meteredThumbnailConsent = meteredThumbnailConsent,
         onGalleryVisibilityChange = onGalleryVisibilityChange,
-        cart = vm.galleryCart, onOpenCart = onOpenCart, openFilesDirectly = openFilesDirectly)
+        cart = vm.galleryCart, onOpenCart = onOpenCart, openFilesDirectly = openFilesDirectly,
+        startCategory = startCategory, categoryFilter = categoryFilter, returnToCategory = returnToCategory)
 }
 
 @Composable
@@ -138,13 +142,25 @@ internal fun FilesScreenContent(
     cart: GalleryCart? = null,
     onOpenCart: () -> Unit = {},
     openFilesDirectly: Boolean = false,
+    startCategory: SmartCategory? = null,
+    categoryFilter: MediaFilter? = null,
+    returnToCategory: () -> Unit = {},
 ) {
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     val gridView = !state.fileListView
-    var searchMode by rememberSaveable { mutableStateOf(FileSearchMode.FILES) }
-    var ocrQuery by rememberSaveable { mutableStateOf("") }
-    var ocrFilter by rememberSaveable(stateSaver = fileFilterSaver) { mutableStateOf(MediaFilter()) }
+    val startsInOcr = startCategory?.requiresOcr == true
+    var searchMode by rememberSaveable(startCategory) {
+        mutableStateOf(if (startsInOcr) FileSearchMode.OCR else FileSearchMode.FILES)
+    }
+    var ocrQuery by rememberSaveable(startCategory) { mutableStateOf(if (startsInOcr) startCategory?.label.orEmpty() else "") }
+    var ocrFilter by rememberSaveable(startCategory, stateSaver = fileFilterSaver) {
+        mutableStateOf(categoryFilter?.copy(query = "") ?: MediaFilter())
+    }
+    var categoryScope by rememberSaveable(startCategory, stateSaver = fileFilterSaver) {
+        mutableStateOf(if (startsInOcr) MediaFilter(kind = MediaKind.PHOTO, deviceOnly = true)
+            else categoryFilter ?: MediaFilter())
+    }
     // Deep links should open their requested files without changing the user's preferred view.
     var folderView by rememberSaveable(openedFromCloudLibrary, openFilesDirectly) {
         mutableStateOf(state.fileFolderView && !openFilesDirectly && !openedFromCloudLibrary && resumeDetailVersion == null)
@@ -155,10 +171,10 @@ internal fun FilesScreenContent(
     var folderOrder by rememberSaveable { mutableStateOf(FileFolderOrder.RECENT) }
     val browsingFolders = folderView && searchMode == FileSearchMode.FILES
     val showFolders = browsingFolders && openedFolder == null
-    var requestedSource by rememberSaveable(openedFromCloudLibrary) {
+    var requestedSource by rememberSaveable(openedFromCloudLibrary, startCategory) {
         mutableStateOf(when {
             openedFromCloudLibrary -> GallerySourceFilter.CLOUD
-            state.filter.deviceOnly -> GallerySourceFilter.DEVICE
+            startCategory != null || state.filter.deviceOnly -> GallerySourceFilter.DEVICE
             else -> GallerySourceFilter.ALL
         })
     }
@@ -167,7 +183,11 @@ internal fun FilesScreenContent(
         mutableStateOf(MediaFilter())
     }
     val useLibraryFilter = openedFromCloudLibrary && sourceFilter == GallerySourceFilter.CLOUD
-    val filesFilter = if (useLibraryFilter) libraryFilter else state.filter
+    val filesFilter = when {
+        useLibraryFilter -> libraryFilter
+        startCategory != null -> categoryScope
+        else -> state.filter
+    }
     val activeFilter = if (searchMode == FileSearchMode.OCR) ocrFilter else filesFilter
     var startSelection by remember { mutableStateOf(false) }
     val clearSelection = {
@@ -182,6 +202,7 @@ internal fun FilesScreenContent(
             }
             when {
                 searchMode == FileSearchMode.OCR -> ocrFilter = filter
+                startCategory != null -> categoryScope = filter
                 filter.deviceOnly -> {
                     requestedSource = GallerySourceFilter.DEVICE
                     actions.setFilter(filter)
@@ -293,11 +314,26 @@ internal fun FilesScreenContent(
     }
     val showOcrIndex = searchMode == FileSearchMode.OCR && catalogVisible && !deviceCatalogPending
     val ocr = if (showOcrIndex && actions.ocrSource != null)
-        rememberPhotoOcrSearch(actions.ocrSource, visibleItems, activeFilter, state.ocrScan.phase, ocrQuery)
+        rememberPhotoOcrSearch(actions.ocrSource, visibleItems, activeFilter, state.ocrScan.phase, ocrQuery,
+            category = startCategory?.takeIf { it.requiresOcr && ocrQuery == it.label })
     else null
     val ocrRows = ocr?.results?.entries.orEmpty()
-    val folderIndex = if (browsingFolders && catalogVisible && state.catalogReady && !state.filterPending) {
-        rememberFileFolderIndex(visibleItems, state.filtered, state.protectedFolders)
+    // Keep the temporary classification scope separate from the saved default file filter.
+    val categoryRows = if (startCategory != null && searchMode == FileSearchMode.FILES && catalogVisible) {
+        val rows = remember(visibleItems, activeFilter, startCategory) { mutableStateOf<List<MediaItem>?>(null) }
+        LaunchedEffect(rows) {
+            rows.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                if (!startCategory.requiresOcr && activeFilter.query == startCategory.label)
+                    startCategory.metadataFiles(visibleItems, activeFilter)
+                else MediaQuery.apply(visibleItems, activeFilter)
+            }
+        }
+        rows.value
+    } else null
+    val deviceRows = if (startCategory == null) state.filtered else categoryRows.orEmpty()
+    val localPending = if (startCategory == null) state.filterPending else categoryRows == null
+    val folderIndex = if (browsingFolders && catalogVisible && state.catalogReady && !localPending) {
+        rememberFileFolderIndex(visibleItems, deviceRows, state.protectedFolders)
     } else null
     val folders = remember(folderIndex, folderOrder) { folderIndex?.ordered(folderOrder).orEmpty() }
     LaunchedEffect(openedFolder, folderIndex, state.access) {
@@ -308,14 +344,14 @@ internal fun FilesScreenContent(
         !catalogVisible -> emptyList()
         browsingFolders -> openedFolder?.let { folderIndex?.items(it) }.orEmpty()
         searchMode == FileSearchMode.OCR -> ocr?.results?.items.orEmpty()
-        else -> state.filtered
+        else -> deviceRows
     }
     val detail = detailVersion?.let { version -> visibleItems.find { it.matchesDetailVersion(version) } }
     val useUnified = cloudFiles.enabled && searchMode == FileSearchMode.FILES &&
         (sourceFilter == GallerySourceFilter.CLOUD ||
             (sourceFilter == GallerySourceFilter.ALL && cloudFiles.mayReadCatalog))
     val resultsPending = if (searchMode == FileSearchMode.OCR) ocr?.pending == true
-        else !useUnified && (state.filterPending || (browsingFolders && catalogVisible && folderIndex == null))
+        else !useUnified && (localPending || (browsingFolders && catalogVisible && folderIndex == null))
     val accessLabel = if (onOpenPermissionSettings == null) "접근 허용" else "앱 권한 설정"
     val openAccess = onOpenPermissionSettings ?: requestAccess
     val galleryItems = remember(
@@ -491,6 +527,18 @@ internal fun FilesScreenContent(
                         sourceFilter, cloudFiles.accountUid) to (browsingFolders to openedFolder),
                 header = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (startCategory != null) {
+                            val protectedCount = remember(filtered, state.protectedFolders) {
+                                filtered.count { !SimilarPhotoReviewPolicy.allowed(it, state.protectedFolders) }
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                IconAction("생활 자료 분류로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack,
+                                    onClick = returnToCategory)
+                                Text(if (resultsPending || !catalogVisible) "기기 파일 확인 중" else
+                                    "전체 ${filtered.size}개 · 보호·즐겨찾기 ${protectedCount}개는 정리에서 제외",
+                                    Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         if (browsingFolders && (showFolders || openedFolder?.let { folderIndex?.contains(it) } == true)) {
                             FolderLocation(openedFolder, folderIndex?.let { folders.size },
                                 onBack = { openFolder(null) }, onExit = { changeFolderView(false) })

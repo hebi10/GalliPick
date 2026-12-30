@@ -121,6 +121,7 @@ internal fun GalleryToolScreen(
     backLabel: String = "정리로 돌아가기",
     recovery: CatalogRecovery = CatalogRecovery(),
     exit: ToolExitGuard,
+    onFindAll: ((SmartCategory, MediaFilter) -> Unit)? = null,
 ) {
     val cart = vm.galleryCart
     if (tool == GalleryTool.RULES) {
@@ -152,7 +153,7 @@ internal fun GalleryToolScreen(
                 }
             } else when (tool) {
                 GalleryTool.RELATED -> RelatedMediaScreen(state, vm, back, openMedia, showCart, snapshot)
-                GalleryTool.CLASSIFY -> SmartClassificationScreen(state, vm, back, openMedia, showCart, snapshot)
+                GalleryTool.CLASSIFY -> SmartClassificationScreen(state, vm, back, openMedia, showCart, snapshot, onFindAll = onFindAll)
                 else -> {
                     val pick = vm.picking
                     val target = pick.order.getOrNull(pick.position)?.takeIf { it.startsWith("single:") }

@@ -2,11 +2,118 @@ package com.hebi.gallipick.domain
 
 import java.time.DateTimeException
 import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal enum class SmartCategory(val label: String) {
     MESSENGER("메신저"), SCREENSHOT("스크린샷"), DELIVERY("배달·배송"),
     RESERVATION("예약·예매"), PAYMENT("결제·영수증"), COUPON("쿠폰·상품권"),
-    EXPIRED("만료 추정 쿠폰"),
+    EXPIRED("만료 추정 쿠폰");
+
+    val requiresOcr: Boolean get() = this != MESSENGER && this != SCREENSHOT
+
+    fun searchFilter(scope: MediaFilter): MediaFilter = scope.copy(
+        query = label, deviceOnly = true,
+        kind = if (this == MESSENGER) scope.kind else MediaKind.PHOTO,
+    )
+}
+
+internal enum class SmartPeriod(val label: String) {
+    ALL("전체 기간"), THIS_WEEK("이번 주"), LAST_30_DAYS("최근 30일"),
+}
+
+internal enum class SmartType(val label: String) {
+    ALL("사진·영상"), PHOTOS("사진 전체"), SCREENSHOTS("스크린샷"),
+}
+
+internal fun smartScopeFilter(
+    period: SmartPeriod,
+    type: SmartType,
+    today: LocalDate,
+    zone: ZoneId = ZoneId.systemDefault(),
+): MediaFilter {
+    val start = when (period) {
+        SmartPeriod.ALL -> null
+        SmartPeriod.THIS_WEEK -> today.minusDays(today.dayOfWeek.value.toLong() - 1)
+        SmartPeriod.LAST_30_DAYS -> today.minusDays(29)
+    }
+    return MediaFilter(
+        deviceOnly = true,
+        kind = if (type == SmartType.ALL) null else MediaKind.PHOTO,
+        category = if (type == SmartType.SCREENSHOTS) CleanupCategory.SCREENSHOT else null,
+        fromDateMs = start?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
+        toDateMs = start?.let { today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1 },
+    )
+}
+
+/** Files can display protected matches. The caller still applies its normal selection policy. */
+internal fun SmartCategory.metadataFiles(items: List<MediaItem>, filter: MediaFilter): List<MediaItem> {
+    if (requiresOcr) return emptyList()
+    val today = LocalDate.now()
+    return MediaQuery.apply(items.distinctBy { it.uri }, filter.copy(query = ""))
+        .filter { this in smartCategories(it, null, today) }
+}
+
+internal data class SmartMatches(
+    val eligible: List<MediaItem>,
+    val total: Int,
+    val protectedCount: Int,
+)
+
+internal data class SmartScopeResult(
+    val groups: Map<SmartCategory, SmartMatches>,
+    val summary: PhotoOcrSummary,
+)
+
+/** Read existing records only. Eligibility and visible matches have intentionally different scopes. */
+internal suspend fun classifySmartScope(
+    items: List<MediaItem>,
+    eligible: List<MediaItem>,
+    filter: MediaFilter,
+    today: LocalDate,
+    load: (suspend (List<String>) -> List<PhotoOcrEntry>)?,
+    folderProtected: (MediaItem) -> Boolean = { false },
+): SmartScopeResult {
+    val context = currentCoroutineContext()
+    val allowed = eligible.associateBy { it.uri }
+    val candidates = SmartCategory.entries.associateWith { mutableListOf<MediaItem>() }
+    val totals = IntArray(SmartCategory.entries.size)
+    val protectedCounts = IntArray(SmartCategory.entries.size)
+    var total = 0
+    var indexed = 0
+    var failures = 0
+    val scoped = MediaQuery.apply(items.filterNot { it.isTrashed }.distinctBy { it.uri }, filter.copy(query = ""))
+    for (batch in scoped.chunked(96)) {
+        context.ensureActive()
+        val photos = batch.filter { it.kind == MediaKind.PHOTO && it.sizeBytes > 0 && it.volumeVersion.isNotBlank() }
+        total += photos.size
+        val rows = if (load == null || photos.isEmpty()) emptyMap() else {
+            PhotoOcrIndexPolicy.valid(photos, load(photos.map { it.uri }))
+        }
+        for (file in batch) {
+            context.ensureActive()
+            val row = rows[file.uri]
+            when (row?.status) {
+                OcrResultStatus.SUCCESS, OcrResultStatus.NO_TEXT -> indexed++
+                OcrResultStatus.FAILED -> failures++
+                null -> Unit
+            }
+            val protectedFile = file.isProtected || folderProtected(file)
+            val selectable = !protectedFile && !file.isFavorite && file.sizeBytes > 0 && allowed[file.uri] == file
+            for (category in smartCategories(file, row, today)) {
+                totals[category.ordinal]++
+                if (protectedFile) protectedCounts[category.ordinal]++
+                if (selectable) candidates.getValue(category).add(file)
+            }
+        }
+    }
+    return SmartScopeResult(
+        SmartCategory.entries.associateWith {
+            SmartMatches(candidates.getValue(it), totals[it.ordinal], protectedCounts[it.ordinal])
+        },
+        PhotoOcrSummary(total, indexed, failures),
+    )
 }
 
 private val messenger = Regex(

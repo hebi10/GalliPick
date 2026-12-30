@@ -31,6 +31,7 @@ internal fun rememberPhotoOcrSearch(
     filter: MediaFilter,
     phase: OcrPhase,
     query: String,
+    category: SmartCategory? = null,
 ): PhotoOcrSearchState {
     val scanning = phase == OcrPhase.QUEUED || phase == OcrPhase.RUNNING
     var index by remember(source, items, filter, scanning) { mutableStateOf<PhotoOcrSearchIndex?>(null) }
@@ -56,14 +57,14 @@ internal fun rememberPhotoOcrSearch(
     if (metadataFailed) return PhotoOcrSearchState(failed = true)
     val current = index ?: return PhotoOcrSearchState(pending = true)
     if (query.isBlank()) return PhotoOcrSearchState(summary = current.summary)
-    var state by remember(current, query) {
+    var state by remember(current, query, category) {
         mutableStateOf(PhotoOcrSearchState(summary = current.summary, pending = true))
     }
-    LaunchedEffect(current, query) {
+    LaunchedEffect(current, query, category) {
         delay(150)
         state = try {
             withContext(Dispatchers.Default) {
-                val results = current.search(query)
+                val results = current.search(query, category)
                 ensureActive()
                 PhotoOcrSearchState(current.summary, results, FileSections.local(results.items, filter))
             }

@@ -119,6 +119,23 @@ internal fun SettingsScreen(
                 Text("홈에서는 사진과 영상, 촬영 정보를 가려요. 비교 화면에서는 그대로 볼 수 있어요.",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
+            if (vm.memoryExperiment) SettingsSection("추억 보기 실험") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("이번 달 고른 사진", Modifier.weight(1f))
+                    Switch(checked = state.monthSince > 0, onCheckedChange = vm::startMonth,
+                        modifier = Modifier.semantics { contentDescription = "이번 달 고른 사진" })
+                }
+                Text("켠 뒤 이번 달에 남김으로 저장한 사진을 기기에서만 모아 봐요. 끄면 모아보기가 비워지고 원본과 검토함은 유지돼요.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (state.monthSince > 0) TextAction("이번 달 모아보기 비우기", { vm.startMonth(true) })
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("1년 전 오늘", Modifier.weight(1f))
+                    Switch(checked = state.anniversaryEnabled, onCheckedChange = vm::setAnniversary,
+                        modifier = Modifier.semantics { contentDescription = "1년 전 오늘" })
+                }
+                Text("허용한 사진 중 정확히 1년 전 오늘 촬영한 사진을 찾아요. 홈 미리보기를 숨기면 두 모음 모두 표시하지 않아요.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
             SettingsSection("보호 폴더") {
                 Text("직접 보호한 폴더 ${state.protectedFolders.size}개", style = MaterialTheme.typography.bodyMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

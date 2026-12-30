@@ -59,6 +59,37 @@ class ClassificationRetryTest {
         waitFor("새로 담을 파일이 없습니다.")
     }
 
+    @Test fun livingDocumentsSendTheActiveCategoryToFilesWithoutSelectingProtectedPhotos() {
+        val photos = (1..9).map {
+            photo.copy(uri = "content://test/photo/$it", id = it.toLong(), displayName = "item-$it.jpg",
+                relativePath = "Pictures/Screenshots/", isProtected = it == 9)
+        }
+        val state = initial.copy(items = photos, ocrEntryCount = photos.size,
+            ocrScan = OcrScanState(OcrPhase.COMPLETE))
+        val source = sampleOcrSource(photos.map {
+            PhotoOcrEntry(it.uri, it.fingerprint, it.volumeVersion, "승인번호 123", OcrResultStatus.SUCCESS)
+        })
+        val cart = GalleryCart()
+        var intent: Pair<SmartCategory, MediaFilter>? = null
+        compose.setContent { GalliPickTheme {
+            SmartClassificationResults(
+                state, storageOverview(state), source, cart, { state }, {}, {},
+                onFindAll = { category, filter -> intent = category to filter }, ocrPanel = {},
+            )
+        } }
+        waitFor("영수증")
+        compose.onNodeWithText("영수증").performClick()
+        compose.onNodeWithText("정리 가능 8장 · 파일에서 9장").assertExists()
+        compose.onNodeWithText("보호한 파일 1장 포함", substring = true).assertExists()
+        compose.onNodeWithText("파일에서 모두 찾기").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(SmartCategory.PAYMENT, intent?.first)
+            assertEquals(MediaKind.PHOTO, intent?.second?.kind)
+            assertEquals(SmartCategory.PAYMENT.label, intent?.second?.query)
+            assertEquals(0, cart.files.size)
+        }
+    }
+
     @Test fun classificationWaitsForRetryAndDropsSelectionAndPreviewOnReplacement() {
         val loads = AtomicInteger()
         val resume = CompletableDeferred<Unit>()

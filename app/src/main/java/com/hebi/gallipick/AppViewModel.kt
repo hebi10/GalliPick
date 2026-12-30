@@ -50,6 +50,8 @@ data class AppUiState(
     val fileListView: Boolean = false,
     val fileFolderView: Boolean = false,
     val homePreviewHidden: Boolean = false,
+    val monthSince: Long = 0L,
+    val anniversaryEnabled: Boolean = false,
     val hasReviewedMedia: Boolean = false,
     val secretCloudVisible: Boolean = false,
     val catalogReady: Boolean = false,
@@ -71,6 +73,8 @@ class AppViewModel(
     internal val rewardedAnalysis by lazy { RewardedAnalysisSession() }
     internal val trashReview by lazy { TrashReviewCoordinator(this, savedStateHandle, viewModelScope) }
     private val settings = AppSettings(application)
+    internal val memoryExperiment =
+        (application.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     private val measurements = MutableStateFlow<List<StorageDay>>(emptyList())
     internal val storageDays = measurements.asStateFlow()
     private val _ui = MutableStateFlow(AppUiState(
@@ -78,6 +82,8 @@ class AppViewModel(
         fileFolderView = settings.loadFileFolderView(),
         fileGridColumns = settings.loadFileGridColumns(), fileListView = settings.loadFileListView(),
         secretCloudVisible = settings.loadSecretCloudVisible(),
+        monthSince = if (memoryExperiment) settings.monthSince() else 0L,
+        anniversaryEnabled = memoryExperiment && settings.anniversaryEnabled(),
         homePreviewHidden = settings.homePreviewHidden(), hasReviewedMedia = settings.hasReviewedMedia(),
     ))
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
@@ -365,6 +371,19 @@ class AppViewModel(
     fun setFileGridColumns(columns: Int?) {
         settings.saveFileGridColumns(columns)
         _ui.update { it.copy(fileGridColumns = columns) }
+    }
+
+    internal fun startMonth(enabled: Boolean) {
+        if (!memoryExperiment) return
+        val since = if (enabled) System.currentTimeMillis() else 0L
+        settings.saveMonthSince(since)
+        _ui.update { it.copy(monthSince = since) }
+    }
+
+    internal fun setAnniversary(enabled: Boolean) {
+        if (!memoryExperiment) return
+        settings.saveAnniversary(enabled)
+        _ui.update { it.copy(anniversaryEnabled = enabled) }
     }
 
     fun setHomePreviewHidden(hidden: Boolean) {

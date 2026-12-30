@@ -56,9 +56,18 @@ class PhotoOcrFilesScreenTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue(layouts.single().lineCount > 1)
         assertFalse(layouts.single().hasVisualOverflow)
-        listOf("사진 글자 분석 시작", "글자 분석 일시정지", "글자 분석 재개").forEach { label ->
+        fun tap(label: String) {
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         }
+        tap("사진 글자 분석 시작")
+        compose.onNodeWithText("취소").performClick()
+        compose.runOnIdle { assertEquals(OcrPhase.IDLE, phase.value) }
+        tap("사진 글자 분석 시작")
+        compose.onNodeWithText("기기에서 읽기").performClick()
+        tap("글자 분석 일시정지")
+        tap("글자 분석 재개")
+        compose.runOnIdle { assertEquals(OcrPhase.PAUSED, phase.value) }
+        compose.onNodeWithText("기기에서 계속 읽기").performClick()
         compose.runOnIdle { assertEquals(OcrPhase.RUNNING, phase.value) }
     }
 
