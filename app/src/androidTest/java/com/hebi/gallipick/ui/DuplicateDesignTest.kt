@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.AppThemeMode
@@ -16,6 +17,7 @@ import com.hebi.gallipick.domain.MediaKind
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,7 +85,8 @@ class DuplicateDesignTest {
         val group = DuplicateGroup("local-draft", files)
         var shown by mutableStateOf(true)
         val submitted = mutableListOf<Set<String>>()
-        compose.setContent { GalliPickTheme {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { GalliPickTheme {
             if (shown) DuplicateLocationDialog(group, duplicateRoles(group, null, emptySet()),
                 setOf(files[2].uri, "other-group"), true, onDismiss = { shown = false }, onOpen = {},
                 onProtect = { _, _ -> }, onApply = { _, _, selected -> submitted += selected; true })
@@ -100,6 +103,10 @@ class DuplicateDesignTest {
         }
         locations.performScrollToNode(hasContentDescription(select))
         compose.onNodeWithContentDescription(select).assertIsOff().performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        locations.performScrollToNode(hasContentDescription(select))
+        compose.onNodeWithContentDescription(select).assertIsOn()
+        compose.runOnIdle { assertTrue(submitted.isEmpty()) }
         locations.performScrollToNode(hasText("후보 2장 담기"))
         compose.onNodeWithText("후보 2장 담기").performClick()
         compose.runOnIdle {
