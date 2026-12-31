@@ -62,7 +62,9 @@ WIF를 사용할 수 없다면 `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` secret을 등�
 
 ## 고양이 런처·스토어 아이콘
 
-앱 런처의 컬러 전경은 `gp_cat_avatar_mono.png`를 사용합니다. Android 13 이상 단색 테마에는 같은 얼굴의 단색 레이어 `gp_launcher_avatar_monochrome.png`가 지정됩니다. Google Play 등록용 아이콘은 `scripts/design/GenerateStoreIcon.java`가 런처의 컬러 원본과 동일한 배경색으로 512 × 512 불투명 RGBA PNG를 합성합니다. `.github/workflows/play-store-icon.yml`의 수동 `check` 작업은 생성 아이콘을 GitHub Actions 아티팩트로 보관합니다. `upload`는 별도 승인과 검증한 `main` SHA 확인을 거친 뒤 **갤러리픽 한국어 스토어 아이콘 한 장만** 교체합니다.
+앱 런처는 밤콩 이미지 `gp_bamkong_hdr.png`와 Android 13 이상 단색 테마용 `gp_bamkong_launcher_mask.png`를 사용합니다. 이전 런처 두 원본은 `docs/design/pre-bamkong-launcher/`에 보관합니다.
+
+Google Play 등록 아이콘은 앱 런처와 별도로 관리합니다. 기존 등록용 아이콘을 재현할 때는 `scripts/design/GenerateStoreIcon.java`가 이 폴더의 `gp_cat_avatar_mono.png`를 사용해 512 × 512 불투명 RGBA PNG를 합성합니다. `.github/workflows/play-store-icon.yml`의 수동 `check` 작업은 생성 아이콘을 GitHub Actions 아티팩트로 보관합니다. `upload`는 별도 승인과 검증한 `main` SHA 확인을 거친 뒤 **갤러리픽 한국어 스토어 아이콘 한 장만** 교체합니다.
 
 ## 버전과 릴리스 순서
 
