@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -152,6 +153,7 @@ internal fun HomeScreen(
         val horizontal = maxWidth >= 540.dp && maxHeight < 440.dp && maxWidth >= maxHeight * 1.35f
         val wide = !horizontal && (maxWidth >= 740.dp * fontScale ||
             (maxWidth >= 640.dp * fontScale && maxHeight >= 850.dp))
+        val largePortrait = wide && windowHeight > windowWidth
         val compact = maxHeight < 510.dp * fontScale || maxWidth < 340.dp * fontScale
         val first = recommendation.task == HomeTask.ACCESS && !later && openPermissionSettings == null
         val waiting = recommendation.task == HomeTask.READ
@@ -161,7 +163,7 @@ internal fun HomeScreen(
             duplicates, onLargeVideos, browse, onAnalyze, onReview)
         val primary: @Composable ColumnScope.() -> Unit = {
             HomeFeature(state, action, recommendation, windowWidth, onSettings, onRefresh,
-                horizontal = horizontal, availableHeight = windowHeight, largePortrait = wide && windowHeight > windowWidth)
+                horizontal = horizontal, availableHeight = windowHeight, largePortrait = largePortrait)
         }
         val secondary: @Composable ColumnScope.() -> Unit = {
             if (today.isNotEmpty()) {
@@ -250,9 +252,9 @@ internal fun HomeScreen(
                     }
                     HomeQuickActions(browse, duplicates, twoColumns = windowWidth >= 360.dp * fontScale, tabletTiles = wide)
                 }
-                if (wide) {
+                if (wide && !largePortrait) {
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Column(Modifier.weight(if (windowHeight > windowWidth) 1.38f else 1.15f), content = primary)
+                        Column(Modifier.weight(1.15f), content = primary)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), content = secondary)
                     }
                 } else {
@@ -443,7 +445,13 @@ private fun HomeFeature(
     val sideBySide = horizontal && pick.preview.isNotEmpty() && !hidden
     val preview: @Composable (Modifier) -> Unit = { modifier ->
         val ratio = when {
-            largePortrait -> .91f
+            largePortrait -> {
+                // The ratio describes the whole row, not an individual thumbnail.
+                val first = pick.preview.first()
+                val aspect = if (first.width > 0 && first.height > 0) first.width.toFloat() / first.height else 1f
+                val rowRatio = aspect.coerceIn(.65f, 1.8f) * pick.preview.size
+                maxOf(rowRatio, width / (availableHeight * .5f))
+            }
             pick.preview.size == 1 && pick.preview.first().kind == MediaKind.VIDEO -> 1.78f
             pick.preview.size == 1 -> 1.4f
             else -> 1.55f
@@ -455,6 +463,7 @@ private fun HomeFeature(
         ) {
             pick.preview.forEachIndexed { index, item ->
                 MediaThumbnail(item, Modifier.weight(1f).fillMaxHeight().background(Panel),
+                    contentScale = if (largePortrait) ContentScale.Fit else ContentScale.Crop,
                     contentDescription = if (item.kind == MediaKind.VIDEO) "추천 영상 미리보기" else "비교할 사진 ${index + 1}")
             }
         }
