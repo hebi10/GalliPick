@@ -32,6 +32,8 @@ on:
       - 'app/src/main/java/com/hebi/gallipick/ui/FileMediaTile.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/GalleryTools.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/HomeScreen.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/PicksScreen.kt'
+      - 'app/src/main/java/com/hebi/gallipick/ui/DuplicateLocationDialog.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/CleanupScreen.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/AppUi.kt'
       - 'app/src/main/java/com/hebi/gallipick/ui/BrandAssets.kt'
@@ -98,6 +100,8 @@ jobs:
     env:
       FOCUSED_TESTS: >-
         com.hebi.gallipick.ui.ArchiveDesignTest,
+        com.hebi.gallipick.ui.BamkongLayoutDesignTest,
+        com.hebi.gallipick.ui.SimilarPhotoReviewScreenTest#pickedPhotoLayoutFollowsFirstOrientationAndKeepsEveryPhotoReachable,
         com.hebi.gallipick.ui.SecretCloudPasswordSettingsTest,
         com.hebi.gallipick.ui.CloudScreenNavigationTest#withdrawingCatalogAccessClosesCloudReadRoutesForTheSameAccount,
         com.hebi.gallipick.ui.CloudScreenNavigationTest#cloudDescriptionIsBelowTheTitleForBothAccountStatesAndOnlyOnOverview,
