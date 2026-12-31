@@ -47,10 +47,11 @@ internal class PhotoOcrSearchIndex private constructor(
         PhotoOcrSearchIndex(summary, candidates.filter(matches), load)
 
     suspend fun search(query: String, category: SmartCategory? = null): PhotoOcrResults = mutex.withLock {
-        val intent = category?.takeIf { it.requiresOcr && query == it.label }
+        // A selected category and typed text are separate predicates. A label is never a query token.
+        val intent = category?.takeIf { it.requiresOcr }
         val today = LocalDate.now()
         val terms = PhotoOcrIndexPolicy.terms(query)
-        if (terms.isEmpty()) return PhotoOcrResults(emptyList(), emptyMap())
+        if (terms.isEmpty() && intent == null) return PhotoOcrResults(emptyList(), emptyMap())
         val items = mutableListOf<MediaItem>()
         val entries = mutableMapOf<String, PhotoOcrEntry>()
         val context = currentCoroutineContext()
@@ -62,8 +63,8 @@ internal class PhotoOcrSearchIndex private constructor(
             for (item in batch) {
                 context.ensureActive()
                 val text = cache[item.uri] ?: read(item, rows[item.uri]) ?: continue
-                val matches = if (intent == null) terms.all(text.normalized::contains)
-                    else intent in smartCategories(item, text.entry, today)
+                val matches = terms.all(text.normalized::contains) &&
+                    (intent == null || intent in smartCategories(item, text.entry, today))
                 if (matches) {
                     items += item
                     val original = text.entry.recognizedText

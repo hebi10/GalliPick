@@ -78,6 +78,7 @@ class ClassificationRetryTest {
             )
         } }
         waitFor("영수증")
+        compose.onAllNodesWithText("정리 8장 · 검색 9장").onFirst().assertExists()
         compose.onNodeWithText("영수증").performClick()
         compose.onNodeWithText("정리 가능 8장 · 파일에서 9장").assertExists()
         compose.onNodeWithText("보호한 파일 1장 포함", substring = true).assertExists()
@@ -88,6 +89,28 @@ class ClassificationRetryTest {
             assertEquals(SmartCategory.PAYMENT.label, intent?.second?.query)
             assertEquals(0, cart.files.size)
         }
+    }
+
+    @Test fun fullyProtectedCategoryStillOffersLookupWithoutExposingCleanup() {
+        val receipt = photo.copy(isProtected = true)
+        val state = initial.copy(items = listOf(receipt), ocrScan = OcrScanState(OcrPhase.COMPLETE))
+        val source = sampleOcrSource(listOf(
+            PhotoOcrEntry(receipt.uri, receipt.fingerprint, receipt.volumeVersion, "승인번호 123", OcrResultStatus.SUCCESS),
+        ))
+        var category: SmartCategory? = null
+        compose.setContent { GalliPickTheme {
+            SmartClassificationResults(
+                state, storageOverview(state), source, GalleryCart(), { state }, {}, {},
+                onFindAll = { selection, _ -> category = selection }, ocrPanel = {},
+            )
+        } }
+        waitFor("영수증")
+        compose.onAllNodesWithText("정리 0장 · 검색 1장").onFirst().assertExists()
+        compose.onNodeWithText("영수증").performClick()
+        compose.onNodeWithText("정리 가능 0장 · 파일에서 1장").assertExists()
+        compose.onNodeWithContentDescription("${receipt.displayName} 선택").assertDoesNotExist()
+        compose.onNodeWithText("파일에서 모두 찾기").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(SmartCategory.PAYMENT, category) }
     }
 
     @Test fun classificationWaitsForRetryAndDropsSelectionAndPreviewOnReplacement() {

@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
@@ -194,6 +193,10 @@ private fun FolderStorageSummaryCard(summary: FolderStorageSummary, compact: Boo
 private fun FolderStorageRow(entry: FolderStorageEntry, totalBytes: Long, compact: Boolean, open: () -> Unit) {
     val fraction = FolderStoragePolicy.fraction(entry, totalBytes)
     val clickable = entry.canBrowse
+    val leaf = entry.displayName.substringAfterLast('/')
+    val hasParent = leaf != entry.displayName
+    var pathVisible by rememberSaveable(entry.volume, entry.path) { mutableStateOf(false) }
+    val stack = LocalDensity.current.fontScale >= 1.4f
     val basis = Modifier.fillMaxWidth().heightIn(min = if (compact) 70.dp else 94.dp)
         .clip(RoundedCornerShape(GalliUiMetrics.cardCorner))
         .background(AppSurface)
@@ -209,16 +212,32 @@ private fun FolderStorageRow(entry: FolderStorageEntry, totalBytes: Long, compac
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GalliIcon(Icons.Outlined.Folder, null, Modifier.size(if (compact) 20.dp else 24.dp), tint = Primary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(entry.displayName, style = MaterialTheme.typography.titleSmall,
-                    maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                Text(leaf, style = MaterialTheme.typography.titleSmall)
                 Text("${storageVolumeLabel(entry.volume)} · ${String.format(Locale.KOREA, "%,d", entry.count)}개",
-                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                    style = MaterialTheme.typography.bodyMedium, color = Muted)
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(bytesLabel(entry.sizeBytes), style = MaterialTheme.typography.titleSmall, color = Ink)
-                Text("${(fraction * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall, color = Muted)
+            if (!stack) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(bytesLabel(entry.sizeBytes), style = MaterialTheme.typography.titleSmall, color = Ink)
+                    Text("${(fraction * 100).roundToInt()}%", style = MaterialTheme.typography.bodyMedium, color = Muted)
+                }
             }
             if (clickable) GalliIcon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))
+        }
+        if (stack) Text("${bytesLabel(entry.sizeBytes)} · ${(fraction * 100).roundToInt()}%",
+            style = MaterialTheme.typography.bodyLarge, color = Ink)
+        if (hasParent) {
+            val verb = if (pathVisible) "접기" else "보기"
+            Row(Modifier.heightIn(min = GalliUiMetrics.touchTarget)
+                .semantics { contentDescription = "$leaf 전체 경로 $verb"; role = Role.Button }
+                .plainClick { pathVisible = !pathVisible }.padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("전체 경로 $verb", style = MaterialTheme.typography.labelLarge, color = Primary)
+                GalliIcon(if (pathVisible) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    null, Modifier.size(20.dp), tint = Primary)
+            }
+            if (pathVisible) Text(entry.displayName, style = MaterialTheme.typography.bodyMedium)
         }
         Box(
             Modifier.fillMaxWidth().height(if (compact) 5.dp else 7.dp).background(Panel, RoundedCornerShape(7.dp)),

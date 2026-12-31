@@ -30,6 +30,17 @@ internal fun PhotoOcrIndexPanel(
     val available = state.access != MediaAccess.NONE && !state.loading && state.catalogError == null
     val canRead = available && summary != null && count > indexed && !scanning
     var confirm by remember(state.access, state.items, available, session.phase, summary) { mutableStateOf(false) }
+    if (available && count > 0 && count == indexed && failures == 0 &&
+        (session.phase == OcrPhase.COMPLETE || session.phase == OcrPhase.IDLE)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("글자 분석 완료", style = MaterialTheme.typography.bodyMedium, color = Primary)
+            Text(if (state.access == MediaAccess.PARTIAL) "허용한 사진 ${indexed}장" else "${indexed}장",
+                style = MaterialTheme.typography.bodyMedium, color = Muted, modifier = Modifier.weight(1f))
+        }
+        return
+    }
     Column(
         Modifier.fillMaxWidth()
             .background(Panel, RoundedCornerShape(GalliUiMetrics.cardCorner))

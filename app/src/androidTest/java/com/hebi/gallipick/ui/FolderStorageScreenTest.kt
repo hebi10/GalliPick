@@ -58,9 +58,24 @@ class FolderStorageScreenTest {
         compose.onNodeWithContentDescription("폴더 정렬 선택").performClick()
         compose.onNodeWithText("파일 많은 순").performClick()
         compose.onNodeWithText("파일 많은 순").assertExists()
-        val camera = compose.onNodeWithText("DCIM/Camera").fetchSemanticsNode().boundsInRoot
+        val camera = compose.onNodeWithText("Camera").fetchSemanticsNode().boundsInRoot
         val downloads = compose.onNodeWithText("Download").fetchSemanticsNode().boundsInRoot
         assertTrue("Download has more files and must be first", downloads.top < camera.top)
+    }
+
+    @Test fun longSiblingPathsShowTheLeafAndRevealFullPathWithoutOpeningTheFolder() {
+        val root = "Pictures/Year/Month/SomeLongParentFolder"
+        var opened: String? = null
+        screen(AppUiState(access = MediaAccess.FULL, items = listOf(
+            media(1, "$root/Family/", 3000), media(2, "$root/Trip/", 1000),
+        )), onOpenFolder = { opened = it })
+        compose.onNodeWithText("Family").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Trip").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Family 전체 경로 보기").performScrollTo().performClick()
+        compose.onNodeWithText("$root/Family").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(null, opened) }
+        compose.onNodeWithContentDescription("$root/Family 폴더 파일 보기").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("$root/Family/", opened) }
     }
 
     @Test fun noneAccessDoesNotLeakStaleStatisticsAndBackRemainsReachable() {

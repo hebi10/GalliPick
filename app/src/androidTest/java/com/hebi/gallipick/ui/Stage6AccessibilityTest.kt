@@ -151,6 +151,7 @@ class Stage6AccessibilityTest {
         listOf("화면 테마", "미디어 접근", "휴지통", "보호 폴더", "분석 캐시", "개인정보").forEach { title ->
             compose.onNodeWithText(title).performScrollTo().assert(heading)
         }
+        compose.onNodeWithText("미디어 접근").performScrollTo().performClick()
         compose.onNodeWithText("접근 범위 변경").performScrollTo()
             .assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         screenshot("stage6-settings-permissions-large-text")

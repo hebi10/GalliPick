@@ -132,6 +132,7 @@ internal fun GalliPickApp(
     var fileCategory by rememberSaveable { mutableStateOf<SmartCategory?>(null) }
     var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var openFilesDirectly by rememberSaveable { mutableStateOf(false) }
+    var openFoldersDirectly by rememberSaveable { mutableStateOf(false) }
     var filesSearchVisible by rememberSaveable { mutableStateOf(false) }
     var openedFromCloudLibrary by rememberSaveable { mutableStateOf(false) }
     var cloudLibraryVisit by rememberSaveable { mutableIntStateOf(0) }
@@ -212,6 +213,7 @@ internal fun GalliPickApp(
         billingOrigin = null
         openedFromCloudLibrary = false
         openFilesDirectly = false
+        openFoldersDirectly = false
         fileCategory = null
         categoryFilter = null
         selectedDestination = destinationValue
@@ -275,9 +277,8 @@ internal fun GalliPickApp(
         startPick(pick.ids, resume)
     }
     fun openDeviceFolders() {
-        vm.setFileFolderView(true)
-        vm.setFilter(com.hebi.gallipick.domain.MediaFilter())
         navigate(Destination.FILES)
+        openFoldersDirectly = true
     }
     fun openSwipe() {
         picks.start()
@@ -769,6 +770,7 @@ internal fun GalliPickApp(
                                                     if (canOpenBilling) openBilling(Destination.FILES) else navigate(Destination.CLOUD)
                                                 },
                                                 openFilesDirectly = openFilesDirectly,
+                                                openFoldersDirectly = openFoldersDirectly,
                                                 startCategory = fileCategory,
                                                 categoryFilter = remember(categoryFilter) {
                                                     categoryFilter?.let { AppSettings.decodeFilter(org.json.JSONObject(it)) }
