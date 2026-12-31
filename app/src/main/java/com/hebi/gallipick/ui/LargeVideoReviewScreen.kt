@@ -70,13 +70,13 @@ internal fun LargeVideoReviewScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val availability = state.catalogAvailability
-    val loadingMessage = "큰 동영상을 확인하고 있습니다."
+    val loadingMessage = "동영상을 확인하고 있습니다."
 
     var currentKey by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconAction("정리로 돌아가기", Icons.AutoMirrored.Outlined.ArrowBack, onClick = onBack)
-            Text("큰 영상 보기", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text("영상 세 장면 보기", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         if (availability != MediaCatalogAvailability.READY) {
             CatalogNotice(availability, recovery, permissionMessage = "동영상 접근 권한이 필요합니다.",
@@ -113,7 +113,7 @@ internal fun LargeVideoReviewScreen(
             VideoReviewLoad.Failed -> {
                 CatalogNotice(MediaCatalogAvailability.ERROR,
                     CatalogRecovery(retry = { load.value = VideoReviewLoad.Loading }),
-                    errorMessage = "용량이 큰 동영상을 추리지 못했습니다.")
+                    errorMessage = "검토할 동영상을 추리지 못했습니다.")
                 return@Column
             }
             is VideoReviewLoad.Ready -> result.videos
@@ -190,7 +190,7 @@ internal fun LargeVideoReviewScreen(
                 Text("${scope}용량 상위 ${list.size}개 · ${bytesLabel(total)}",
                     style = MaterialTheme.typography.bodyMedium, color = Muted)
                 Text("보호 파일·즐겨찾기·남길 사본은 제외했어요. 남김과 보류는 이 기기에 기록돼요.",
-                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                    style = MaterialTheme.typography.bodyMedium, color = Muted)
             }
             val scroll = key(id) { rememberScrollState() }
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = 8.dp),
@@ -206,10 +206,14 @@ internal fun LargeVideoReviewScreen(
                 }
             }
         }
+        val footer = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 52.dp)
         if (candidates.isNotEmpty()) {
             val label = "이동 후보 ${candidates.size}개 확인 · ${bytesLabel(FolderStoragePolicy.sumSizes(candidates))}"
-            ActionButton(label, { onReview(candidates) }, Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 52.dp),
-                filled = true)
+            ActionButton(label, { onReview(candidates) }, footer, filled = true)
+        } else if (decision != null) {
+            val remaining = ids.firstOrNull { decisions[it] != PhotoReviewDecision.KEEP && decisions[it] != PhotoReviewDecision.DEFER }
+            if (remaining == null) ActionButton("오늘은 여기까지", onBack, footer, filled = true)
+            else ActionButton("다음 영상 보기", { currentKey = remaining }, footer, filled = true)
         }
         previewKey?.let { list[it] }?.let {
             MediaPreviewDialog(it, onDismiss = { previewKey = null }, onOpen = onOpenMedia, initialPositionMs = previewPosition)
@@ -247,7 +251,7 @@ private fun VideoReviewDetails(
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium, color = Muted)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionButton(if (keeping) "남김 해제" else "이 영상 남기기", { mark(PhotoReviewDecision.KEEP) },
-            Modifier.fillMaxWidth().heightIn(min = 52.dp), filled = emptySelection && !keeping,
+            Modifier.fillMaxWidth().heightIn(min = 52.dp), filled = emptySelection && decision == null,
             icon = Icons.Outlined.CheckCircleOutline)
         ActionButton(if (candidate) "이번 후보에서 빼기" else "정리 후보에 담기", { mark(PhotoReviewDecision.CANDIDATE) },
             Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics {
@@ -256,7 +260,6 @@ private fun VideoReviewDetails(
             }, icon = Icons.Outlined.Inbox)
         ActionButton(if (deferred) "보류 해제" else "보류", { mark(PhotoReviewDecision.DEFER) },
             Modifier.fillMaxWidth(), icon = Icons.Outlined.Schedule)
-        if (emptySelection) ActionButton("이동 후보를 지정해 주세요", {}, Modifier.fillMaxWidth(), enabled = false)
     }
 }
 

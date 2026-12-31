@@ -35,7 +35,7 @@ class ToolRecoveryTest {
         val failed = populated.copy(catalogError = "provider-error")
         val state = mutableStateOf(failed)
         val empty = "접근 가능한 동영상 중 검토할 파일이 없습니다."
-        val loading = "큰 동영상을 확인하고 있습니다."
+        val loading = "동영상을 확인하고 있습니다."
         val error = "동영상 목록을 불러오지 못했습니다."
         var retries = 0
         val recovery = CatalogRecovery(retry = { retries++ })
@@ -87,7 +87,12 @@ class ToolRecoveryTest {
             compose.onAllNodesWithText(video.displayName).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(empty).assertDoesNotExist()
-        compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
+        compose.onNodeWithText(loading).assertDoesNotExist()
+        compose.onNodeWithText(error).assertDoesNotExist()
+        retry.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, retries) }
+        compose.onNodeWithText("이동 후보를 지정해 주세요").assertDoesNotExist()
+        compose.onNodeWithText("정리 후보에 담기").assertIsEnabled()
         compose.runOnIdle { state.value = populated.copy(access = MediaAccess.NONE) }
         compose.onNodeWithText(video.displayName).assertDoesNotExist()
         compose.onNodeWithText("동영상 접근 권한이 필요합니다.").assertIsDisplayed()

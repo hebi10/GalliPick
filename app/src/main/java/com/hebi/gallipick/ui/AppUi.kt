@@ -836,6 +836,10 @@ internal fun GalliPickApp(
                                                 },
                                                 onOverviewVisible = { cloudOverviewVisible = it },
                                                 showSecretCloud = state.secretCloudVisible,
+                                                protectedFolders = state.protectedFolders,
+                                                previewItems = if (!state.homePreviewHidden &&
+                                                    state.catalogAvailability == MediaCatalogAvailability.READY
+                                                ) state.items else emptyList(),
                                                 onOpenLibrary = {
                                                     navigate(Destination.FILES)
                                                     openedFromCloudLibrary = true

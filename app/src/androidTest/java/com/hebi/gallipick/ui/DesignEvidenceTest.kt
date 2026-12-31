@@ -62,7 +62,7 @@ class DesignEvidenceTest {
         compose.onNodeWithText("비슷한 사진 비교").assertIsDisplayed()
         compose.onNodeWithText("한 장씩 넘기기").assertHasClickAction()
         compose.captureDesignEvidence("02-cleanup", dark)
-        listOf("중복 찾기", "큰 영상", "목표 용량", "저장한 검토", "기기 폴더별 관리").forEach {
+        listOf("중복 찾기", "영상 세 장면 보기", "목표 용량", "저장한 검토", "기기 폴더별 관리").forEach {
             compose.onNodeWithText(it).performScrollTo().assertIsDisplayed()
         }
     }

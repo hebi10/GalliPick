@@ -50,7 +50,7 @@ internal data class DuplicatesScreenActions(
     val setProtected: (MediaItem, Boolean) -> Unit,
     val refresh: () -> Unit,
     val selectGroupCandidates: (DuplicateGroup) -> Unit = {},
-    val keepAll: (Set<String>) -> Unit = {},
+    val applyLocation: (DuplicateGroup, String?, Set<String>) -> Boolean = { _, _, _ -> false },
 )
 
 @Composable
@@ -65,7 +65,7 @@ internal fun DuplicatesScreen(
     DuplicatesScreenContent(state, trash, open, requestAccess, DuplicatesScreenActions(
         vm::startScan, vm::pauseScan, vm::resumeScan, vm::selectRecommendedDuplicates,
         vm::toggleDuplicateCandidateSelection, vm::clearSelection, vm::chooseDuplicateKeeper,
-        { item, protected -> vm.setProtected(item, protected) }, vm::refresh, vm::selectDuplicateGroupCandidates, vm::removeFileSelection,
+        { item, protected -> vm.setProtected(item, protected) }, vm::refresh, vm::selectDuplicateGroupCandidates, vm::applyDuplicateLocation,
     ), showTitle = false, openPermissionSettings = openPermissionSettings)
 }
 
@@ -277,10 +277,9 @@ internal fun DuplicatesScreenContent(
             selectedUris = state.selected,
             actionsEnabled = catalogVisible && !state.loading,
             onDismiss = { locationHash = null },
-            onDetails = { file -> compare(locationGroup, file.uri) },
-            onChooseKeeper = actions.chooseKeeper,
-            onToggle = actions.toggleSelection,
-            onKeepAll = actions.keepAll,
+            onOpen = open,
+            onProtect = actions.setProtected,
+            onApply = actions.applyLocation,
         )
     }
     if (comparison != null) DuplicateCompareDialog(

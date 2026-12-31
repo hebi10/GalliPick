@@ -62,7 +62,8 @@ class ArchiveDesignTest {
                     awaitingVerification = true, onNavigate = { opened = it })
             }
         }
-        compose.onNodeWithText("2단계 · 기기 사본 검토").assertDoesNotExist()
+        compose.onNodeWithText("기기 사본 검토").assertDoesNotExist()
+        compose.onNodeWithText("백업할 파일 선택").assertExists()
         compose.onNodeWithText("기존 백업 확인").assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(CloudRoute.SPACE, opened)
@@ -78,7 +79,12 @@ class ArchiveDesignTest {
 
     private fun captureArchive(dark: Boolean) {
         showArchive(dark)
-        compose.onNodeWithText("보관 테스트 계정").assertIsDisplayed()
+        compose.onNodeWithText("archive@example.invalid").assertIsDisplayed()
+        compose.onNodeWithText("계정 보기").assertIsDisplayed()
+        compose.onNodeWithText("Google 계정 변경").assertDoesNotExist()
+        compose.onNodeWithText("로그아웃").assertDoesNotExist()
+        compose.onNodeWithText("백업 확인 312개").assertExists()
+        compose.onNodeWithText("백업할 파일 선택").assertExists()
         compose.onNodeWithText("저장공간 사용량").assertIsDisplayed()
         compose.onNodeWithContentDescription("저장공간 사용량 새로고침").assertIsEnabled()
         compose.onNodeWithText("사용 합계").assertIsDisplayed()
@@ -87,8 +93,8 @@ class ArchiveDesignTest {
         compose.onNodeWithText("업로드 예약").assertDoesNotExist()
         compose.captureDesignEvidence("07-archive", dark)
 
-        val copy = compose.onNodeWithText("1단계 · 원본 복사")
-        val review = compose.onNodeWithText("2단계 · 기기 사본 검토")
+        val copy = compose.onNodeWithText("백업할 파일 선택")
+        val review = compose.onNodeWithText("기기 사본 검토")
         assertTrue(copy.getUnclippedBoundsInRoot().top < review.getUnclippedBoundsInRoot().top)
         val details = compose.onNodeWithContentDescription("저장공간 상세 내역")
         details.assertIsDisplayed().performClick()
@@ -119,6 +125,8 @@ class ArchiveDesignTest {
             compose.onNodeWithTag("cloud-route-SPACE").assertExists()
             compose.onNodeWithContentDescription("저장공간 상세 내역").performScrollTo().performClick()
             compose.onNodeWithText("업로드 예약").assertExists()
+            compose.onNodeWithText("계정 보기").performScrollTo().performClick()
+            compose.onNodeWithText("보관 테스트 계정").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Google 계정 변경").performScrollTo().performClick()
             compose.onNodeWithText("다음 테스트 계정").assertIsDisplayed()
             assertPreviousAccountHidden()
@@ -144,6 +152,8 @@ class ArchiveDesignTest {
             backupObjectPrefix = CloudBackupNamespace.LICENSE_TEST.objectPrefix,
         )
         showArchive(nextPlan = CompletableDeferred(unconfirmed))
+        compose.onNodeWithText("계정 보기").performScrollTo().performClick()
+        compose.onNodeWithText("보관 테스트 계정").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Google 계정 변경").performScrollTo().performClick()
         compose.onNodeWithText("다음 테스트 계정").assertIsDisplayed()
         compose.onNodeWithText(previousUsage()).assertDoesNotExist()
@@ -158,6 +168,8 @@ class ArchiveDesignTest {
         external.performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, starts) }
 
+        compose.onNodeWithText("계정 보기").performScrollTo().performClick()
+        compose.onNodeWithText("보관 테스트 계정").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("로그아웃").performScrollTo().performClick()
         compose.onNodeWithText("Google로 로그인").performScrollTo().assertIsDisplayed()
         assertPreviousAccountHidden()
@@ -170,6 +182,7 @@ class ArchiveDesignTest {
     private fun assertPreviousAccountHidden() {
         compose.onNodeWithText("보관 테스트 계정").assertDoesNotExist()
         compose.onNodeWithText("archive@example.invalid").assertDoesNotExist()
+        compose.onNodeWithText("백업 확인 312개").assertDoesNotExist()
         compose.onNodeWithText(previousUsage()).assertDoesNotExist()
         compose.onNodeWithText(Formatter.formatShortFileSize(compose.activity, 2_100_000_000L)).assertDoesNotExist()
         compose.onNodeWithText("최근 확인 ", substring = true).assertDoesNotExist()

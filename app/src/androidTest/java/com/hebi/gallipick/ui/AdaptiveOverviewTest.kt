@@ -295,7 +295,7 @@ class AdaptiveOverviewTest {
             }
         }
         compose.onNodeWithText("정리").assertExists()
-        compose.onNodeWithText("먼저 시작하기").assertExists()
+        compose.onNodeWithText("중복과 용량 정리").assertExists()
         compose.onNodeWithText("중복 찾기").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("직접 고르기").performScrollTo().performClick()
         compose.onNodeWithText("종류별 정리").assertExists()

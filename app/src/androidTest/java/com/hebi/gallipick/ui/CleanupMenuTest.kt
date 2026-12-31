@@ -49,7 +49,7 @@ class CleanupMenuTest {
                 )
             }
         }
-        val positions = listOf("먼저 시작하기", "중복 찾기", "큰 영상", "목표 용량", "더 많은 도구")
+        val positions = listOf("중복과 용량 정리", "중복 찾기", "영상 세 장면 보기", "목표 용량", "더 많은 도구")
             .map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
         assertTrue(positions.zipWithNext().all { (upper, lower) -> upper.top < lower.top })
         assertTrue(positions.slice(1..3).all { it.bottom - it.top >= 48.dp })
@@ -65,7 +65,7 @@ class CleanupMenuTest {
         }
         compose.onNodeWithText("외부 원본 백업").assertDoesNotExist()
         compose.onNodeWithText("이번에 담은 파일 3개").assertIsDisplayed().performClick()
-        listOf("중복 찾기", "큰 영상", "목표 용량", "정리 제외 규칙",
+        listOf("중복 찾기", "영상 세 장면 보기", "목표 용량", "정리 제외 규칙",
             "직접 고르기", "한 장씩 넘기기", "최근 파일", "분석", "생활 자료 분류", "유사 영상·편집 사진",
             "용량 변화 리포트", "보관", "사진·동영상 압축", "외부 원본 백업", "클라우드 보관함"
         ).forEach(::click)
@@ -115,7 +115,7 @@ class CleanupMenuTest {
             }
         }
         click("접근 허용")
-        listOf("중복 찾기", "큰 영상", "목표 용량").forEach {
+        listOf("중복 찾기", "영상 세 장면 보기", "목표 용량").forEach {
             compose.onNode(hasText(it) and hasClickAction()).assertExists()
         }
         click("직접 고르기")
@@ -127,7 +127,7 @@ class CleanupMenuTest {
             state.value = ready.copy(catalogError = "조회 실패")
         }
         click("다시 시도")
-        listOf("중복 찾기", "큰 영상", "목표 용량").forEach {
+        listOf("중복 찾기", "영상 세 장면 보기", "목표 용량").forEach {
             compose.onNode(hasText(it) and hasClickAction()).assertExists()
         }
         compose.onNodeWithText("최근 파일").assertDoesNotExist()

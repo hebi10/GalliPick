@@ -69,7 +69,7 @@ internal fun TrashReviewContent(
     val together = showSingleGroup(restore, groupCount, moving.size, kept.size)
     val showTabs = moving.isNotEmpty() && !restore && kept.isNotEmpty() && !together
     val photos = moving.isNotEmpty() && moving.all { it.kind == MediaKind.PHOTO }
-    val target = if (photos) "사진 ${moving.size}장" else "파일 ${moving.size}개"
+    val target = if (photos) "사진 ${moving.size}장을" else "파일 ${moving.size}개를"
     val size = bytesLabel(duplicateBytes(moving))
     val proceedLabel = if (restore) "복원 요청" else "휴지통 이동 요청"
     val proceedIcon = if (restore) Icons.Outlined.Restore else Icons.Outlined.DeleteOutline
@@ -109,21 +109,16 @@ internal fun TrashReviewContent(
                             Text(if (restore) "복원할 파일이 없어요." else "이동할 파일이 없어요.",
                                 style = MaterialTheme.typography.titleLarge)
                         } else {
-                            Text(if (restore) "$target 복원할까요?" else "$target 옮길까요?",
+                            Text(if (restore) "$target 복원할까요?" else "$target 휴지통으로 옮길까요?",
                                 style = MaterialTheme.typography.headlineMedium)
-                            Text(if (restore) "원래 위치로 복원 · $size" else "휴지통으로 이동 · $size",
-                                style = MaterialTheme.typography.bodyLarge, color = Muted)
-                            if (together) {
-                                Text(if (photos && kept.first().kind == MediaKind.PHOTO) "남길 사진 1장 · 이동할 사진 ${moving.size}장"
-                                    else "남길 파일 1개 · 이동할 파일 ${moving.size}개",
-                                    style = MaterialTheme.typography.bodyMedium)
-                            } else if (showTabs) {
-                                Text("검토한 묶음 ${groupCount}개", style = MaterialTheme.typography.titleSmall)
+                            val detail = when {
+                                restore -> "원래 위치로 복원 · $size"
+                                together && kept.first().kind == MediaKind.PHOTO -> "$size · 1장 남김"
+                                together -> "$size · 1개 남김"
+                                else -> size
                             }
-                            if (!restore && kept.isNotEmpty()) {
-                                Text("남김 확인 ${kept.size}개 · 이동 요청 ${moving.size}개 · 제외 ${excluded}개",
-                                    style = MaterialTheme.typography.bodySmall, color = Muted)
-                            }
+                            Text(detail, style = MaterialTheme.typography.bodyLarge, color = Muted)
+                            if (showTabs) Text("검토한 묶음 ${groupCount}개", style = MaterialTheme.typography.titleSmall)
                             if (showKept && showTabs) {
                                 Text("이 묶음에 남을 파일이에요. 선택하지 않은 파일도 그대로 남아요.",
                                     style = MaterialTheme.typography.bodyMedium)
@@ -187,9 +182,9 @@ private fun TrashReviewFile(
                         else -> "휴지통 이동 대상"
                     }, style = MaterialTheme.typography.labelMedium, color = if (keeping) safe.onContainer else Muted)
                 }
-                Text(file.displayName, style = MaterialTheme.typography.bodyMedium, color = if (keeping) safe.onContainer else Ink)
-                Text("$path · ${bytesLabel(file.sizeBytes)}", style = MaterialTheme.typography.titleSmall,
+                Text("$path · ${bytesLabel(file.sizeBytes)}", style = MaterialTheme.typography.titleMedium,
                     color = if (keeping) safe.onContainer else Ink)
+                Text(file.displayName, style = MaterialTheme.typography.bodyMedium, color = if (keeping) safe.onContainer else Ink)
                 Text(storageVolumeLabel(file.volume), style = MaterialTheme.typography.bodySmall,
                     color = if (keeping) safe.onContainer else Muted)
             }

@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
@@ -59,6 +60,7 @@ import com.hebi.gallipick.data.cloud.CloudAccountStatus
 import com.hebi.gallipick.data.cloud.CloudBackupNamespace
 import com.hebi.gallipick.data.cloud.CloudBackupPhase
 import com.hebi.gallipick.data.cloud.CloudBackupResult
+import com.hebi.gallipick.domain.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,6 +148,8 @@ internal fun CloudScreen(
     showCloudPlans: Boolean = false,
     onOpenLibrary: (() -> Unit)? = null,
     onExternalBackup: (() -> Unit)? = null,
+    previewItems: List<MediaItem> = emptyList(),
+    protectedFolders: Set<String> = emptySet(),
     content: @Composable (CloudRoute) -> Unit,
 ) {
     val account by connection.session.account.collectAsStateWithLifecycle()
@@ -267,11 +271,11 @@ internal fun CloudScreen(
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                ArchiveNotice()
+                if (backup == null || access != CloudAccessState.SIGNED_IN) ArchiveNotice()
             } else {
                 CloudHeader(route, onBack)
             }
-            if ((route == CloudRoute.OVERVIEW || route == CloudRoute.LIBRARY) && access == CloudAccessState.SIGNED_IN) {
+            if (route == CloudRoute.LIBRARY && access == CloudAccessState.SIGNED_IN) {
                 CloudManualUploadNotice(manualUpload, batch, summary)
             }
             val onNavigate: (CloudRoute) -> Unit = {
@@ -296,6 +300,12 @@ internal fun CloudScreen(
                     key(accountUid) { content(CloudRoute.OVERVIEW) }
                     if (access == CloudAccessState.SIGNED_IN && accountUid != null) {
                         val openLibrary = onOpenLibrary ?: { onNavigate(CloudRoute.LIBRARY) }
+                        if (manualUpload != null || batch != null) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("최근 백업", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                                CloudManualUploadNotice(manualUpload, batch, summary)
+                            }
+                        }
                         key(accountUid, namespace) {
                             CloudOverviewStorageCard(
                                 storageState,
@@ -305,10 +315,31 @@ internal fun CloudScreen(
                         }
                         if (backup != null) {
                             val grant = backup.accessFor(accountUid)
+                            val confirmed = canReadBackupCatalog && grant != null && !backup.isPrivateVault &&
+                                (configuredBackup == null || observation?.hasConfirmedCatalogAccess == true) &&
+                                observation?.checkFailure == null && storageState?.accessDenied != true &&
+                                storageState?.checking != true && storageState?.error == null
+                            val verifiedCount = storageState?.usage?.verifiedMediaCount?.takeIf { confirmed }
+                            val recent = if (confirmed && verifiedCount != 0 && owner != null &&
+                                grant?.namespace == owner.namespace && previewItems.isNotEmpty()) {
+                                val receipts by backup.verifiedGalleryUploads.collectAsStateWithLifecycle()
+                                remember(owner, receipts, previewItems, protectedFolders) {
+                                    archivePreviews(owner, receipts, previewItems, protectedFolders)
+                                }
+                            } else emptyList()
+                            // A read grant on an empty library does not establish a verified device copy.
+                            val hasVerified = when {
+                                !confirmed -> false
+                                verifiedCount != null -> verifiedCount > 0
+                                else -> recent.isNotEmpty() || summary?.allVerified == true ||
+                                    manualUpload?.result == CloudBackupResult.VERIFIED
+                            }
                             ArchiveSteps(
                                 canRead = canReadBackupCatalog,
                                 canReview = canReview,
-                                awaitingVerification = awaitingVerification,
+                                awaitingVerification = awaitingVerification || !hasVerified,
+                                verifiedCount = verifiedCount,
+                                previews = recent,
                                 mayUpload = when {
                                     observation?.checkFailure != null || grant == null -> null
                                     else -> grant.allowsManualUpload(System.currentTimeMillis())
@@ -423,26 +454,33 @@ internal fun CloudAccountSettings(
         )
         CloudPrimaryAction("Google로 로그인", chooseAccount, enabled = actionsEnabled)
     } else {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(44.dp).background(IconContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                GalliIcon(Icons.Outlined.Person, null, Modifier.size(24.dp))
+        var expanded by remember(signedIn.uid) { mutableStateOf(false) }
+        val email = signedIn.email?.takeIf { it.isNotBlank() }
+        val name = signedIn.displayName?.takeIf { it.isNotBlank() } ?: "Google 계정"
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(32.dp).background(IconContainer, CircleShape), contentAlignment = Alignment.Center) {
+                GalliIcon(Icons.Outlined.Person, null, Modifier.size(20.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    signedIn.displayName?.takeIf { it.isNotBlank() } ?: "Google 계정",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                signedIn.email?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
-            }
+            Text(if (expanded) name else email ?: name, Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall, maxLines = if (expanded) Int.MAX_VALUE else 1,
+                overflow = if (expanded) TextOverflow.Clip else TextOverflow.MiddleEllipsis)
+            TextAction(if (expanded) "접기" else "계정 보기", { expanded = !expanded })
         }
-        CloudAccountActions(chooseAccount, { accountScope.launch { session.signOut() } }, actionsEnabled)
+        if (expanded) {
+            if (email != null) Text(email, color = Muted, style = MaterialTheme.typography.bodyMedium)
+            CloudAccountActions(
+                {
+                    expanded = false
+                    chooseAccount()
+                },
+                {
+                    expanded = false
+                    accountScope.launch { session.signOut() }
+                },
+                actionsEnabled,
+            )
+        }
     }
     accountStatus.displayText(signedIn != null)?.let { CloudStatusMessage(it) }
 }

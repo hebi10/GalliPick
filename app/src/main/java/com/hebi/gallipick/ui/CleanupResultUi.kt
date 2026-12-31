@@ -74,7 +74,7 @@ data class CleanupOperationResult(
 
     val title: String
         get() = when (displayedStatus) {
-            CleanupResultStatus.SUCCESS -> if (restore) "파일 복원 완료" else "휴지통 이동 완료"
+            CleanupResultStatus.SUCCESS -> if (restore) "${completedCount}개를 복원했어요" else "${completedCount}개를 휴지통에 옮겼어요"
             CleanupResultStatus.PARTIAL -> "일부 파일만 처리 확인"
             CleanupResultStatus.CANCELED -> "작업 취소"
             CleanupResultStatus.FAILED -> "작업 완료 실패"
@@ -83,7 +83,7 @@ data class CleanupOperationResult(
 
     val description: String
         get() = when (displayedStatus) {
-            CleanupResultStatus.SUCCESS -> if (restore) "${completedCount}개를 복원했어요" else "${completedCount}개를 휴지통에 옮겼어요"
+            CleanupResultStatus.SUCCESS -> title
             CleanupResultStatus.PARTIAL -> "확인된 파일만 집계했어요. 나머지는 기기에서 다시 확인해 주세요."
             CleanupResultStatus.CANCELED -> "Android 확인을 취소했어요."
             CleanupResultStatus.FAILED -> "요청한 변경을 확인하지 못했어요. 파일과 접근 권한을 확인해 주세요."
@@ -114,6 +114,11 @@ fun CleanupResultDialog(
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                 val compact = maxHeight < 440.dp * fontScale
                 val wide = maxWidth >= 460.dp * fontScale
+                val illustrationSize = when {
+                    maxHeight >= 760.dp * fontScale -> 216.dp
+                    maxHeight >= 680.dp * fontScale -> 176.dp
+                    else -> 140.dp
+                }
                 Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,11 +130,11 @@ fun CleanupResultDialog(
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (success) {
-                            if (!compact && !result.restore) GalliIllustration(GalliScene.COMPLETE, Modifier.size(140.dp).align(Alignment.CenterHorizontally))
-                            Text(result.description, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineMedium,
-                                textAlign = TextAlign.Center)
-                            Text(result.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium,
-                                color = Muted, textAlign = TextAlign.Center)
+                            if (!compact && !result.restore) GalliIllustration(GalliScene.COMPLETE,
+                                Modifier.size(illustrationSize)
+                                    .align(Alignment.CenterHorizontally))
+                            Text(result.title, Modifier.fillMaxWidth().semantics { heading() },
+                                style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
                         } else {
                             Text(result.title, style = MaterialTheme.typography.headlineMedium)
                             Text(result.description, style = MaterialTheme.typography.bodyMedium, color = Muted)
@@ -142,10 +147,10 @@ fun CleanupResultDialog(
                             }
                             Text(counts.joinToString(" · "), style = MaterialTheme.typography.titleMedium)
                         }
-                        Text("요청 ${result.requestedCount}개 · 확인 완료 ${if (confirmed) result.completedCount else 0}개",
+                        if (!success) Text("요청 ${result.requestedCount}개 · 확인 완료 ${if (confirmed) result.completedCount else 0}개",
                             style = MaterialTheme.typography.bodyMedium)
                         if (confirmed) {
-                            CleanupResultMeasure(if (result.restore) "복원 확인 파일 크기" else "휴지통 이동 확인 파일 크기",
+                            CleanupResultMeasure(if (result.restore) "복원한 파일" else "옮긴 파일",
                                 bytesLabel(result.confirmedCompletedBytes))
                             if (result.internalFreeAfter != null) {
                                 CleanupResultMeasure("현재 남은 공간", bytesLabel(result.internalFreeAfter))
@@ -158,8 +163,8 @@ fun CleanupResultDialog(
                                 Text("내부 여유 공간 확인 필요", style = MaterialTheme.typography.bodySmall, color = Muted)
                             }
                             if (!result.restore) Text(
-                                "이동한 파일의 크기는 실제 확보된 저장공간이 아닙니다. 여유 공간은 바로 늘지 않을 수 있어요.",
-                                style = MaterialTheme.typography.bodySmall, color = Muted)
+                                "옮긴 파일의 크기는 실제 확보된 저장공간이 아닙니다. 여유 공간은 바로 늘지 않을 수 있어요.",
+                                style = MaterialTheme.typography.bodyMedium, color = Muted)
                         }
                         if (!success) Text("요청한 파일의 용량 ${bytesLabel(result.requestedBytes)}",
                             style = MaterialTheme.typography.bodySmall, color = Muted)

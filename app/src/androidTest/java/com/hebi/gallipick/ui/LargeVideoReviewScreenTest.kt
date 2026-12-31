@@ -33,7 +33,7 @@ class LargeVideoReviewScreenTest {
                 LargeVideoReviewScreen(state, {}, {}, {}, CatalogRecovery(retry = { error("Unexpected refresh") }))
             }
         }
-        val failure = "용량이 큰 동영상을 추리지 못했습니다."
+        val failure = "검토할 동영상을 추리지 못했습니다."
         val empty = "접근 가능한 동영상 중 검토할 파일이 없습니다."
         compose.waitUntil(10_000) { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(empty).assertDoesNotExist()
@@ -54,9 +54,10 @@ class LargeVideoReviewScreenTest {
         val state = mutableStateOf(initial)
         val visible = mutableStateOf(true)
         var reviewed = emptyList<MediaItem>()
+        var exits = 0
         compose.setContent {
             GalliPickTheme {
-                if (visible.value) LargeVideoReviewScreen(state.value, {}, { reviewed = it }, {},
+                if (visible.value) LargeVideoReviewScreen(state.value, { exits++ }, { reviewed = it }, {},
                     onAddCandidate = { file -> state.value = initial.copy(selected = setOf(file.uri)) },
                     onRemoveCandidate = { state.value = initial })
             }
@@ -65,9 +66,13 @@ class LargeVideoReviewScreenTest {
             compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         awaitText("장면을 불러오지 못했어요")
+        compose.onNodeWithText("영상 세 장면 보기").assertIsDisplayed()
+        compose.onNodeWithText("큰 영상 보기").assertDoesNotExist()
         compose.onNodeWithText("허용한 항목 중 용량 상위 1개", substring = true).assertExists()
-        compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
+        compose.onNodeWithText("이동 후보를 지정해 주세요").assertDoesNotExist()
+        compose.onNodeWithText("이동 후보 ", substring = true).assertDoesNotExist()
         compose.onNodeWithText("이 영상 남기기").performScrollTo().performClick()
+        compose.onNodeWithText("오늘은 여기까지").assertIsDisplayed().assertIsEnabled()
         compose.runOnIdle { visible.value = false }
         compose.waitForIdle()
         compose.runOnIdle { visible.value = true }
@@ -82,8 +87,9 @@ class LargeVideoReviewScreenTest {
         }
         compose.waitForIdle()
         compose.runOnIdle { visible.value = true }
-        awaitText("이동 후보를 지정해 주세요")
-        compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
+        awaitText("정리 후보에 담기")
+        compose.onNodeWithText("이동 후보를 지정해 주세요").assertDoesNotExist()
+        compose.onNodeWithText("이동 후보 ", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("clip.mp4 이동 후보").performScrollTo().performClick()
         awaitText("이동 후보 1개 확인")
         compose.runOnIdle { assertTrue(reviewed.isEmpty()) }
@@ -92,9 +98,16 @@ class LargeVideoReviewScreenTest {
             assertEquals(listOf(video), reviewed)
             state.value = initial.copy(items = listOf(video.copy(generationModified = 2)))
         }
-        awaitText("이동 후보를 지정해 주세요")
-        compose.onNodeWithText("이동 후보를 지정해 주세요").assertIsNotEnabled()
-        compose.runOnIdle { state.value = initial.copy(access = MediaAccess.NONE) }
+        awaitText("정리 후보에 담기")
+        compose.onNodeWithText("이동 후보를 지정해 주세요").assertDoesNotExist()
+        compose.onNodeWithText("이동 후보 ", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("보류").performScrollTo().performClick()
+        compose.onNodeWithText("오늘은 여기까지").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, exits)
+            assertEquals(listOf(video), reviewed)
+            state.value = initial.copy(access = MediaAccess.NONE)
+        }
         compose.onNodeWithText("동영상 접근 권한이 필요합니다.").assertExists()
         compose.onNodeWithText("clip.mp4").assertDoesNotExist()
     }

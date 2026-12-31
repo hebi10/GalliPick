@@ -38,23 +38,28 @@ class DuplicateDesignTest {
         var dismissed = 0
         compose.setContent { GalliPickTheme {
             DuplicateLocationDialog(group, duplicateRoles(group, keeper, emptySet()), chosen, true,
-                onDismiss = { dismissed++ }, onDetails = { error("Unexpected details") },
-                onChooseKeeper = { _, uri -> keeper = uri; chosen = setOf("other-group") },
-                onToggle = { uri -> chosen = if (uri in chosen) chosen - uri else chosen + uri },
-                onKeepAll = { uris -> chosen = chosen - uris })
+                onDismiss = { dismissed++ }, onOpen = { error("Unexpected open") },
+                onProtect = { _, _ -> error("Unexpected protection change") },
+                onApply = { current, preferred, selected ->
+                    assertEquals(group, current)
+                    keeper = requireNotNull(preferred)
+                    chosen = setOf("other-group") + selected
+                    true
+                })
         } }
         val locations = compose.onNodeWithContentDescription("같은 파일의 저장 위치")
         val select = "Download · image-1.jpg 후보로 선택"
         locations.performScrollToNode(hasContentDescription(select))
         compose.onNodeWithContentDescription(select).assertIsOff().performClick()
-        compose.runOnIdle { assertEquals(setOf("other-group", files[1].uri), chosen) }
+        compose.onNodeWithContentDescription(select).assertIsOn()
+        compose.runOnIdle { assertEquals(setOf("other-group"), chosen) }
         locations.performScrollToNode(hasText("남길 위치 변경"))
         compose.onNodeWithText("남길 위치 변경").performClick()
         val change = "Download · image-1.jpg 이 위치에 남기기"
         locations.performScrollToNode(hasContentDescription(change))
         compose.onNodeWithContentDescription(change).performClick()
         compose.runOnIdle {
-            assertEquals(files[1].uri, keeper)
+            assertEquals(files[0].uri, keeper)
             assertEquals(setOf("other-group"), chosen)
         }
         val chooseCamera = "DCIM/Camera · image-0.jpg 후보로 선택"
@@ -63,7 +68,44 @@ class DuplicateDesignTest {
         locations.performScrollToNode(hasText("모두 남기기"))
         compose.onNodeWithContentDescription("Pictures/Starred · image-3.jpg 후보로 선택").assertDoesNotExist()
         compose.onNodeWithText("모두 남기기").performClick()
-        compose.runOnIdle { assertEquals(setOf("other-group"), chosen); assertEquals(1, dismissed) }
+        compose.runOnIdle {
+            assertEquals(files[1].uri, keeper)
+            assertEquals(setOf("other-group"), chosen)
+            assertEquals(1, dismissed)
+        }
+    }
+
+    @Test fun onlyConfirmingTheDraftAppliesExactlyTheCheckedCopies() {
+        val files = listOf("DCIM/Camera/", "Download/", "Pictures/Chat/").mapIndexed { i, path ->
+            MediaItem("content://fixture/$i", i.toLong(), "external_primary", "image-$i.jpg", MediaKind.PHOTO,
+                "image/jpeg", path, 4096, 120, 100, 0, 1, 1, 1)
+        }
+        val group = DuplicateGroup("local-draft", files)
+        var shown by mutableStateOf(true)
+        val submitted = mutableListOf<Set<String>>()
+        compose.setContent { GalliPickTheme {
+            if (shown) DuplicateLocationDialog(group, duplicateRoles(group, null, emptySet()),
+                setOf(files[2].uri, "other-group"), true, onDismiss = { shown = false }, onOpen = {},
+                onProtect = { _, _ -> }, onApply = { _, _, selected -> submitted += selected; true })
+        } }
+        val locations = compose.onNodeWithContentDescription("같은 파일의 저장 위치")
+        val select = "Download · image-1.jpg 후보로 선택"
+        locations.performScrollToNode(hasContentDescription(select))
+        compose.onNodeWithContentDescription(select).assertIsOff().performClick()
+        compose.onNodeWithContentDescription("같은 파일 목록으로 돌아가기").performClick()
+        compose.runOnIdle {
+            assertEquals(false, shown)
+            assertEquals(emptyList<Set<String>>(), submitted)
+            shown = true
+        }
+        locations.performScrollToNode(hasContentDescription(select))
+        compose.onNodeWithContentDescription(select).assertIsOff().performClick()
+        locations.performScrollToNode(hasText("후보 2장 담기"))
+        compose.onNodeWithText("후보 2장 담기").performClick()
+        compose.runOnIdle {
+            assertEquals(false, shown)
+            assertEquals(listOf(setOf(files[1].uri, files[2].uri)), submitted)
+        }
     }
 
     private fun compareCopies(dark: Boolean) {

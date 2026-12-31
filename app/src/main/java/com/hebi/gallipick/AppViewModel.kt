@@ -775,6 +775,26 @@ class AppViewModel(
         if (wanted > SelectionPolicy.MAX_SELECTION_SIZE) showMessage("선택 한도 500개까지 추가했습니다. 다른 묶음의 선택은 유지됩니다.")
     }
 
+    internal fun applyDuplicateLocation(
+        group: DuplicateGroup,
+        keeperUri: String?,
+        candidates: Set<String>,
+    ): Boolean {
+        if (!duplicateSelectionReady()) return false
+        val state = _ui.value
+        val keepers = if (keeperUri == null) state.duplicateKeepers else state.duplicateKeepers + (group.hash to keeperUri)
+        val next = com.hebi.gallipick.ui.confirmDuplicateLocation(
+            group, keeperUri, candidates, selectedVersions.values, state.duplicates, state.items, keepers, state.protectedFolders,
+        )
+        if (next == null) {
+            showMessage("파일 상태나 선택 한도가 바뀌었어요. 후보를 다시 확인해 주세요.")
+            return false
+        }
+        applyDuplicateSelection(next)
+        if (keeperUri != null) _ui.update { it.copy(duplicateKeepers = keepers) }
+        return true
+    }
+
     fun chooseDuplicateKeeper(group: DuplicateGroup, uri: String) {
         if (!duplicateSelectionReady()) return
         val live = DuplicateReviewPolicy.liveGroups(_ui.value.duplicates, _ui.value.items).firstOrNull { it.hash == group.hash } ?: return
