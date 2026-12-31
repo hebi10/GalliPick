@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import com.hebi.gallipick.domain.PhotoReviewInboxPolicy
 import com.hebi.gallipick.AppUiState
 import com.hebi.gallipick.MediaAccess
 import com.hebi.gallipick.domain.CleanupCategory
@@ -69,7 +70,7 @@ internal fun cleanupSuggestions(
             sortField = SortField.ADDED, sortDirection = SortDirection.ASCENDING,
         )),
         suggestion("큰 동영상", "500 MB 이상", MediaFilter(
-            kind = MediaKind.VIDEO, minSizeBytes = 500L * 1024 * 1024, sortField = SortField.SIZE,
+            kind = MediaKind.VIDEO, minSizeBytes = LARGE_VIDEO_BYTES, sortField = SortField.SIZE,
         )),
         suggestion("용량 큰 사진", "10 MB 이상", MediaFilter(
             kind = MediaKind.PHOTO, minSizeBytes = 10L * 1024 * 1024, sortField = SortField.SIZE,
@@ -106,6 +107,7 @@ internal fun CleanupScreen(
     onTool: ((GalleryTool) -> Unit)? = null,
     onCompare: (() -> Unit)? = null,
     onFolders: (() -> Unit)? = null,
+    basket: List<MediaItem> = emptyList(),
     browse: (MediaFilter) -> Unit,
 ) {
     val catalogIssue = when {
@@ -114,10 +116,25 @@ internal fun CleanupScreen(
         state.loading || (!state.catalogReady && state.items.isEmpty()) -> "정리할 수 있는 기기 파일을 확인하고 있습니다."
         else -> null
     }
-    val videoCount = if (onLargeVideos != null && catalogIssue == null)
+    val previewsAllowed = catalogIssue == null && state.catalogReady && !state.homePreviewHidden
+    val shortcuts = if (catalogIssue == null && (onLargeVideos != null || onCompare != null || onTool != null))
         rememberOverviewResult(state, active = true) { overview ->
-            overview.eligible.count { it.kind == MediaKind.VIDEO }.coerceAtMost(10)
+            val clips = overview.eligible.count { it.kind == MediaKind.VIDEO }
+            clips.coerceAtMost(10) to overview.swipePool()
         }.value else null
+    val videoCount = shortcuts?.first
+    val deck = remember(shortcuts, previewsAllowed, basket) {
+        if (previewsAllowed) shortcuts?.second.orEmpty().swipeDeck(basket.mapTo(hashSetOf()) { it.uri }) else emptyList()
+    }
+    val pending = remember(state.items, state.reviewEntries, state.similarGroups, state.burstGroups,
+        state.photoAnalysis.phase, state.protectedFolders, state.access, state.catalogReady, catalogIssue) {
+        if (catalogIssue != null || !state.catalogReady) emptyList()
+        else PhotoReviewInboxPolicy.summaries(state.inboxGroups(), state.reviewEntries, state.protectedFolders)
+    }
+    val deferred = pending.sumOf { it.deferredCount }
+    val compare = if (!previewsAllowed) emptyList() else pending.firstOrNull {
+        !it.completed && it.group.photos.size >= 2
+    }?.group?.items?.take(2) ?: deck.take(2)
     var days by rememberSaveable { mutableIntStateOf(0) }
     var minimumMb by rememberSaveable { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -164,16 +181,23 @@ internal fun CleanupScreen(
                     }
                 }
                 if (onCompare != null || onTool != null) {
-                    CleanupHeading("사진 고르기")
+                    Text("어떤 정리를 할까요?", style = MaterialTheme.typography.headlineMedium, color = Ink,
+                        modifier = Modifier.semantics { heading() })
                     Column(Modifier.fillMaxWidth().galliCardSurface()) {
                         onCompare?.let {
-                            CleanupMenuRow("비슷한 사진 비교", "나란히 보고 마음에 드는 사진을 모두 남겨요.",
-                                Icons.Outlined.PhotoLibrary, recommended = state.similarGroups.isNotEmpty(), open = it)
+                            CleanupMenuRow("비슷한 사진 비교", "", Icons.Outlined.PhotoLibrary,
+                                previews = compare.takeIf { it.size == 2 }.orEmpty(), open = it)
                         }
-                        onTool?.let { GalleryToolMenuItem(GalleryTool.SWIPE, it) }
+                        onTool?.let {
+                            if (onCompare != null) HorizontalDivider(color = Line)
+                            CleanupMenuRow(GalleryTool.SWIPE.label, "", Icons.Outlined.Swipe,
+                                previews = deck.take(1), open = { it(GalleryTool.SWIPE) })
+                        }
                         onOpenReviewInbox?.let {
-                            CleanupMenuRow("저장한 검토", "남김·후보·보류한 사진을 이어 봐요.",
-                                Icons.Outlined.FactCheck, "스마트 사진 검토함 열기", open = it)
+                            HorizontalDivider(color = Line)
+                            CleanupMenuRow("저장한 검토", if (deferred > 0) "보류 ${deferred}장" else "",
+                                Icons.Outlined.FactCheck, "스마트 사진 검토함 열기",
+                                highlighted = deferred > 0, open = it)
                         }
                     }
                 }
@@ -186,11 +210,11 @@ internal fun CleanupScreen(
                         }
                         onLargeVideos?.let {
                             CleanupMenuRow("큰 영상",
-                                if (videoCount != null && videoCount > 0) "큰 영상 ${videoCount}개 빠르게 보기" else "시작·중간·끝을 확인해요.",
+                                if (videoCount != null && videoCount > 0) "용량순 ${videoCount}개 · 시작·중간·끝 보기" else "시작·중간·끝을 확인해요.",
                                 Icons.Outlined.PlayArrow, "큰 동영상 검토 열기", open = it)
                             if (catalogIssue == null) CleanupMenuRow("500 MB 이상 모두 보기",
                                 "허용한 영상 전체에서 용량순으로 찾아요.", Icons.Outlined.VideoLibrary) {
-                                browse(MediaFilter(kind = MediaKind.VIDEO, minSizeBytes = 500L shl 20,
+                                browse(MediaFilter(kind = MediaKind.VIDEO, minSizeBytes = LARGE_VIDEO_BYTES,
                                     deviceOnly = true, sortField = SortField.SIZE))
                             }
                         }
@@ -294,10 +318,13 @@ internal fun CleanupMenuRow(
     description: String? = null,
     recommended: Boolean = false,
     expanded: Boolean? = null,
+    previews: List<MediaItem> = emptyList(),
+    highlighted: Boolean = false,
     open: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = GalliUiMetrics.touchTarget)
+            .then(if (highlighted) Modifier.background(SelectedContainer) else Modifier)
             .semantics {
                 role = Role.Button
                 if (description != null) contentDescription = description
@@ -307,13 +334,22 @@ internal fun CleanupMenuRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GalliIcon(icon, null, Modifier.size(GalliUiMetrics.navigationIcon), tint = Primary)
+        if (previews.isEmpty()) {
+            GalliIcon(icon, null, Modifier.size(GalliUiMetrics.navigationIcon), tint = Primary)
+        } else {
+            Row(Modifier.size(76.dp, 56.dp).clip(MaterialTheme.shapes.small),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                previews.forEach { file ->
+                    MediaThumbnail(file, Modifier.weight(1f).fillMaxHeight(), contentDescription = null)
+                }
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall)
                 if (recommended) Text("추천", style = MaterialTheme.typography.labelMedium, color = Primary)
             }
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted)
+            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Muted)
         }
         val arrow = when (expanded) {
             true -> Icons.Outlined.ExpandLess

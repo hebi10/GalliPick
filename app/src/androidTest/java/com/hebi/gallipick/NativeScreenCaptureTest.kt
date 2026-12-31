@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.semantics.Role
@@ -197,7 +198,7 @@ class NativeScreenCaptureTest {
                 if (profile == "stabilization") captureStabilizationStates()
                 return
             }
-            captureHomeWithVideoPreview()
+            captureHomeWithPhotoPreview()
 
             // Save the primary screens first, so detail-step failures cannot erase the evidence.
             navigate("파일")
@@ -401,7 +402,7 @@ class NativeScreenCaptureTest {
             "Store captures may only show media inserted by the test."
         }
 
-        captureHomeWithVideoPreview()
+        captureHomeWithPhotoPreview()
 
         navigate("파일")
         val galleryVideo = Stage7aFixtureMedia.STORE_PORTRAIT_VIDEO_NAME
@@ -475,11 +476,14 @@ class NativeScreenCaptureTest {
         assertTrue("Seven store listing scenes must be captured", captures.length() == 7)
     }
 
-    private fun captureHomeWithVideoPreview() {
+    private fun captureHomeWithPhotoPreview() {
         compose.onNodeWithText("갤러리픽").assertIsDisplayed()
-        // The catalog becomes ready before the recommended video thumbnail is decoded.
-        awaitStoreThumbnails(minimumReady = 1)
-        compose.onNodeWithContentDescription("추천 영상 미리보기", useUnmergedTree = true).assertIsDisplayed()
+        // The seeded movies are below 500 MB. Suggest comparing photos before reviewing small clips.
+        awaitStoreThumbnails(minimumReady = 2)
+        compose.onNodeWithContentDescription("비교할 사진 1", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("비교할 사진 2", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("비슷한 사진 찾기").assertHasClickAction()
+        compose.onNodeWithText("큰 영상부터 살펴볼까요?").assertDoesNotExist()
         saveViewport("01-home")
     }
 
@@ -556,7 +560,7 @@ class NativeScreenCaptureTest {
             }
         }
 
-        captureHomeWithVideoPreview()
+        captureHomeWithPhotoPreview()
 
         navigate("파일")
         compose.onNodeWithContentDescription("파일 조건 선택").assertIsDisplayed()

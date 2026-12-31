@@ -14,7 +14,7 @@ internal data class StorageOverview(
     val scanCopies: List<MediaItem>,
     val hasDuplicateGroups: Boolean,
 ) {
-    val hasLargeVideo = eligible.any { it.kind == MediaKind.VIDEO }
+    val hasLargeVideo = eligible.any { it.kind == MediaKind.VIDEO && it.sizeBytes >= LARGE_VIDEO_BYTES }
     val scanBytes = FolderStoragePolicy.sumSizes(scanCopies)
     val reviewBytes = FolderStoragePolicy.sumSizes(review)
 }

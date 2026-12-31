@@ -12,6 +12,7 @@ internal data class HomeRecommendation(
     val preview: List<MediaItem> = emptyList(),
     val photoCount: Int = 0,
     val deferred: Boolean = false,
+    val deferredCount: Int = 0,
 )
 
 internal fun AppUiState.storageTight(): Boolean = totalStorageBytes > 0 &&
@@ -35,7 +36,11 @@ internal fun AppUiState.inboxGroups(): List<SimilarPhotoGroup> {
 }
 
 // Compute against one verified catalog snapshot. This function never starts a scan.
-internal fun homeRecommendation(state: AppUiState, overview: HomeOverview?): HomeRecommendation {
+internal fun homeRecommendation(
+    state: AppUiState,
+    overview: HomeOverview?,
+    today: List<MediaItem> = overview?.swipePhotos(emptySet()).orEmpty(),
+): HomeRecommendation {
     fun task(t: HomeTask) = HomeRecommendation(t)
     if (state.access == MediaAccess.NONE) return task(HomeTask.ACCESS)
     if (state.catalogError != null) return task(HomeTask.RETRY)
@@ -52,7 +57,7 @@ internal fun homeRecommendation(state: AppUiState, overview: HomeOverview?): Hom
     fun comparison(task: HomeTask, options: List<PhotoReviewGroupProgress>, deferred: Boolean = false): HomeRecommendation {
         val chosen = options.take(3)
         return HomeRecommendation(task, chosen.map { it.group.id }, chosen.first().group.items.take(2),
-            chosen.sumOf { it.group.photos.size }, deferred)
+            chosen.sumOf { it.group.photos.size }, deferred, chosen.sumOf { it.deferredCount })
     }
     val unfinished = progress.filter { it.started && !it.completed }
     val deferred = unfinished.filter { it.deferredCount > 0 }
@@ -61,11 +66,15 @@ internal fun homeRecommendation(state: AppUiState, overview: HomeOverview?): Hom
     if (overview.scanCount > 0 && state.scan.phase == ScanPhase.COMPLETE) return task(HomeTask.COPIES)
     val video = overview.firstVideo
     val fresh = progress.filter { !it.started && !it.group.isSingleReview }.sortedByDescending { it.group.photos.maxOf { p -> p.item.capturedAt } }
-    if (video != null && (fresh.isEmpty() || state.storageTight())) {
+    if (video != null && overview.hasLargeVideo && (fresh.isEmpty() || state.storageTight())) {
         return HomeRecommendation(HomeTask.VIDEO, preview = listOf(video))
     }
     if (fresh.isNotEmpty()) return comparison(HomeTask.PAIRS, fresh)
+    val canFind = today.size >= 2 && state.photoAnalysis.phase != PhotoAnalysisPhase.COMPLETE
+    // A short clip must not displace a useful photo task, even with very little space left.
+    if (video != null && canFind) return HomeRecommendation(HomeTask.FIND, preview = today.take(2))
+    if (video != null) return HomeRecommendation(HomeTask.VIDEO, preview = listOf(video))
     if (state.scan.phase != ScanPhase.COMPLETE && overview.hasEqualSize) return task(HomeTask.CHECK)
-    if (overview.photoCount >= 2 && state.photoAnalysis.phase != PhotoAnalysisPhase.COMPLETE) return task(HomeTask.FIND)
+    if (canFind) return HomeRecommendation(HomeTask.FIND, preview = today.take(2))
     return task(HomeTask.BROWSE)
 }

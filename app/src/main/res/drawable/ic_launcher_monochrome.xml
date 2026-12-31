@@ -1,6 +1,8 @@
-<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/gp_launcher_avatar_monochrome"
-    android:tint="#FFFFFF"
-    android:gravity="fill"
-    android:filter="true"
-    android:antialias="true" />
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="15%">
+    <bitmap
+        android:src="@drawable/gp_bamkong_launcher_mask"
+        android:gravity="fill"
+        android:filter="true"
+        android:antialias="true" />
+</inset>
