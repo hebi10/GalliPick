@@ -62,6 +62,29 @@ class BuildEvidenceTest(unittest.TestCase):
                     device_results.check(folder)
                 case.remove(child)
 
+    def test_only_named_capture_assumptions_can_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "TEST-device.xml"
+            root = ET.Element("testsuite", skipped=str(len(device_results.CAPTURE_ONLY)))
+            for key in sorted(device_results.REQUIRED | set(device_results.CAPTURE_ONLY)):
+                cls, method = key.split("#")
+                case = ET.SubElement(root, "testcase", classname=cls, name=method)
+                if key in device_results.CAPTURE_ONLY:
+                    ET.SubElement(case, "skipped")
+                    capture = case
+            ET.ElementTree(root).write(path)
+            device_results.check(folder)
+            capture.set("name", "captureUnexpected")
+            ET.ElementTree(root).write(path)
+            with self.assertRaises(ValueError):
+                device_results.check(folder)
+            capture.set("name", "captureBillingPlanSelection")
+            ET.SubElement(capture, "failure")
+            ET.ElementTree(root).write(path)
+            with self.assertRaises(ValueError):
+                device_results.check(folder)
+
     def test_focused_classes_trigger_pr_regression(self):
         workflow = Path(__file__).resolve().parents[2] / ".github/workflows/gp-native-capture-regression.yml"
         text = workflow.read_text()
