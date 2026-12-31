@@ -16,7 +16,8 @@ jobs:
   device:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Allow for SDK setup, the full API 36 suite and XML validation plus evidence upload.
+    timeout-minutes: 45
     steps:
       - name: Reject non-current main for direct full QA
         if: ${{ inputs.ref == '' }}

@@ -416,6 +416,8 @@ private fun CleanupCategories(
     }
 }
 
+internal val CleanupNavigationRowHeight = 76.dp
+
 @Composable
 internal fun CleanupNavigationRow(
     title: String,
@@ -425,7 +427,7 @@ internal fun CleanupNavigationRow(
     open: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 76.dp)
+        Modifier.fillMaxWidth().heightIn(min = CleanupNavigationRowHeight)
             .galliCardSurface(AppSurface)
             .semantics { role = Role.Button; contentDescription = description }
             .plainClick(action = open).padding(GalliUiMetrics.cardPadding),

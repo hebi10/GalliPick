@@ -48,7 +48,7 @@ internal fun DuplicateLocationDialog(
     // Location choices, including edits made from the detail view, stay local until confirmed.
     var preferred by rememberSaveable(group, roles, selectedUris) { mutableStateOf(roles.preferredUri) }
     var checked by rememberSaveable(group, roles, selectedUris) {
-        mutableStateOf(ArrayList(roles.candidateUris.intersect(selectedUris)))
+        mutableStateOf(roles.candidateUris.intersect(selectedUris).toList())
     }
     var detailUri by rememberSaveable(group.hash) { mutableStateOf<String?>(null) }
     var rejected by remember { mutableStateOf(false) }
@@ -69,14 +69,16 @@ internal fun DuplicateLocationDialog(
     var choosing by rememberSaveable(group.hash, missingKeeper) { mutableStateOf(missingKeeper) }
     fun chooseKeeper(uri: String) {
         preferred = uri
-        checked = arrayListOf()
+        checked = emptyList()
         rejected = false
         choosing = false
     }
     fun toggle(uri: String) {
         if (uri !in staged.candidateUris) return
-        checked = ArrayList(checked).apply {
-            if (!remove(uri) && outside.size + size < SelectionPolicy.MAX_SELECTION_SIZE) add(uri)
+        checked = when {
+            uri in checked -> checked - uri
+            outside.size + checked.size < SelectionPolicy.MAX_SELECTION_SIZE -> checked + uri
+            else -> checked
         }
         rejected = false
     }

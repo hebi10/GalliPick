@@ -12,12 +12,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hebi.gallipick.domain.*
 
@@ -33,9 +35,21 @@ internal fun PicksScreen(
 ) {
     var preview by remember { mutableStateOf<MediaItem?>(null) }
     val kept = summary.kept
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val inset = 18.dp
+        val doneHeight = 54.dp
+        val singleSummary = title == null && kept.size in 1..3 && onArchive != null
+        val spacing = if (singleSummary) GalliUiMetrics.cardSpacing else 14.dp
+        val photoHeight = if (singleSummary) {
+            // Budget for the header, original-file notice, review rows and both actions.
+            // Keep the list scrollable if text wraps or the window is too short.
+            val rows = (if (summary.deferredCount > 0) 1 else 0) + (if (summary.candidates.isNotEmpty()) 1 else 0)
+            val notice = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
+            val controls = GalliUiMetrics.touchTarget * 2 + doneHeight + notice + CleanupNavigationRowHeight * rows
+            (maxHeight - inset * 2 - controls - spacing * (3 + rows)).coerceAtLeast(240.dp)
+        } else Dp.Infinity
+        LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(inset),
+            verticalArrangement = Arrangement.spacedBy(spacing)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     GalliBrandMark(Modifier.size(34.dp))
@@ -49,7 +63,7 @@ internal fun PicksScreen(
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge, color = Muted)
             }
             items(kept.chunked(3), key = { it.first().uri }) { row ->
-                PickedPhotos(row) { preview = it }
+                PickedPhotos(row, photoHeight) { preview = it }
             }
             if (title == null) item {
                 Text("원본은 제자리에 있어요.", style = MaterialTheme.typography.bodyMedium, color = Muted)
@@ -66,7 +80,7 @@ internal fun PicksScreen(
             }
             item {
                 ActionButton(if (title == null) "오늘은 여기까지" else "홈으로", onDone,
-                    Modifier.fillMaxWidth().heightIn(min = 54.dp), filled = true)
+                    Modifier.fillMaxWidth().heightIn(min = doneHeight), filled = true)
                 if (kept.isNotEmpty() && onArchive != null) {
                     TextAction("원본 보관 알아보기", onArchive, Modifier.fillMaxWidth())
                 }
@@ -77,10 +91,11 @@ internal fun PicksScreen(
 }
 
 @Composable
-private fun PickedPhotos(photos: List<MediaItem>, onPreview: (MediaItem) -> Unit) {
+private fun PickedPhotos(photos: List<MediaItem>, maxHeight: Dp, onPreview: (MediaItem) -> Unit) {
     val first = photos.first()
     val aspect = if (first.width > 0 && first.height > 0) first.width.toFloat() / first.height else 1f
-    val gutter = Arrangement.spacedBy(6.dp)
+    val gap = 6.dp
+    val gutter = Arrangement.spacedBy(gap)
     val tile: @Composable (MediaItem, Modifier) -> Unit = { photo, size ->
         MediaThumbnail(photo, size.clip(MaterialTheme.shapes.medium)
             .semantics {
@@ -91,18 +106,19 @@ private fun PickedPhotos(photos: List<MediaItem>, onPreview: (MediaItem) -> Unit
     }
     if (photos.size == 1 || aspect >= 1f) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = gutter, horizontalAlignment = Alignment.CenterHorizontally) {
-            tile(first, Modifier.heightIn(max = 440.dp).aspectRatio(aspect.coerceIn(.5f, 2.4f)))
+            val leadHeight = if (photos.size == 1) maxHeight else (maxHeight - gap) * .66f
+            tile(first, Modifier.heightIn(max = minOf(440.dp, leadHeight)).aspectRatio(aspect.coerceIn(.5f, 2.4f)))
             if (photos.size > 1) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = gutter) {
+                Row(Modifier.fillMaxWidth().heightIn(max = (maxHeight - gap) * .34f), horizontalArrangement = gutter) {
                     photos.drop(1).forEach { photo ->
-                        tile(photo, Modifier.weight(1f).aspectRatio(if (photos.size == 2) 2f else 1.3f))
+                        tile(photo, Modifier.weight(1f).wrapContentWidth().aspectRatio(if (photos.size == 2) 2f else 1.3f))
                     }
                 }
             }
         }
     } else {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(Modifier.heightIn(max = 520.dp).aspectRatio((aspect * 1.8f).coerceIn(1f, 1.55f)),
+            Row(Modifier.heightIn(max = minOf(520.dp, maxHeight)).aspectRatio((aspect * 1.8f).coerceIn(1f, 1.55f)),
                 horizontalArrangement = gutter) {
                 tile(first, Modifier.weight(1.25f).fillMaxHeight())
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = gutter) {
