@@ -69,6 +69,9 @@ jobs:
             adb shell am force-stop com.android.launcher3
             adb shell settings put secure show_ime_with_hard_keyboard 1
             gradle --no-daemon -PgallipickTestSigning=true connectedDebugAndroidTest --stacktrace --max-workers=2
+      - name: Require passing device XML and critical recovery and original protection tests
+        if: always()
+        run: python3 scripts/release/device_results.py
       - name: Upload device reports
         if: always()
         uses: actions/upload-artifact@v4

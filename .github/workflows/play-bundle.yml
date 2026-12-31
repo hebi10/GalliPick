@@ -19,11 +19,12 @@ on:
         required: false
         default: false
       expected_main_sha:
-        description: 'Approved main SHA, required for a production Cloud build'
+        description: 'Approved main SHA for this signed build'
         type: string
-        required: false
+        required: true
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: play-bundle
   cancel-in-progress: false
@@ -56,13 +57,11 @@ jobs:
             echo 'Select only one Firebase environment.' >&2
             exit 1
           fi
-          if [[ "$CLOUD_PRODUCTION" == true || -n "$EXPECTED_MAIN_SHA" ]]; then
-            if [[ ! "$EXPECTED_MAIN_SHA" =~ ^[a-f0-9]{40}$ || "$EXPECTED_MAIN_SHA" != "$GITHUB_SHA" ]]; then
-              echo 'The approved main SHA must match the bundle workflow source.' >&2
-              exit 1
-            fi
-          fi
           python3 scripts/release/verify_apk.py source --tag "$RELEASE_TAG"
+      - name: Check approved main and QA before configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/bundle_qa.py
       - name: Prepare the selected Firebase build configuration
         if: inputs.cloud_pilot || inputs.cloud_production
         env:
@@ -84,6 +83,10 @@ jobs:
           mkdir -p app/src/release
           printf '%s' "$config" | base64 --decode > app/src/release/google-services.json
 
+      - name: Recheck approved main and QA before restoring the key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/bundle_qa.py
       - name: Restore fixed signing key privately
         env:
           GALLIPICK_SIGNING_BUNDLE_BASE64: ${{ secrets.GALLIPICK_SIGNING_BUNDLE_BASE64 }}
