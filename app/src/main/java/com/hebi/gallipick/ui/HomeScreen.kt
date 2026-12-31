@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -188,7 +189,11 @@ internal fun HomeScreen(
                 .widthIn(max = if ((wide || horizontal) && !first) 1100.dp else 620.dp).fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(if (horizontal) 6.dp else 12.dp),
+            verticalArrangement = if (largePortrait && !expanded && recommendation.preview.isNotEmpty() &&
+                !state.homePreviewHidden) {
+                // In a tall window share spare space above and below the photo task.
+                Arrangement.spacedBy(20.dp, BiasAlignment.Vertical(-.3f))
+            } else Arrangement.spacedBy(if (horizontal) 6.dp else 12.dp),
         ) {
             if (first) {
                 val artSize = if (compact) (windowHeight * .22f).coerceIn(72.dp, 126.dp)
@@ -444,14 +449,13 @@ private fun HomeFeature(
     if (action.label == null) LaunchedEffect(Unit) { delay(8000); delayed = true }
     val sideBySide = horizontal && pick.preview.isNotEmpty() && !hidden
     val preview: @Composable (Modifier) -> Unit = { modifier ->
+        // Distribute a shared height by photo aspect, including mixed portrait/landscape pairs.
+        val aspects = if (largePortrait) pick.preview.map { item ->
+            if (item.width > 0 && item.height > 0) (item.width.toFloat() / item.height).coerceIn(.6f, 1.9f)
+            else 1f
+        } else emptyList()
         val ratio = when {
-            largePortrait -> {
-                // The ratio describes the whole row, not an individual thumbnail.
-                val first = pick.preview.first()
-                val aspect = if (first.width > 0 && first.height > 0) first.width.toFloat() / first.height else 1f
-                val rowRatio = aspect.coerceIn(.65f, 1.8f) * pick.preview.size
-                maxOf(rowRatio, width / (availableHeight * .5f))
-            }
+            largePortrait -> maxOf(aspects.sum(), width / (availableHeight * .5f))
             pick.preview.size == 1 && pick.preview.first().kind == MediaKind.VIDEO -> 1.78f
             pick.preview.size == 1 -> 1.4f
             else -> 1.55f
@@ -462,7 +466,8 @@ private fun HomeFeature(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             pick.preview.forEachIndexed { index, item ->
-                MediaThumbnail(item, Modifier.weight(1f).fillMaxHeight().background(Panel),
+                val weight = if (largePortrait) aspects[index] else 1f
+                MediaThumbnail(item, Modifier.weight(weight).fillMaxHeight().background(Panel),
                     contentScale = if (largePortrait) ContentScale.Fit else ContentScale.Crop,
                     contentDescription = if (item.kind == MediaKind.VIDEO) "추천 영상 미리보기" else "비교할 사진 ${index + 1}")
             }

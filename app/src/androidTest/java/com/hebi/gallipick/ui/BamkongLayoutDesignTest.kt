@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 class BamkongLayoutDesignTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun photos() = listOf(1, 2, 4).map { seed ->
+    private fun photos(seeds: List<Int> = listOf(1, 2, 4)) = seeds.map { seed ->
         val file = File(compose.activity.cacheDir, "gp024-$seed.jpg")
         file.writeBytes(Stage7aFixtureMedia.sceneJpeg(seed))
         MediaItem(Uri.fromFile(file).toString(), seed.toLong(), "external_primary", file.name,
@@ -64,6 +64,28 @@ class BamkongLayoutDesignTest {
         assertTrue("Quick actions should follow the photos", task.top >= pair.maxOf { it.bottom })
         compose.onNodeWithText("폴더별로 보기").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(opened) }
+    }
+
+    @Test fun mixedOrientationsShareTheRowInProportionToTheirWidths() {
+        val pair = photos(listOf(1, 3))
+        val state = AppUiState(access = MediaAccess.FULL, catalogReady = true,
+            items = listOf(pair[0].copy(width = 720, height = 480), pair[1].copy(width = 480, height = 720)))
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    Surface(Modifier.requiredSize(800.dp, 1200.dp)) {
+                        HomeScreen(state, {}, {}, {}, {}, onFolders = {})
+                    }
+                }
+            }
+        }
+        awaitPhotos(2)
+        val bounds = compose.onAllNodesWithTag("media-thumbnail-ready", useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.width }
+        assertEquals(bounds.first().height, bounds.last().height, 1f)
+        assertEquals(2.25f, bounds.last().width / bounds.first().width, .05f)
+        compose.onNodeWithText("폴더별로 보기").assertIsDisplayed()
+        compose.captureDesignEvidence("024-tablet-mixed", dark = false)
     }
 
     private fun showPicks(fontScale: Float, onArchive: () -> Unit) {
@@ -104,6 +126,8 @@ class BamkongLayoutDesignTest {
         compose.onNodeWithText("원본 보관 알아보기").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, opened) }
         compose.captureDesignEvidence("024-picks-large", dark = false)
-        compose.onNodeWithContentDescription("닫기").performScrollTo().assertIsDisplayed().assertHasClickAction()
+        // The header can leave the lazy list's composition once the footer is in view.
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("닫기"))
+        compose.onNodeWithContentDescription("닫기").assertIsDisplayed().assertHasClickAction()
     }
 }
