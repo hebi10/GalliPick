@@ -1,12 +1,20 @@
 package com.hebi.gallipick.ui
 
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hebi.gallipick.domain.MediaItem
 import com.hebi.gallipick.domain.MediaKind
+import com.hebi.gallipick.domain.PhotoReviewDecision
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -32,22 +40,22 @@ class SwipeCleanupScreenTest {
         card.performTouchInput { swipeLeft() }
         compose.runOnIdle { assertEquals(listOf(files.first()), added) }
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNodeWithText("2.jpg").assertExists()
-        compose.onNodeWithText("되돌리기").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("2.jpg 미리보기").assertExists()
+        compose.onNodeWithText("되돌리기").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf(files.first()), undone) }
-        compose.onNodeWithText("1.jpg").assertExists()
+        compose.onNodeWithContentDescription("1.jpg 미리보기").assertExists()
         card.performTouchInput { swipeRight() }
-        compose.onNodeWithText("2.jpg").assertExists()
-        compose.onNodeWithText("검토 1 / 3개 · 보류 0개").assertExists()
+        compose.onNodeWithContentDescription("2.jpg 미리보기").assertExists()
+        compose.onNodeWithText("1장 결정 · 보류 0장").assertExists()
         card.performTouchInput { swipeUp() }
-        compose.onNodeWithText("3.jpg").assertExists()
-        compose.onNodeWithText("검토 2 / 3개 · 보류 1개").assertExists()
-        compose.onNodeWithText("남김").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("3.jpg 미리보기").assertExists()
+        compose.onNodeWithText("2장 결정 · 보류 1장").assertExists()
+        compose.onNodeWithText("남김").assertIsDisplayed().performClick()
         compose.onNodeWithText("검토를 마쳤습니다").assertExists()
-        compose.onNodeWithText("검토 3 / 3개 · 보류 1개").assertExists()
-        compose.onNodeWithText("보류한 파일 다시 보기").performScrollTo().performClick()
-        compose.onNodeWithText("2.jpg").assertExists()
-        compose.onNodeWithText("검토 0 / 1개", substring = true).assertExists()
+        compose.onNodeWithText("3장 결정 · 보류 1장").assertExists()
+        compose.onNodeWithText("보류한 파일 다시 보기").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("2.jpg 미리보기").assertExists()
+        compose.onNodeWithText("재검토 1장 · 현재 보류 1장").assertExists()
         compose.runOnIdle { assertEquals(listOf(files.first()), added) }
     }
 
@@ -59,13 +67,13 @@ class SwipeCleanupScreenTest {
         } }
         val card = compose.onNodeWithTag("swipe-cleanup-preview")
         card.performTouchInput { swipeRight() }
-        compose.onNodeWithText("2.jpg").assertExists()
+        compose.onNodeWithContentDescription("2.jpg 미리보기").assertExists()
         card.performTouchInput { swipeLeft() }
-        compose.onNodeWithText("3.jpg").assertExists()
+        compose.onNodeWithContentDescription("3.jpg 미리보기").assertExists()
         card.performTouchInput { swipeLeft() }
         compose.onNodeWithText("검토를 마쳤습니다").assertExists()
-        compose.onNodeWithText("되돌리기").performScrollTo().performClick()
-        compose.onNodeWithText("3.jpg").assertExists()
+        compose.onNodeWithText("되돌리기").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("3.jpg 미리보기").assertExists()
         compose.runOnIdle {
             assertEquals(files.drop(1), added)
             assertEquals(listOf(files.last()), undone)
@@ -78,19 +86,19 @@ class SwipeCleanupScreenTest {
         restoration.setContent { GalliPickTheme {
             SwipeCleanupScreen(current.value, {}, { fail("unexpected cart add") }, { fail("unexpected cart undo") }, {}, {})
         } }
-        fun tap(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+        fun tap(label: String) = compose.onNodeWithText(label).assertIsDisplayed().performClick()
         tap("보류")
         tap("되돌리기")
-        compose.onNodeWithText("검토 0 / 3개 · 보류 0개").assertExists()
+        compose.onNodeWithText("0장 결정 · 보류 0장").assertExists()
         tap("보류")
         tap("보류")
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNodeWithText("검토 2 / 3개 · 보류 2개").assertExists()
+        compose.onNodeWithText("2장 결정 · 보류 2장").assertExists()
         tap("남김")
         compose.runOnIdle { current.value = listOf(files.first().copy(generationModified = 12)) + files.drop(1) }
         tap("보류한 파일 다시 보기")
-        compose.onNodeWithText("2.jpg").assertExists()
-        compose.onNodeWithText("검토 0 / 1개 · 보류 0개").assertExists()
+        compose.onNodeWithContentDescription("2.jpg 미리보기").assertExists()
+        compose.onNodeWithText("재검토 1장 · 현재 보류 1장").assertExists()
         tap("남김")
         compose.onNodeWithText("검토를 마쳤습니다").assertExists()
         compose.onNodeWithText("보류한 파일 다시 보기").assertDoesNotExist()
@@ -103,7 +111,7 @@ class SwipeCleanupScreenTest {
         compose.setContent { GalliPickTheme {
             SwipeCleanupScreen(current.value, {}, { adds++ }, { fail("stale undo") }, {}, {}, remaining.value)
         } }
-        compose.onNodeWithText("후보").performScrollTo().performClick()
+        compose.onNodeWithText("후보").assertIsDisplayed().performClick()
         compose.runOnIdle {
             remaining.value = 0
             current.value = listOf(files.first().copy(generationModified = 4)) + files.drop(1)
@@ -122,8 +130,38 @@ class SwipeCleanupScreenTest {
         session.undo(photo)
         assertEquals(1, session.count)
         val saved = session.changes(files).single()
-        assertEquals(com.hebi.gallipick.domain.PhotoReviewDecision.DEFER, saved.choices[photo.uri])
+        assertEquals(PhotoReviewDecision.DEFER, saved.choices[photo.uri])
         assertTrue(saved.include.isEmpty())
+    }
+
+    @Test fun largeTextKeepsControlsVisibleAndRepeatMatchesTheActualSave() {
+        var saved: List<PhotoReviewDecision>? = null
+        compose.setContent {
+            GalliPickTheme {
+                CompositionLocalProvider(LocalDensity provides Density(.6f, 1.6f)) {
+                    Surface(Modifier.requiredSize(320.dp, 600.dp)) {
+                        SwipeCleanupScreen(files, {}, { fail("early add") }, {}, {}, {},
+                            onApply = { changes, _ -> saved = changes.map { it.choices.values.single() } })
+                    }
+                }
+            }
+        }
+        fun tap(label: String) = compose.onNodeWithText(label).assertIsDisplayed().performClick()
+        tap("보류")
+        tap("보류")
+        tap("남김")
+        tap("보류한 파일 다시 보기")
+        compose.onNodeWithText("재검토 2장 · 현재 보류 2장").assertIsDisplayed()
+        compose.onNodeWithTag("swipe-cleanup-preview").assertIsDisplayed()
+        tap("남김")
+        tap("되돌리기")
+        compose.onNodeWithText("후보").assertIsDisplayed()
+        tap("검토함에 반영")
+        compose.onNodeWithText("남김 1장 · 후보 0장 · 보류 2장").assertExists()
+        tap("저장하고 마치기")
+        compose.runOnIdle {
+            assertEquals(listOf(PhotoReviewDecision.DEFER, PhotoReviewDecision.DEFER, PhotoReviewDecision.KEEP), saved)
+        }
     }
 
     @Test fun nothingIsAddedBeforeExplicitSaveAndBackCanDiscard() {
@@ -137,12 +175,12 @@ class SwipeCleanupScreenTest {
                     saves++
                 })
         } }
-        compose.onNodeWithText("후보").performScrollTo().performClick()
+        compose.onNodeWithText("후보").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("정리로 돌아가기").performClick()
         compose.onNodeWithText("이번 선택을 검토함에 남길까요?").assertExists()
         compose.onNodeWithText("계속 고르기").performClick()
         compose.runOnIdle { assertEquals(0, saves); assertEquals(false, left) }
-        compose.onNodeWithText("검토함에 반영").performScrollTo().performClick()
+        compose.onNodeWithText("검토함에 반영").assertIsDisplayed().performClick()
         compose.onNodeWithText("저장하고 마치기").performClick()
         compose.runOnIdle { assertEquals(1, saves) }
     }

@@ -50,6 +50,21 @@ class PhotoReviewFlowTest {
         assertTrue(reviewInboxGroupIds(groups, finished, emptySet(), ReviewFilter.DEFERRED).isEmpty())
     }
 
+    @Test fun confirmationUsesTheFilteredGroupIdsButHiddenHoldsStillWin() {
+        val groups = listOf(a, b, c)
+        val entries = marks(a, CANDIDATE).take(1) + marks(a, DEFER).takeLast(1) +
+            marks(b, CANDIDATE).take(2) + marks(b, KEEP).takeLast(2) +
+            marks(c, CANDIDATE).take(1) + marks(c, DEFER).takeLast(1)
+        val valid = PhotoReviewInboxPolicy.valid(groups, entries, emptySet())
+        fun visible(filter: ReviewFilter) = reviewInboxGroupIds(groups, entries, emptySet(), filter)
+        val deferred = visible(ReviewFilter.DEFERRED)
+        assertEquals(setOf("A1", "C1"), visibleReviewCandidates(deferred, valid, entries))
+        assertEquals(setOf("B1", "B2"), visibleReviewCandidates(visible(ReviewFilter.COMPLETE), valid, entries))
+        val heldElsewhere = marks(a, KEEP).first().copy(groupId = "single:A1")
+        assertEquals(setOf("C1"), visibleReviewCandidates(deferred, valid, entries + heldElsewhere))
+        assertTrue(visibleReviewCandidates(emptyList(), valid, entries).isEmpty())
+    }
+
     @Test fun expiredFileIdentitiesCannotStartAnOldReview() {
         val group = group("one", 1).copy(id = "single:one1")
         val saved = marks(group, DEFER)

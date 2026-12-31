@@ -43,6 +43,16 @@ internal fun reviewInboxGroupIds(
 internal fun reviewQueueFrom(visible: List<String>, id: String): List<String> =
     visible.dropWhile { it != id }
 
+/** Hidden groups can veto a candidate, but must never add to the current selection. */
+internal fun visibleReviewCandidates(
+    visibleIds: List<String>,
+    valid: List<PhotoReviewEntry>,
+    all: List<PhotoReviewEntry>,
+): Set<String> {
+    val scope = visibleIds.toSet()
+    return actionableReviewUris(valid.filter { it.groupId in scope }, all)
+}
+
 /** No decision means unmarked. A saved candidate note never grants a cleanup selection. */
 internal data class PhotoReviewDraft(val decisions: Map<String, PhotoReviewDecision> = emptyMap()) {
     val candidates: Set<String> = decisions.filterValues { it == CANDIDATE }.keys

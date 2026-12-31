@@ -304,8 +304,8 @@ internal fun GalliPickApp(
             }
         }
     }
-    fun confirmInboxCandidates() {
-        val candidates = vm.selectSavedReviewCandidates()
+    fun confirmInboxCandidates(only: Set<String>) {
+        val candidates = vm.selectSavedReviewCandidates(only)
         if (candidates.isEmpty()) vm.showMessage("현재 유효한 정리 후보가 없습니다. 사진 상태를 확인해 주세요.")
         else onTrash(candidates)
     }

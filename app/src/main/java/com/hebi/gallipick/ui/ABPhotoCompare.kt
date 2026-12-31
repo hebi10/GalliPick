@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ZoomIn
@@ -499,13 +500,33 @@ internal fun ABPhotoComparison(
                     Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("전체 화면 비교", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        IconAction("A/B 전체 화면 닫기", Icons.Outlined.Close) { fullscreen = false }
+                    if (review != null && !duplicateControls) {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val inlineModes = maxWidth >= 144.dp + 238.dp * fontScale
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    if (inlineModes) {
+                                        ReviewComparisonModes(mode, { mode = it }, Modifier.weight(1f), fullscreen = true)
+                                    } else {
+                                        Text("전체 화면 비교", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    GalliIcon(Icons.Outlined.Link, null, Modifier.size(24.dp))
+                                    Switch(checked = synchronized, onCheckedChange = ::setZoomLink,
+                                        modifier = Modifier.semantics { contentDescription = "전체 화면 A/B 확대 동기화" })
+                                    IconAction("A/B 전체 화면 닫기", Icons.Outlined.Close) { fullscreen = false }
+                                }
+                                if (!inlineModes) ReviewComparisonModes(mode, onMode = { mode = it }, fullscreen = true)
+                            }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("전체 화면 비교", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            IconAction("A/B 전체 화면 닫기", Icons.Outlined.Close) { fullscreen = false }
+                        }
                     }
                     if (duplicateControls) {
                         DuplicateCompareModes(mode, onModeChange = { mode = it }, fullscreen = true)
-                    } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    } else if (review == null) BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val controlsWidth = maxWidth
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -527,7 +548,7 @@ internal fun ABPhotoComparison(
                     if (!duplicateControls && !synchronized) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("A", "B").forEach { slot ->
-                                TextButton(onClick = { activeSlot = slot },
+                                TextButton(onClick = { activeSlot = slot; review?.onFocus?.invoke(slot) },
                                     modifier = Modifier.weight(1f).semantics { contentDescription = "전체 화면 $slot 확대 대상" }) {
                                     Text("$slot 개별 조절", color = if (activeSlot == slot) Primary else Muted)
                                 }
